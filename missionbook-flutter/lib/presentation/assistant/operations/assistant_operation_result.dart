@@ -264,6 +264,7 @@ class _WaitingActions extends StatelessWidget {
   Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.only(top: AppMetrics.spaceMd),
     child: Wrap(
+      crossAxisAlignment: WrapCrossAlignment.center,
       alignment: WrapAlignment.end,
       spacing: AppMetrics.spaceSm,
       runSpacing: AppMetrics.spaceSm,
@@ -326,6 +327,7 @@ class _ResultDetails extends StatelessWidget {
           ),
         if (references is List)
           Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
             spacing: AppMetrics.spaceSm,
             runSpacing: AppMetrics.spaceXs,
             children: [

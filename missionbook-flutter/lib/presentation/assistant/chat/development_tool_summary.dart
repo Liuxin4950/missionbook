@@ -150,8 +150,8 @@ class DevelopmentToolSummaryStrip extends StatelessWidget {
                 summary.title!,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: textTheme.bodySmall?.copyWith(
-                  fontFamily: 'monospace',
+                style: AppTypography.codeStyle(
+                  context,
                   color: colors.textSecondary,
                 ),
               ),

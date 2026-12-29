@@ -98,7 +98,7 @@ class _MissionEvidenceFieldsState extends State<MissionEvidenceFields> {
               style: OutlinedButton.styleFrom(
                 minimumSize: Size.fromHeight(missionInputHeight(context)),
                 shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(AppMetrics.radiusLg),
+                  borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
                 ),
               ),
               icon: const Icon(Icons.calendar_today_outlined),

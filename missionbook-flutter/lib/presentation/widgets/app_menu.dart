@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import '../../core/theme/app_theme.dart';
 import '../../core/theme/app_tokens.dart';
 import '../../core/theme/colors.dart';
 
@@ -23,6 +24,7 @@ class AppMenuButton<T> extends StatelessWidget {
     this.icon,
     this.child,
     this.style,
+    this.compact = false,
   }) : assert(icon == null || child == null);
 
   final String tooltip;
@@ -32,6 +34,32 @@ class AppMenuButton<T> extends StatelessWidget {
   final Widget? icon;
   final Widget? child;
   final ButtonStyle? style;
+  final bool compact;
+
+  ButtonStyle _compactStyle(BuildContext context) {
+    final colors = context.appColors;
+    return IconButton.styleFrom(
+      minimumSize: const Size.square(AppMetrics.inlineHelpSize),
+      maximumSize: const Size.square(AppMetrics.inlineHelpSize),
+      padding: EdgeInsets.zero,
+      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      visualDensity: VisualDensity.standard,
+      iconSize: AppMetrics.iconSm,
+      foregroundColor: colors.textSecondary,
+      disabledForegroundColor: colors.onDisabled,
+      overlayColor: Colors.transparent,
+      splashFactory: NoSplash.splashFactory,
+    ).copyWith(
+      foregroundBuilder: (context, states, child) =>
+          AppTheme.compactIconButtonFeedback(
+            context,
+            states,
+            child,
+            tint: colors.primary,
+            diameter: AppMetrics.inlineHelpSize,
+          ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) => PopupMenuButton<T>(
@@ -40,7 +68,15 @@ class AppMenuButton<T> extends StatelessWidget {
     onSelected: onSelected,
     itemBuilder: itemBuilder,
     popUpAnimationStyle: AppMotion.overlayStyle(context),
-    style: style ?? IconButtonTheme.of(context).style,
+    padding: compact && child == null
+        ? EdgeInsets.zero
+        : const EdgeInsets.all(8.0),
+    iconSize: compact && child == null ? AppMetrics.iconSm : null,
+    style:
+        style ??
+        (compact && child == null
+            ? _compactStyle(context)
+            : IconButtonTheme.of(context).style),
     borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
     icon: child == null ? icon ?? const Icon(Icons.more_horiz) : null,
     child: child == null

@@ -91,7 +91,7 @@ class _MaterialRecordSourceState extends State<MaterialRecordSource> {
               ? IconButton(
                   tooltip: '来源读取失败，点击重试',
                   onPressed: _load,
-                  icon: const Icon(Icons.refresh, size: AppMetrics.iconSm),
+                  icon: const Icon(Icons.refresh_rounded, size: AppMetrics.iconSm),
                 )
               : TextButton(onPressed: _load, child: const Text('来源读取失败，重试'));
         }

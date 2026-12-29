@@ -224,6 +224,7 @@ class _AssistantProposalEditorState extends State<AssistantProposalEditor> {
         Padding(
           padding: const EdgeInsets.only(top: AppMetrics.spaceMd),
           child: Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
             alignment: WrapAlignment.end,
             spacing: AppMetrics.spaceSm,
             children: [

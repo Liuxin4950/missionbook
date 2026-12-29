@@ -13,6 +13,7 @@ import '../../application/cloud/snapshot_sync_ports.dart';
 import '../../application/cloud/snapshot_sync_service.dart';
 import '../../application/settings/device_settings_ports.dart';
 import '../../core/layout/app_layout.dart';
+import '../../core/theme/app_theme.dart';
 import '../../core/theme/app_tokens.dart';
 import '../../core/theme/colors.dart';
 import '../widgets/app_chrome.dart';
@@ -393,6 +394,7 @@ class _DataManagementPageState extends State<DataManagementPage> {
                       description:
                           '已登录 ${account.currentUser?.email ?? ''}。开启本机同步授权后，即可查看云端空间占用并按类别或双端统一清理。',
                       action: Wrap(
+                        crossAxisAlignment: WrapCrossAlignment.center,
                         spacing: AppMetrics.spaceSm,
                         runSpacing: AppMetrics.spaceSm,
                         children: [
@@ -436,11 +438,9 @@ class _DataManagementPageState extends State<DataManagementPage> {
                 child: FilledButton.icon(
                   key: const Key('storage-delete'),
                   onPressed: _selected.isEmpty || _deleting ? null : _confirm,
-                  style: FilledButton.styleFrom(
-                    minimumSize: const Size(
-                      AppMetrics.touchTargetMin,
-                      AppMetrics.actionMinHeight,
-                    ),
+                  style: AppTheme.primaryActionStyle(
+                    context,
+                    minWidth: AppMetrics.touchTargetMin,
                     backgroundColor: colors.error,
                     foregroundColor: Theme.of(context).colorScheme.onError,
                   ),
@@ -524,6 +524,7 @@ class _DataManagementPageState extends State<DataManagementPage> {
           ),
           const SizedBox(height: AppMetrics.spaceMd),
           Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
             spacing: AppMetrics.spaceSm,
             runSpacing: AppMetrics.spaceSm,
             children: [
@@ -605,13 +606,15 @@ class _DataManagementPageState extends State<DataManagementPage> {
               spacing: AppMetrics.spaceSm,
               runSpacing: AppMetrics.spaceSm,
               children: [
-                _MetricPill(
+                AppStatusBadge(
                   icon: Icons.devices_rounded,
                   label: '本机 ${formatPlanningBytes(report.localTotal)}',
+                  pill: true,
                 ),
-                _MetricPill(
+                AppStatusBadge(
                   icon: Icons.cloud_outlined,
                   label: '云端 ${formatPlanningBytes(report.cloudTotal)}',
+                  pill: true,
                 ),
               ],
             ),
@@ -908,37 +911,4 @@ class _DataManagementPageState extends State<DataManagementPage> {
     DataCategory.settings => Icons.tune_rounded,
     DataCategory.history => Icons.history_rounded,
   };
-}
-
-class _MetricPill extends StatelessWidget {
-  const _MetricPill({required this.icon, required this.label});
-
-  final IconData icon;
-  final String label;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = context.appColors;
-    final text = Theme.of(context).textTheme;
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: colors.surfaceMuted,
-        borderRadius: BorderRadius.circular(AppMetrics.radiusPill),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(
-          horizontal: AppMetrics.spaceMd,
-          vertical: AppMetrics.spaceXs,
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, size: AppMetrics.iconXs, color: colors.textSecondary),
-            const SizedBox(width: AppMetrics.spaceXs),
-            Text(label, style: text.bodySmall),
-          ],
-        ),
-      ),
-    );
-  }
 }

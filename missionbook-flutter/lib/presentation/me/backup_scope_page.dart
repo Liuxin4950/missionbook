@@ -127,6 +127,7 @@ class _BackupScopePageState extends State<BackupScopePage> {
                 color: context.appColors.textSecondary,
               ),
             ),
+            const SizedBox(height: AppMetrics.spaceSm),
             _option(
               'assistant-attachments',
               '包含会话附件',
@@ -151,6 +152,7 @@ class _BackupScopePageState extends State<BackupScopePage> {
         ),
         scopeCard('开发环境', [
           Text('开发会话归档需要连接本机 DSH，备份不包含任何凭据。', style: text.bodyMedium),
+          const SizedBox(height: AppMetrics.spaceSm),
           _option(
             'development-settings',
             '开发偏好',

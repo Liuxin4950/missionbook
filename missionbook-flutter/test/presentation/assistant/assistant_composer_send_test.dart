@@ -29,6 +29,7 @@ import 'package:mission_book/data/repositories/drift_mission_repository.dart';
 import 'package:mission_book/presentation/assistant/chat/assistant_page.dart';
 import 'package:mission_book/presentation/assistant/entry/assistant_scope.dart';
 import 'package:mission_book/presentation/assistant/shared/assistant_display_widgets.dart';
+import 'package:mission_book/presentation/widgets/app_inputs.dart';
 
 import '../../support/assistant_fakes.dart';
 import '../../support/service_fixtures.dart';
@@ -1205,11 +1206,32 @@ void main() {
         }
       }
 
-      // 再次展开并测试内联搜索与点选。
+      // 再次展开并测试内联搜索（统一 AppSearchField 样式与清空按钮）与点选。
       await tester.tap(toggleModelButton);
       await tester.pumpAndSettle();
+      final modelSearch = find.byKey(const Key('chat-model-search-input'));
+      expect(modelSearch, findsOneWidget);
+      final searchWidget = tester.widget<AppSearchField>(
+        find.ancestor(of: modelSearch, matching: find.byType(AppSearchField)),
+      );
+      expect(searchWidget.dense, isTrue);
+      expect(
+        find.descendant(
+          of: listCard,
+          matching: find.byIcon(Icons.search_rounded),
+        ),
+        findsOneWidget,
+      );
+      await tester.enterText(modelSearch, 'Messages');
+      await tester.pumpAndSettle();
+      expect(find.text('DeepSeek Flash (Messages)'), findsOneWidget);
+      await tester.tap(
+        find.descendant(of: listCard, matching: find.byTooltip('清空搜索')),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(modelSearch).controller!.text, isEmpty);
       await tester.enterText(
-        find.widgetWithText(TextField, '搜索模型...'),
+        find.widgetWithText(TextField, '搜索模型'),
         'Messages',
       );
       await tester.pumpAndSettle();

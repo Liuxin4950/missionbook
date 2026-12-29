@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../../application/goals/goal_service.dart';
 import '../../../core/layout/app_layout.dart';
+import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
 import '../../../domain/entities/goal_entities.dart';
@@ -254,7 +255,9 @@ class _GoalNodeEditorState extends State<GoalNodeEditor> {
                     liveRegion: true,
                     child: Text(
                       _error!,
-                      style: TextStyle(color: context.appColors.error),
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: context.appColors.error,
+                      ),
                     ),
                   ),
                   if (_locked)
@@ -267,11 +270,9 @@ class _GoalNodeEditorState extends State<GoalNodeEditor> {
                 FilledButton.icon(
                   key: const Key('node-save'),
                   onPressed: _saving ? null : _save,
-                  icon: Icon(_saving ? Icons.hourglass_top : Icons.check),
+                  icon: Icon(_saving ? Icons.hourglass_top : Icons.check_rounded),
                   label: Text(_saving ? '正在保存…' : (_locked ? '重试保存' : '保存节点')),
-                  style: FilledButton.styleFrom(
-                    minimumSize: const Size(0, AppMetrics.actionMinHeight),
-                  ),
+                  style: AppTheme.primaryActionStyle(context, minWidth: 0),
                 ),
               ],
             ),

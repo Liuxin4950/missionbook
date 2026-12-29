@@ -70,7 +70,7 @@ class _RestoreScopePageState extends State<RestoreScopePage> {
       children: [
         scopeCard('将替换', [
           Text('勾选需要替换的分区；未勾选的分区保持本机当前数据。', style: text),
-          const SizedBox(height: AppMetrics.spaceXs),
+          const SizedBox(height: AppMetrics.spaceSm),
           if (_replaceable.isEmpty) Text('本次备份没有可替换的分区。', style: text),
           for (final section in _replaceable)
             SwitchListTile(

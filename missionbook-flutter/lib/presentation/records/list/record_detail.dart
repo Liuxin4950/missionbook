@@ -157,7 +157,7 @@ class _RecordDetailState extends State<RecordDetail> {
                       details: const Text('请稍后重试。'),
                       actions: OutlinedButton.icon(
                         onPressed: load,
-                        icon: const Icon(Icons.refresh),
+                        icon: const Icon(Icons.refresh_rounded),
                         label: const Text('重试'),
                       ),
                     ),
@@ -238,6 +238,7 @@ class _RecordDetailState extends State<RecordDetail> {
                       style: Theme.of(context).textTheme.bodyLarge,
                     ),
                     Wrap(
+                      crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
                         if (_contentOffset > 0)
                           TextButton(

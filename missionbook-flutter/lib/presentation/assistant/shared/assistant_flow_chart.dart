@@ -205,7 +205,7 @@ class AssistantFlowChart extends StatelessWidget {
     if (data == null) {
       return AssistantBlockFrame(
         title: '流程图数据无法显示',
-        child: SelectableText(raw),
+        child: SelectableText(raw, style: AppTypography.codeStyle(context)),
       );
     }
     return AssistantBlockFrame(
@@ -228,11 +228,14 @@ class _FlowCanvas extends StatelessWidget {
   Widget build(BuildContext context) {
     final layers = assistantFlowLayers(data);
     if (layers == null) {
-      return SelectableText(data.title ?? '');
+      return SelectableText(
+        data.title ?? '',
+        style: Theme.of(context).textTheme.bodyMedium,
+      );
     }
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final labelStyle = theme.textTheme.bodyMedium ?? AppTypography.readingBody;
+    final labelStyle = theme.textTheme.bodyMedium!;
     final boxes = <String, _FlowBox>{};
     final layerHeights = <double>[];
     final layerWidths = <double>[];
@@ -413,7 +416,9 @@ class _FlowNodeView extends StatelessWidget {
                   ),
                 ),
                 Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppMetrics.spaceMd,
+                  ),
                   child: label,
                 ),
               ],

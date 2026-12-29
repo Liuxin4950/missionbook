@@ -85,14 +85,9 @@ class _DevelopmentFilePreviewState extends State<DevelopmentFilePreview> {
   Widget build(BuildContext context) {
     final colors = context.appColors;
     final textTheme = Theme.of(context).textTheme;
-    final bodyStyle = textTheme.bodySmall;
-    final codeStyle = bodyStyle?.copyWith(
-      fontFamily: 'monospace',
-      color: colors.textPrimary,
-      height: 1.5,
-    );
-    final gutterStyle = bodyStyle?.copyWith(
-      fontFamily: 'monospace',
+    final codeStyle = AppTypography.codeStyle(context);
+    final gutterStyle = AppTypography.codeStyle(
+      context,
       color: colors.textSecondary,
     );
     final digits = math.max(2, _visibleLines.length.toString().length);

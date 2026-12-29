@@ -1,6 +1,7 @@
 import '../../domain/calendar_date.dart';
 import 'package:flutter/material.dart';
 
+import '../../core/theme/app_theme.dart';
 import '../../core/theme/colors.dart';
 import '../../core/layout/app_layout.dart';
 import '../../core/theme/app_tokens.dart';
@@ -16,12 +17,27 @@ Future<TimeOfDay?> showAppTimePicker({
   TimePickerEntryMode initialEntryMode = TimePickerEntryMode.dial,
 }) => showAppDialog<TimeOfDay>(
   context: context,
-  builder: (_) => TimePickerDialog(
-    initialTime: initialTime,
-    helpText: helpText,
-    cancelText: cancelText,
-    confirmText: confirmText,
-    initialEntryMode: initialEntryMode,
+  builder: (_) => Builder(
+    builder: (dialogContext) {
+      final baseTheme = Theme.of(dialogContext);
+      // Flutter 内置 TimePickerDialog 给模式切换 IconButton 传了 foregroundColor，
+      // 会额外绘制一层 48dp 外圆悬停层；这里屏蔽主题内嵌反馈层，避免双重圆。
+      final patchedIconStyle = baseTheme.iconButtonTheme.style?.copyWith(
+        foregroundBuilder: (_, _, child) => child ?? const SizedBox.shrink(),
+      );
+      return Theme(
+        data: baseTheme.copyWith(
+          iconButtonTheme: IconButtonThemeData(style: patchedIconStyle),
+        ),
+        child: TimePickerDialog(
+          initialTime: initialTime,
+          helpText: helpText,
+          cancelText: cancelText,
+          confirmText: confirmText,
+          initialEntryMode: initialEntryMode,
+        ),
+      );
+    },
   ),
 );
 
@@ -53,16 +69,19 @@ Future<DateTime?> showAppDatePicker({
   ),
 );
 
-/// 统一限制日历宽度并取整，避免宽屏间距过大及长日期范围的滚动精度问题。
-class AppCalendar extends StatelessWidget {
-  const AppCalendar({
+/// 统一限制日历宽度、单层紧凑悬停与圆角年份网格，替代自带超大矩形悬停和双层圆的 CalendarDatePicker。
+class AppCalendar extends StatefulWidget {
+  AppCalendar({
     super.key,
-    required this.initialDate,
-    required this.firstDate,
-    required this.lastDate,
+    required DateTime initialDate,
+    required DateTime firstDate,
+    required DateTime lastDate,
     required this.onDateChanged,
-    this.currentDate,
-  });
+    DateTime? currentDate,
+  }) : initialDate = DateUtils.dateOnly(initialDate),
+       firstDate = DateUtils.dateOnly(firstDate),
+       lastDate = DateUtils.dateOnly(lastDate),
+       currentDate = currentDate == null ? null : DateUtils.dateOnly(currentDate);
   final DateTime initialDate;
   final DateTime firstDate;
   final DateTime lastDate;
@@ -70,21 +89,364 @@ class AppCalendar extends StatelessWidget {
   final ValueChanged<DateTime> onDateChanged;
 
   @override
-  Widget build(BuildContext context) => LayoutBuilder(
-    builder: (context, constraints) => Align(
-      alignment: Alignment.topCenter,
-      child: SizedBox(
-        width: constraints.maxWidth.clamp(0.0, 420.0).floorToDouble(),
-        child: CalendarDatePicker(
-          initialDate: initialDate,
-          currentDate: currentDate,
-          firstDate: firstDate,
-          lastDate: lastDate,
-          onDateChanged: onDateChanged,
-        ),
+  State<AppCalendar> createState() => _AppCalendarState();
+}
+
+class _AppCalendarState extends State<AppCalendar> {
+  static const _dayRowHeight = 40.0;
+  static const _weekdayHeaderHeight = 32.0;
+  static const _gridHeight = _weekdayHeaderHeight + _dayRowHeight * 6;
+  static const _yearColumns = 3;
+  static const _yearAspectRatio = 2.2;
+
+  late DateTime _selected = _clampDate(DateUtils.dateOnly(widget.initialDate));
+  late DateTime _displayedMonth = DateTime(_selected.year, _selected.month);
+  bool _pickingYear = false;
+  ScrollController? _yearScrollController;
+
+  DateTime get _first => DateUtils.dateOnly(widget.firstDate);
+  DateTime get _last => DateUtils.dateOnly(widget.lastDate);
+  DateTime get _today => DateUtils.dateOnly(widget.currentDate ?? DateTime.now());
+
+  DateTime _clampDate(DateTime date) {
+    if (date.isBefore(_first)) return _first;
+    if (date.isAfter(_last)) return _last;
+    return date;
+  }
+
+  DateTime _clampMonth(int year, int month) {
+    final firstMonth = DateTime(_first.year, _first.month);
+    final lastMonth = DateTime(_last.year, _last.month);
+    final candidate = DateTime(year, month);
+    if (candidate.isBefore(firstMonth)) return firstMonth;
+    if (candidate.isAfter(lastMonth)) return lastMonth;
+    return candidate;
+  }
+
+  bool get _canGoPrevious =>
+      _displayedMonth.year > _first.year ||
+      (_displayedMonth.year == _first.year &&
+          _displayedMonth.month > _first.month);
+
+  bool get _canGoNext =>
+      _displayedMonth.year < _last.year ||
+      (_displayedMonth.year == _last.year &&
+          _displayedMonth.month < _last.month);
+
+  void _previousMonth() {
+    if (!_canGoPrevious) return;
+    setState(() {
+      _displayedMonth = _displayedMonth.month == 1
+          ? DateTime(_displayedMonth.year - 1, 12)
+          : DateTime(_displayedMonth.year, _displayedMonth.month - 1);
+    });
+  }
+
+  void _nextMonth() {
+    if (!_canGoNext) return;
+    setState(() {
+      _displayedMonth = _displayedMonth.month == 12
+          ? DateTime(_displayedMonth.year + 1, 1)
+          : DateTime(_displayedMonth.year, _displayedMonth.month + 1);
+    });
+  }
+
+  void _selectDay(DateTime day) {
+    setState(() {
+      _selected = day;
+      _displayedMonth = DateTime(day.year, day.month);
+    });
+    widget.onDateChanged(day);
+  }
+
+  void _toggleYearPicker(double gridWidth) {
+    setState(() {
+      _pickingYear = !_pickingYear;
+      if (_pickingYear) {
+        final yearIndex = (_displayedMonth.year - _first.year).clamp(
+          0,
+          (_last.year - _first.year).clamp(0, 10000),
+        );
+        final row = yearIndex ~/ _yearColumns;
+        final cellWidth =
+            (gridWidth - AppMetrics.spaceSm * (_yearColumns - 1)) /
+            _yearColumns;
+        final rowHeight = cellWidth / _yearAspectRatio + AppMetrics.spaceXs;
+        final initialOffset = (row * rowHeight - _gridHeight / 2 + rowHeight / 2)
+            .clamp(0.0, double.infinity);
+        _yearScrollController?.dispose();
+        _yearScrollController = ScrollController(
+          initialScrollOffset: initialOffset,
+        );
+      } else {
+        _yearScrollController?.dispose();
+        _yearScrollController = null;
+      }
+    });
+  }
+
+  void _selectYear(int year) {
+    final nextMonth = _clampMonth(year, _displayedMonth.month);
+    setState(() {
+      _displayedMonth = nextMonth;
+      _pickingYear = false;
+      _yearScrollController?.dispose();
+      _yearScrollController = null;
+    });
+  }
+
+  @override
+  void didUpdateWidget(covariant AppCalendar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!DateUtils.isSameDay(oldWidget.initialDate, widget.initialDate)) {
+      _selected = _clampDate(DateUtils.dateOnly(widget.initialDate));
+      _displayedMonth = DateTime(_selected.year, _selected.month);
+    }
+  }
+
+  @override
+  void dispose() {
+    _yearScrollController?.dispose();
+    super.dispose();
+  }
+
+  Widget _buildDayGrid(BuildContext context, MaterialLocalizations localizations) {
+    final colors = context.appColors;
+    final text = Theme.of(context).textTheme;
+    final firstDayOfWeek = localizations.firstDayOfWeekIndex;
+    final narrowWeekdays = localizations.narrowWeekdays;
+    final year = _displayedMonth.year;
+    final month = _displayedMonth.month;
+    final daysInMonth = DateUtils.getDaysInMonth(year, month);
+    final leadingOffset =
+        (DateTime(year, month, 1).weekday % 7 - firstDayOfWeek + 7) % 7;
+
+    return SizedBox(
+      height: _gridHeight,
+      child: Column(
+        children: [
+          SizedBox(
+            height: _weekdayHeaderHeight,
+            child: Row(
+              children: [
+                for (var i = 0; i < 7; i++)
+                  Expanded(
+                    child: Center(
+                      child: Text(
+                        narrowWeekdays[(firstDayOfWeek + i) % 7],
+                        style: text.bodySmall?.copyWith(
+                          color: colors.textSecondary,
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          for (var row = 0; row < 6; row++)
+            SizedBox(
+              height: _dayRowHeight,
+              child: Row(
+                children: [
+                  for (var col = 0; col < 7; col++)
+                    Expanded(
+                      child: () {
+                        final dayNumber = row * 7 + col - leadingOffset + 1;
+                        if (dayNumber < 1 || dayNumber > daysInMonth) {
+                          return const SizedBox.shrink();
+                        }
+                        final day = DateTime(year, month, dayNumber);
+                        final disabled =
+                            day.isBefore(_first) || day.isAfter(_last);
+                        final isSelected = DateUtils.isSameDay(day, _selected);
+                        final isToday = DateUtils.isSameDay(day, _today);
+                        final labelColor = disabled
+                            ? colors.onDisabled
+                            : isSelected
+                            ? colors.onPrimary
+                            : isToday
+                            ? colors.primary
+                            : colors.textPrimary;
+                        return Semantics(
+                          button: true,
+                          selected: isSelected,
+                          enabled: !disabled,
+                          label: localizations.formatFullDate(day),
+                          excludeSemantics: true,
+                          child: Center(
+                            child: SizedBox.square(
+                              dimension: AppMetrics.controlSurfaceMinHeight,
+                              child: Material(
+                                color: isSelected
+                                    ? colors.primary
+                                    : Colors.transparent,
+                                shape: CircleBorder(
+                                  side: isToday && !isSelected
+                                      ? BorderSide(color: colors.primary)
+                                      : BorderSide.none,
+                                ),
+                                clipBehavior: Clip.antiAlias,
+                                child: InkWell(
+                                  customBorder: const CircleBorder(),
+                                  onTap: disabled ? null : () => _selectDay(day),
+                                  child: Center(
+                                    child: Text(
+                                      '$dayNumber',
+                                      style: text.bodyMedium?.copyWith(
+                                        color: labelColor,
+                                        fontWeight: isSelected || isToday
+                                            ? FontWeight.w600
+                                            : FontWeight.w400,
+                                        fontFeatures:
+                                            AppTypography.tabularFigures,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        );
+                      }(),
+                    ),
+                ],
+              ),
+            ),
+        ],
       ),
-    ),
-  );
+    );
+  }
+
+  Widget _buildYearGrid(BuildContext context) {
+    final colors = context.appColors;
+    final text = Theme.of(context).textTheme;
+    final yearCount = _last.year - _first.year + 1;
+    final currentYear = _displayedMonth.year;
+    return SizedBox(
+      height: _gridHeight,
+      child: GridView.builder(
+        controller: _yearScrollController,
+        itemCount: yearCount,
+        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+          crossAxisCount: _yearColumns,
+          mainAxisSpacing: AppMetrics.spaceXs,
+          crossAxisSpacing: AppMetrics.spaceSm,
+          childAspectRatio: _yearAspectRatio,
+        ),
+        itemBuilder: (context, index) {
+          final year = _first.year + index;
+          final isCurrent = year == currentYear;
+          return Material(
+            color: isCurrent ? colors.primary : Colors.transparent,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(AppMetrics.radiusSm),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              borderRadius: BorderRadius.circular(AppMetrics.radiusSm),
+              onTap: () => _selectYear(year),
+              child: Center(
+                child: Text(
+                  '$year',
+                  style: text.bodyMedium?.copyWith(
+                    color: isCurrent ? colors.onPrimary : colors.textPrimary,
+                    fontWeight: isCurrent ? FontWeight.w600 : FontWeight.w400,
+                    fontFeatures: AppTypography.tabularFigures,
+                  ),
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.appColors;
+    final localizations = MaterialLocalizations.of(context);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = constraints.maxWidth.clamp(0.0, 420.0).floorToDouble();
+        return Align(
+          alignment: Alignment.topCenter,
+          child: SizedBox(
+            width: width,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                SizedBox(
+                  height: AppMetrics.touchTargetMin,
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Align(
+                          alignment: Alignment.centerLeft,
+                          child: TextButton(
+                            key: const Key('app-calendar-mode-toggle'),
+                            style: AppTheme.textActionStyle(
+                              foregroundColor: colors.textPrimary,
+                            ),
+                            onPressed: () => _toggleYearPicker(width),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Flexible(
+                                  child: Text(
+                                    localizations.formatMonthYear(
+                                      _displayedMonth,
+                                    ),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                                const SizedBox(width: AppMetrics.spaceXs),
+                                Icon(
+                                  _pickingYear
+                                      ? Icons.arrow_drop_up_rounded
+                                      : Icons.arrow_drop_down_rounded,
+                                  size: AppMetrics.iconSm,
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                      if (!_pickingYear) ...[
+                        const SizedBox(width: AppMetrics.spaceXs),
+                        IconButton(
+                          key: const Key('app-calendar-prev'),
+                          tooltip: _canGoPrevious
+                              ? localizations.previousMonthTooltip
+                              : null,
+                          onPressed: _canGoPrevious ? _previousMonth : null,
+                          icon: const Icon(Icons.chevron_left_rounded),
+                        ),
+                        IconButton(
+                          key: const Key('app-calendar-next'),
+                          tooltip: _canGoNext
+                              ? localizations.nextMonthTooltip
+                              : null,
+                          onPressed: _canGoNext ? _nextMonth : null,
+                          icon: const Icon(Icons.chevron_right_rounded),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                if (_pickingYear)
+                  _buildYearGrid(context)
+                else
+                  _buildDayGrid(context, localizations),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
 }
 
 class _DatePickerContent extends StatefulWidget {
@@ -191,10 +553,11 @@ class _DatePickerContentState extends State<_DatePickerContent> {
                       key: const Key('app-date-selected'),
                       style: text.bodyMedium,
                     ),
-                    const SizedBox(height: AppMetrics.spaceMd),
+                    const SizedBox(height: AppMetrics.spaceSm),
                     Wrap(
                       spacing: AppMetrics.spaceSm,
                       runSpacing: AppMetrics.spaceXs,
+                      crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
                         OutlinedButton(
                           key: const Key('app-date-today'),
@@ -267,6 +630,7 @@ class _DatePickerContentState extends State<_DatePickerContent> {
             const SizedBox(height: AppMetrics.spaceSm),
             Wrap(
               alignment: WrapAlignment.end,
+              crossAxisAlignment: WrapCrossAlignment.center,
               spacing: AppMetrics.spaceSm,
               children: [
                 TextButton(

@@ -149,7 +149,11 @@ class _ElapsedState extends State<_Elapsed> {
         : '$quiet 秒前更新';
     return Text(
       '$elapsed · $activity',
-      style: quiet >= 30 ? TextStyle(color: context.appColors.warning) : null,
+      style: quiet >= 30
+          ? Theme.of(context).textTheme.bodySmall?.copyWith(
+              color: context.appColors.warning,
+            )
+          : null,
     );
   }
 }

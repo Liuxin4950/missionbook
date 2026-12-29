@@ -11,6 +11,7 @@ import 'package:mission_book/core/theme/app_theme.dart';
 import 'package:mission_book/application/missions/mission_service.dart';
 import 'package:mission_book/domain/repositories/repositories.dart';
 import 'package:mission_book/presentation/missions/form/mission_form_page.dart';
+import 'package:mission_book/presentation/widgets/app_date_picker.dart';
 
 // UTC 仍是 12 月 31 日，上海已跨年；默认日期测试不依赖运行当天。
 DateTime _formClock() => DateTime.utc(2031, 12, 31, 16, 5);
@@ -321,20 +322,20 @@ void main() {
     final dateButton = find.byKey(const ValueKey('mission-date'));
     await tester.tap(dateButton);
     await tester.pumpAndSettle();
-    expect(find.byType(CalendarDatePicker), findsOneWidget);
-    await tester.ensureVisible(find.byType(CalendarDatePicker));
+    expect(find.byType(AppCalendar), findsOneWidget);
+    await tester.ensureVisible(find.byType(AppCalendar));
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Next month'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('25').last);
     await tester.pumpAndSettle();
     expect(find.text('2026年11月25日'), findsOneWidget);
-    expect(find.byType(CalendarDatePicker), findsNothing);
+    expect(find.byType(AppCalendar), findsNothing);
     await tester.ensureVisible(dateButton);
     await tester.tap(dateButton);
     await tester.pumpAndSettle();
-    final calendar = tester.widget<CalendarDatePicker>(
-      find.byType(CalendarDatePicker),
+    final calendar = tester.widget<AppCalendar>(
+      find.byType(AppCalendar),
     );
     expect(calendar.initialDate, DateTime(2026, 11, 25));
     expect(calendar.firstDate.year, 1);
@@ -356,12 +357,12 @@ void main() {
     );
     await tester.tap(find.byKey(const ValueKey('mission-date')));
     await tester.pumpAndSettle();
-    expect(find.byType(CalendarDatePicker), findsOneWidget);
+    expect(find.byType(AppCalendar), findsOneWidget);
     await tester.ensureVisible(find.text('25').last);
     await tester.pumpAndSettle();
     await tester.tap(find.text('25').last);
     await tester.pumpAndSettle();
-    expect(find.byType(CalendarDatePicker), findsNothing);
+    expect(find.byType(AppCalendar), findsNothing);
     expect(find.text('2026年10月25日'), findsOneWidget);
     await tester.enterText(find.byKey(const ValueKey('mission-title')), '改日期');
     await tester.enterText(

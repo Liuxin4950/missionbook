@@ -1,3 +1,4 @@
+import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/app_tokens.dart';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
@@ -84,29 +85,28 @@ class MissionActionPair extends StatelessWidget {
   final Widget secondary;
   @override
   Widget build(BuildContext context) {
-    final style = ButtonStyle(
-      minimumSize: const WidgetStatePropertyAll(
-        Size(0, AppMetrics.actionMinHeight),
+    final filledStyle = AppTheme.primaryActionStyle(context, minWidth: 0);
+    final outlinedStyle = OutlinedButton.styleFrom(
+      minimumSize: const Size(0, AppMetrics.actionMinHeight),
+      textStyle: Theme.of(context).textTheme.labelLarge,
+      iconSize: AppMetrics.iconMd,
+      tapTargetSize: MaterialTapTargetSize.padded,
+      visualDensity: VisualDensity.standard,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.all(Radius.circular(AppMetrics.radiusMd)),
       ),
-      shape: WidgetStatePropertyAll(
-        RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(AppMetrics.radiusLg),
-        ),
-      ),
-      padding: const WidgetStatePropertyAll(
-        EdgeInsets.symmetric(
-          horizontal: AppMetrics.spaceLg,
-          vertical: AppMetrics.spaceMd,
-        ),
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppMetrics.spaceLg,
+        vertical: AppMetrics.spaceMd,
       ),
     );
     return FilledButtonTheme(
       data: FilledButtonThemeData(
-        style: style.merge(FilledButtonTheme.of(context).style),
+        style: filledStyle.merge(FilledButtonTheme.of(context).style),
       ),
       child: OutlinedButtonTheme(
         data: OutlinedButtonThemeData(
-          style: style.merge(OutlinedButtonTheme.of(context).style),
+          style: outlinedStyle.merge(OutlinedButtonTheme.of(context).style),
         ),
         child: LayoutBuilder(
           builder: (context, box) {
@@ -185,9 +185,7 @@ class ExecutionFocusRing extends StatelessWidget {
                           key: const Key('execution-focus'),
                           style: Theme.of(context).textTheme.displaySmall
                               ?.copyWith(
-                                fontFeatures: const [
-                                  FontFeature.tabularFigures(),
-                                ],
+                                fontFeatures: AppTypography.tabularFigures,
                               ),
                         ),
                       ),

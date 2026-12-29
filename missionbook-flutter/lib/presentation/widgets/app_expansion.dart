@@ -137,7 +137,7 @@ class _AppExpansionTileState extends State<AppExpansionTile> {
                         duration: duration,
                         curve: AppMotion.spatialCurveOf(context),
                         child: Icon(
-                          Icons.expand_more,
+                          Icons.expand_more_rounded,
                           size: widget.trailingIconSize,
                           color:
                               widget.iconColor ??

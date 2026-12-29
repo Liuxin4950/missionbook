@@ -260,12 +260,14 @@ class _AnalysisPanelState extends State<AnalysisPanel> {
           if (_requestError != null)
             Text(
               _requestError!,
-              style: TextStyle(color: context.appColors.error),
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: context.appColors.error,
+              ),
             ),
           if (scope.analysis.preferencesError != null)
             TextButton.icon(
               onPressed: _retryPreferences,
-              icon: const Icon(Icons.refresh),
+              icon: const Icon(Icons.refresh_rounded),
               label: Text(scope.analysis.preferencesError!),
             ),
           if (s.hasError)
@@ -278,6 +280,7 @@ class _AnalysisPanelState extends State<AnalysisPanel> {
               isError: failed || state == 'blocked',
             ),
           Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
             spacing: AppMetrics.spaceSm,
             runSpacing: AppMetrics.spaceSm,
             children: [

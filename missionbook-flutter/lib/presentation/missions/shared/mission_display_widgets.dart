@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import '../../../application/errors/user_error_message.dart';
 import '../../../application/missions/mission_service.dart';
+import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../domain/entities/execution_entities.dart';
 import '../../../domain/entities/mission_entities.dart';
@@ -239,10 +240,7 @@ class _MissionRetryButtonState extends State<MissionRetryButton> {
       : FilledButton(
           key: const Key('mission-retry'),
           onPressed: _opening ? null : _open,
-          style: FilledButton.styleFrom(
-            minimumSize: const Size.fromHeight(AppMetrics.actionMinHeight),
-            shape: const StadiumBorder(),
-          ),
+          style: AppTheme.primaryActionStyle(context),
           child: const Text('再次尝试'),
         );
 }

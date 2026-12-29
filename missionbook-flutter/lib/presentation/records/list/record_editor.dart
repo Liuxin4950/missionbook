@@ -195,13 +195,12 @@ class _RecordEditorState extends State<RecordEditor> {
   }
 
   Widget _pickerRow() => AdaptiveColumns(
-    minColumnWidth: 210,
+    minColumnWidth: 190,
     maxColumns: 2,
     spacing: AppMetrics.spaceMd,
     children: [
       SizedBox(
         width: double.infinity,
-        height: AppMetrics.touchTargetMin,
         child: FilledButton.tonalIcon(
           key: const Key('record-pick-photo'),
           onPressed: _busy ? null : _photo,
@@ -213,35 +212,31 @@ class _RecordEditorState extends State<RecordEditor> {
       ),
       SizedBox(
         width: double.infinity,
-        height: AppMetrics.touchTargetMin,
         child: OutlinedButton.icon(
           key: const Key('record-pick-file'),
           onPressed: _busy ? null : () => _pick(file: true),
-          icon: const Icon(Icons.attach_file),
+          icon: const Icon(Icons.attach_file_rounded),
           label: const Text('选择文件'),
         ),
       ),
     ],
   );
 
-  Widget _typeSelector(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      Text('记录类型', style: Theme.of(context).textTheme.titleSmall),
-      const SizedBox(height: AppMetrics.spaceSm),
-      IgnorePointer(
-        ignoring: _busy,
-        child: AppSegmentedControl<ContentType>(
-          options: const {
-            ContentType.text: '文字',
-            ContentType.code: '代码',
-            ContentType.manualRecord: '手动',
-          },
-          selected: _type,
-          onSelected: (value) => setState(() => _type = value),
-        ),
+  Widget _typeSelector(BuildContext context) => AppLabeledField(
+    label: '记录类型',
+    fieldSemantics: false,
+    child: IgnorePointer(
+      ignoring: _busy,
+      child: AppSegmentedControl<ContentType>(
+        options: const {
+          ContentType.text: '文字',
+          ContentType.code: '代码',
+          ContentType.manualRecord: '手动',
+        },
+        selected: _type,
+        onSelected: (value) => setState(() => _type = value),
       ),
-    ],
+    ),
   );
 
   Widget _attachmentSection(BuildContext context) {
@@ -300,13 +295,13 @@ class _RecordEditorState extends State<RecordEditor> {
               onPressed: _busy
                   ? null
                   : (image ? _photo : () => _pick(file: true)),
-              icon: const Icon(Icons.refresh, size: AppMetrics.iconSm),
+              icon: const Icon(Icons.refresh_rounded, size: AppMetrics.iconSm),
               label: Text(image ? '更换照片' : '更换文件'),
             ),
             const Spacer(),
             TextButton.icon(
               onPressed: _busy ? null : () => unawaited(_removeAttachment()),
-              icon: const Icon(Icons.delete_outline, size: AppMetrics.iconSm),
+              icon: const Icon(Icons.delete_outline_rounded, size: AppMetrics.iconSm),
               label: const Text('移除'),
             ),
           ],
@@ -315,10 +310,28 @@ class _RecordEditorState extends State<RecordEditor> {
     );
   }
 
+  Future<void> _pickOwnership() async {
+    final result = await chooseRecordOwnership(context);
+    if (result != null && mounted) {
+      setState(() {
+        _goal = result['goal'];
+        _node = result['node'];
+        _association = result['title'];
+      });
+    }
+  }
+
+  Future<void> _pickMaterialTask() async {
+    final choice = await chooseRecordMaterialTask(context);
+    if (choice != null && mounted) {
+      setState(() {
+        _mission = choice['mission'];
+      });
+    }
+  }
+
   Widget _associationRow(BuildContext context) {
-    final theme = Theme.of(context);
-    final enabled = !_busy;
-    final canChangeOwnership = enabled && widget.missionId == null;
+    final canChangeOwnership = !_busy && widget.missionId == null;
     final label = widget.missionId != null
         ? '保存后添加到当前任务材料'
         : _association ??
@@ -327,67 +340,13 @@ class _RecordEditorState extends State<RecordEditor> {
                   : _goal != null
                   ? '关联当前目标'
                   : '独立记录 · 可设置目标或节点');
-    return Material(
-      color: enabled
-          ? context.appColors.surfaceMuted
-          : context.appColors.disabled,
-      borderRadius: BorderRadius.circular(AppMetrics.radiusLg),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: canChangeOwnership
-            ? () async {
-                final result = await chooseRecordOwnership(context);
-                if (result != null && mounted) {
-                  setState(() {
-                    _goal = result['goal'];
-                    _node = result['node'];
-                    _association = result['title'];
-                  });
-                }
-              }
-            : null,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(
-            minHeight: AppMetrics.touchTargetMin,
-          ),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(
-              horizontal: AppMetrics.spaceLg,
-              vertical: AppMetrics.spaceMd,
-            ),
-            child: Row(
-              children: [
-                Icon(
-                  Icons.link,
-                  size: AppMetrics.iconMd,
-                  color: enabled
-                      ? context.appColors.textSecondary
-                      : context.appColors.onDisabled,
-                ),
-                const SizedBox(width: AppMetrics.spaceMd),
-                Expanded(
-                  child: Text(
-                    label,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      color: enabled
-                          ? context.appColors.textPrimary
-                          : context.appColors.onDisabled,
-                    ),
-                  ),
-                ),
-                if (canChangeOwnership)
-                  Icon(
-                    Icons.chevron_right,
-                    size: AppMetrics.iconMd,
-                    color: context.appColors.textSecondary,
-                  ),
-              ],
-            ),
-          ),
-        ),
-      ),
+    return AppSelectorField(
+      label: '记录归属',
+      value: label,
+      prefixIcon: Icons.link_rounded,
+      trailingIcon: canChangeOwnership ? Icons.chevron_right_rounded : null,
+      enabled: !_busy,
+      onTap: canChangeOwnership ? _pickOwnership : null,
     );
   }
 
@@ -401,148 +360,193 @@ class _RecordEditorState extends State<RecordEditor> {
   }
 
   @override
-  Widget build(BuildContext context) => PopScope(
-    canPop:
-        !_busy && (_allowPop || (_attachment == null && _text.text.isEmpty)),
-    onPopInvokedWithResult: (didPop, _) async {
-      if (didPop || _busy) return;
-      final discard = await AppConfirmDialog.show(
-        context: context,
-        title: '丢弃未保存的记录？',
-        message: '照片和文字尚未保存。',
-        cancelText: '继续编辑',
-        confirmText: '丢弃',
-      );
-      if (discard && context.mounted) {
-        setState(() => _allowPop = true);
-        Navigator.pop(context);
-      }
-    },
-    child: Scaffold(
-      appBar: _camera ? null : AppTopBar(title: '添加记录', canGoBack: !_busy),
-      body: _camera
-          ? PhotoCapturePanel(
-              fullScreen: true,
-              title: '随手记录',
-              onConfirmed: _capture,
-              onBack: () {
-                if (widget.capture &&
-                    _attachment == null &&
-                    _text.text.isEmpty) {
-                  Navigator.of(context).maybePop();
-                } else {
+  Widget build(BuildContext context) {
+    return PopScope(
+      canPop:
+          !_busy && (_allowPop || (_attachment == null && _text.text.isEmpty)),
+      onPopInvokedWithResult: (didPop, _) async {
+        if (didPop || _busy) return;
+        final discard = await AppConfirmDialog.show(
+          context: context,
+          title: '丢弃未保存的记录？',
+          message: '照片和文字尚未保存。',
+          cancelText: '继续编辑',
+          confirmText: '丢弃',
+        );
+        if (discard && context.mounted) {
+          setState(() => _allowPop = true);
+          Navigator.pop(context);
+        }
+      },
+      child: Scaffold(
+        appBar: _camera
+            ? null
+            : AppTopBar(
+                title: '添加记录',
+                maxContentWidth: AppLayout.formMaxWidth,
+                canGoBack: !_busy,
+              ),
+        body: _camera
+            ? PhotoCapturePanel(
+                fullScreen: true,
+                title: '随手记录',
+                onConfirmed: _capture,
+                onBack: () {
+                  if (widget.capture &&
+                      _attachment == null &&
+                      _text.text.isEmpty) {
+                    Navigator.of(context).maybePop();
+                  } else {
+                    setState(() => _camera = false);
+                  }
+                },
+                onChooseFile: () {
                   setState(() => _camera = false);
-                }
-              },
-              onChooseFile: () {
-                setState(() => _camera = false);
-                _pick();
-              },
-              onCancel: () => setState(() => _camera = false),
-            )
-          : SafeArea(
-              top: false,
-              child: SingleChildScrollView(
-                padding: AppLayout.pagePadding(context),
-                child: Center(
+                  _pick();
+                },
+                onCancel: () => setState(() => _camera = false),
+              )
+            : SafeArea(
+                top: false,
+                bottom: false,
+                child: Align(
+                  alignment: Alignment.topCenter,
                   child: ConstrainedBox(
                     constraints: BoxConstraints(
                       maxWidth: pageContentMaxWidth(
                         context,
-                        AppLayout.maxPageWidth,
+                        AppLayout.formMaxWidth,
                       ),
                     ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        AppSectionCard(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              if (_attachment != null)
-                                _attachmentSection(context)
-                              else ...[
-                                _pickerRow(),
+                    child: SingleChildScrollView(
+                      keyboardDismissBehavior:
+                          ScrollViewKeyboardDismissBehavior.onDrag,
+                      padding: AppLayout.pagePadding(context),
+                      child: AdaptiveColumns(
+                        minColumnWidth: 420,
+                        maxColumns: 2,
+                        children: [
+                          AppSectionCard(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                const AppSectionHeader('记录内容'),
                                 const SizedBox(height: AppMetrics.spaceLg),
-                                _typeSelector(context),
+                                if (_attachment != null)
+                                  _attachmentSection(context)
+                                else ...[
+                                  AppLabeledField(
+                                    label: '附件（选填）',
+                                    fieldSemantics: false,
+                                    child: _pickerRow(),
+                                  ),
+                                  const SizedBox(height: AppMetrics.spaceLg),
+                                  _typeSelector(context),
+                                ],
+                                const SizedBox(height: AppMetrics.spaceLg),
+                                AppTextField(
+                                  key: const Key('record-content-input'),
+                                  label: _contentLabel,
+                                  hint: _contentHint,
+                                  controller: _text,
+                                  minLines: 6,
+                                  maxLines: 14,
+                                  readOnly: _busy,
+                                  style:
+                                      _type == ContentType.code &&
+                                          _attachment == null
+                                      ? AppTypography.codeStyle(context)
+                                      : null,
+                                  onChanged: (_) => setState(() {}),
+                                ),
                               ],
-                              const SizedBox(height: AppMetrics.spaceLg),
-                              AppTextField(
-                                key: const Key('record-content-input'),
-                                label: _contentLabel,
-                                hint: _contentHint,
-                                controller: _text,
-                                minLines: 4,
-                                maxLines: 12,
-                                readOnly: _busy,
-                                onChanged: (_) => setState(() {}),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(height: AppMetrics.spaceXl),
-                        _associationRow(context),
-                        if (widget.missionId == null)
-                          TextButton.icon(
-                            onPressed: _busy
-                                ? null
-                                : () async {
-                                    final choice =
-                                        await chooseRecordMaterialTask(context);
-                                    if (choice != null && mounted) {
-                                      setState(() {
-                                        _mission = choice['mission'];
-                                      });
-                                    }
-                                  },
-                            icon: const Icon(Icons.attach_file),
-                            label: Text(
-                              _mission == null ? '同时用作任务材料（可选）' : '保存时同时提交任务材料',
                             ),
                           ),
-                        if (_mission != null && widget.missionId == null)
-                          TextButton(
-                            onPressed: _busy
-                                ? null
-                                : () => setState(() => _mission = null),
-                            child: const Text('仅保存记录'),
-                          ),
-                        if (_error != null) ...[
-                          const SizedBox(height: AppMetrics.spaceMd),
-                          Container(
-                            padding: const EdgeInsets.all(AppMetrics.spaceMd),
-                            decoration: BoxDecoration(
-                              color: context.appColors.errorSoft,
-                              borderRadius: BorderRadius.circular(
-                                AppMetrics.radiusMd,
-                              ),
-                            ),
-                            child: Text(
-                              _error!,
-                              style: Theme.of(context).textTheme.bodyMedium
-                                  ?.copyWith(color: context.appColors.error),
+                          AppSectionCard(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                const AppSectionHeader('归属与用途'),
+                                const SizedBox(height: AppMetrics.spaceLg),
+                                _associationRow(context),
+                                if (widget.missionId == null) ...[
+                                  const SizedBox(height: AppMetrics.spaceLg),
+                                  AppSelectorField(
+                                    label: '任务材料（选填）',
+                                    value: _mission == null
+                                        ? '同时用作任务材料（可选）'
+                                        : '保存时同时提交任务材料',
+                                    prefixIcon: Icons.attach_file_rounded,
+                                    trailingIcon: Icons.chevron_right_rounded,
+                                    enabled: !_busy,
+                                    onTap: _pickMaterialTask,
+                                  ),
+                                  if (_mission != null) ...[
+                                    const SizedBox(height: AppMetrics.spaceXs),
+                                    Align(
+                                      alignment: Alignment.centerLeft,
+                                      child: TextButton(
+                                        onPressed: _busy
+                                            ? null
+                                            : () => setState(
+                                                () => _mission = null,
+                                              ),
+                                        child: const Text('仅保存记录'),
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              ],
                             ),
                           ),
                         ],
-                        const SizedBox(height: AppMetrics.spaceXl),
-                        FilledButton(
-                          onPressed: _busy ? null : _save,
-                          style: FilledButton.styleFrom(
-                            minimumSize: const Size.fromHeight(
-                              AppMetrics.actionMinHeight,
-                            ),
-                          ),
-                          child: Text(_busy ? '正在保存…' : '保存记录'),
-                        ),
-                        const SizedBox(height: AppMetrics.spaceXl),
-                      ],
+                      ),
                     ),
                   ),
                 ),
               ),
-            ),
-    ),
-  );
+        bottomNavigationBar: _camera
+            ? null
+            : SafeArea(
+                top: false,
+                child: PageFooterBar(
+                  maxContentWidth: AppLayout.formMaxWidth,
+                  topPadding: AppMetrics.spaceMd,
+                  bottomPadding:
+                      AppMetrics.spaceLg + MediaQuery.viewInsetsOf(context).bottom,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (_error != null) ...[
+                        Container(
+                          padding: const EdgeInsets.all(AppMetrics.spaceMd),
+                          decoration: BoxDecoration(
+                            color: context.appColors.errorSoft,
+                            borderRadius: BorderRadius.circular(
+                              AppMetrics.radiusMd,
+                            ),
+                          ),
+                          child: Text(
+                            _error!,
+                            style: Theme.of(context).textTheme.bodyMedium
+                                ?.copyWith(color: context.appColors.error),
+                          ),
+                        ),
+                        const SizedBox(height: AppMetrics.spaceMd),
+                      ],
+                      FilledButton(
+                        onPressed: _busy ? null : _save,
+                        style: AppTheme.primaryActionStyle(context),
+                        child: Text(_busy ? '正在保存…' : '保存记录'),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+      ),
+    );
+  }
 }
 
 Future<Map<String, String>?> chooseRecordOwnership(BuildContext context) =>

@@ -239,6 +239,7 @@ class _AssistantPlanningSettingsState extends State<AssistantPlanningSettings> {
                 const SizedBox(height: AppMetrics.spaceSm),
               ],
               Wrap(
+                crossAxisAlignment: WrapCrossAlignment.center,
                 spacing: AppMetrics.spaceSm,
                 runSpacing: AppMetrics.spaceXs,
                 children: [
@@ -469,7 +470,9 @@ class _PlanningAuthorizationDialogState
                   padding: const EdgeInsets.only(top: AppMetrics.spaceSm),
                   child: Text(
                     _error!,
-                    style: TextStyle(color: context.appColors.error),
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: context.appColors.error,
+                    ),
                   ),
                 ),
             ],

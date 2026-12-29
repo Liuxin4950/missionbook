@@ -11,7 +11,6 @@ import '../../../application/assistant/development_mode_controller.dart';
 import '../../../application/assistant/development_session_features.dart';
 import '../../../application/assistant/assistant_speech.dart';
 import '../../../core/layout/app_layout.dart';
-import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
 import 'assistant_chat_helpers.dart';
@@ -328,7 +327,6 @@ class _EnvironmentSetup extends StatelessWidget {
     final status = controller.runtimeStatus;
     final installed = status.installed;
     final corrupt = status.corrupt;
-    final actionStyle = AppTheme.actionGroupStyle(context);
     final nativeDesktop = controller.isNativeDesktop;
     final busy = controller.environmentBusy;
     final runtimeVersion = status.runtimeVersion ?? '';
@@ -400,7 +398,7 @@ class _EnvironmentSetup extends StatelessWidget {
           Container(
             padding: const EdgeInsets.symmetric(
               horizontal: AppMetrics.spaceSm,
-              vertical: 4,
+              vertical: AppMetrics.spaceXs,
             ),
             decoration: BoxDecoration(
               color: colors.surfaceMuted,
@@ -465,7 +463,6 @@ class _EnvironmentSetup extends StatelessWidget {
           runSpacing: AppMetrics.spaceSm,
           children: [
             FilledButton.icon(
-              style: actionStyle,
               key: const Key('assistant-development-primary'),
               onPressed: busy
                   ? null
@@ -506,7 +503,6 @@ class _EnvironmentSetup extends StatelessWidget {
             ),
             if (updateAvailable)
               FilledButton.tonalIcon(
-                style: actionStyle,
                 key: const Key('development-upgrade'),
                 onPressed: busy ? null : () => unawaited(controller.upgrade()),
                 icon: const Icon(Icons.upgrade_rounded),
@@ -514,14 +510,12 @@ class _EnvironmentSetup extends StatelessWidget {
               ),
             if (installed)
               OutlinedButton.icon(
-                style: actionStyle,
                 onPressed: busy ? null : onPickWorkspace,
                 icon: const Icon(Icons.folder_open_rounded),
                 label: const Text('选择项目目录'),
               ),
             if (installed)
               TextButton.icon(
-                style: actionStyle,
                 key: const Key('development-check-update'),
                 onPressed: busy
                     ? null
@@ -535,7 +529,6 @@ class _EnvironmentSetup extends StatelessWidget {
                 label: Text(controller.checkingUpdate ? '检查中' : '检查更新'),
               ),
             TextButton.icon(
-              style: actionStyle,
               onPressed: onOpenSettings,
               icon: const Icon(Icons.tune_outlined),
               label: const Text('环境设置'),
@@ -1639,7 +1632,7 @@ class _DevelopmentComposerState extends State<DevelopmentComposer> {
     margin: const EdgeInsets.only(top: AppMetrics.spaceXs),
     padding: const EdgeInsets.symmetric(
       horizontal: AppMetrics.spaceSm,
-      vertical: 4,
+      vertical: AppMetrics.spaceXs,
     ),
     decoration: BoxDecoration(
       color: context.appColors.primarySoft,
@@ -1788,6 +1781,7 @@ class _DevelopmentComposerState extends State<DevelopmentComposer> {
       key: const Key('development-send-mode-bar'),
       padding: const EdgeInsets.only(top: AppMetrics.spaceXs),
       child: Wrap(
+        crossAxisAlignment: WrapCrossAlignment.center,
         spacing: AppMetrics.spaceXs,
         runSpacing: AppMetrics.spaceXs,
         children: [
@@ -1918,7 +1912,10 @@ Future<Workspace?> showDevelopmentWorkspacePicker(
     context: context,
     builder: (context) => AlertDialog(
       scrollable: true,
-      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      insetPadding: const EdgeInsets.symmetric(
+        horizontal: AppMetrics.spaceLg,
+        vertical: AppMetrics.spaceMd,
+      ),
       title: const Text('选择项目目录'),
       content: SizedBox(
         width: _developmentDialogContentWidth(context, 520),
@@ -2034,7 +2031,10 @@ class _DirectoryBrowserDialogState extends State<_DirectoryBrowserDialog> {
     final level = _level;
     return AlertDialog(
       scrollable: true,
-      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      insetPadding: const EdgeInsets.symmetric(
+        horizontal: AppMetrics.spaceLg,
+        vertical: AppMetrics.spaceMd,
+      ),
       title: Text(level?.path ?? '选择目录'),
       content: SizedBox(
         width: _developmentDialogContentWidth(context, 560),
@@ -2062,7 +2062,9 @@ class _DirectoryBrowserDialogState extends State<_DirectoryBrowserDialog> {
                 ),
                 child: Text(
                   _error!,
-                  style: TextStyle(color: context.appColors.error),
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: context.appColors.error,
+                  ),
                 ),
               ),
             Expanded(

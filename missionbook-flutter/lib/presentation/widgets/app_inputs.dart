@@ -254,7 +254,10 @@ class AppSearchField extends StatelessWidget {
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
     final colors = context.appColors;
-    final fieldStyle = dense ? text.bodyMedium : text.bodyLarge;
+    final fieldStyle = text.bodyLarge;
+    final hintStyle = (dense ? text.bodyMedium : text.bodyLarge)?.copyWith(
+      color: colors.textSecondary,
+    );
 
     Widget buildInput(Widget? clearButton) => TextField(
       key: fieldKey,
@@ -271,7 +274,7 @@ class AppSearchField extends StatelessWidget {
         filled: true,
         fillColor: dense ? colors.surfaceMuted : null,
         hintText: hintText,
-        hintStyle: fieldStyle?.copyWith(color: colors.textSecondary),
+        hintStyle: hintStyle,
         contentPadding: dense
             ? const EdgeInsets.symmetric(
                 horizontal: AppMetrics.spaceSm,
@@ -280,19 +283,19 @@ class AppSearchField extends StatelessWidget {
             : null,
         border: dense
             ? OutlineInputBorder(
-                borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
+                borderRadius: BorderRadius.circular(AppMetrics.radiusSm),
                 borderSide: BorderSide.none,
               )
             : null,
         enabledBorder: dense
             ? OutlineInputBorder(
-                borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
+                borderRadius: BorderRadius.circular(AppMetrics.radiusSm),
                 borderSide: BorderSide.none,
               )
             : null,
         focusedBorder: dense
             ? OutlineInputBorder(
-                borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
+                borderRadius: BorderRadius.circular(AppMetrics.radiusSm),
                 borderSide: BorderSide(
                   color: colors.primary,
                   width: AppMetrics.strokeFocus,
@@ -608,7 +611,7 @@ class AppSelectionTile extends StatelessWidget {
             duration: duration,
             curve: curve,
             child: const ExcludeSemantics(
-              child: Icon(Icons.check, size: AppMetrics.iconSm),
+              child: Icon(Icons.check_rounded, size: AppMetrics.iconSm),
             ),
           ),
         ),
@@ -643,11 +646,11 @@ class AppSegmentedControl<T> extends StatelessWidget {
   Widget build(BuildContext context) {
     if (pill) return _buildPill(context);
     final theme = Theme.of(context);
-    const itemRadius = AppMetrics.radiusMd;
+    const itemRadius = AppMetrics.radiusSm;
     return DecoratedBox(
       decoration: BoxDecoration(
         color: theme.colorScheme.surfaceContainer,
-        borderRadius: BorderRadius.circular(AppMetrics.radiusLg),
+        borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
       ),
       child: Padding(
         padding: const EdgeInsets.all(AppMetrics.spaceXs),
@@ -697,10 +700,11 @@ class AppSegmentedControl<T> extends StatelessWidget {
                                   : theme.colorScheme.onSurfaceVariant,
                               padding: const EdgeInsets.all(AppMetrics.spaceSm),
                             ).copyWith(
-                              // 普通分段按钮与后面的选中面等高。
+                              // 普通分段按钮与后面的选中面等高，外轨道总高 48dp 对齐输入框。
                               minimumSize: const WidgetStatePropertyAll(
-                                Size(0, AppMetrics.touchTargetMin),
+                                Size(0, 40),
                               ),
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                               animationDuration: AppMotion.resolve(
                                 context,
                                 AppMotion.quick,
@@ -751,8 +755,8 @@ class AppSegmentedControl<T> extends StatelessWidget {
                 highlightForeground: selected
                     ? appColors.primary
                     : hoveredLabel,
-                textStyle: theme.textTheme.titleMedium?.copyWith(
-                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                textStyle: theme.textTheme.labelMedium?.copyWith(
+                  fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
                 ),
                 hitPadding: const EdgeInsets.symmetric(
                   horizontal: inset,

@@ -130,15 +130,11 @@ class _MissionTimetableState extends VisibleClockState<MissionTimetable> {
             crossAxisAlignment: WrapCrossAlignment.center,
             spacing: AppMetrics.spaceSm,
             children: [
-              if (!widget.embedded)
-                Text('时间安排', style: theme.textTheme.labelLarge),
+              if (!widget.embedded) const AppSectionHeader('时间安排'),
               if (widget.showViewToggle)
                 TextButton(
                   onPressed: () =>
                       setState(() => _showTimeline = !_showTimeline),
-                  style: TextButton.styleFrom(
-                    textStyle: theme.textTheme.labelSmall,
-                  ),
                   child: Text(compact ? '查看时间轴' : '紧凑列表'),
                 ),
               if (_layout.conflicts.isNotEmpty)
@@ -336,9 +332,6 @@ class _MissionTimetableState extends VisibleClockState<MissionTimetable> {
               onPressed:
                   widget.onShowList ??
                   () => setState(() => _showTimeline = false),
-              style: TextButton.styleFrom(
-                textStyle: theme.textTheme.labelSmall,
-              ),
               child: Text('${shortSlots.length} 项较短时段 · 在列表中查看'),
             ),
         ],

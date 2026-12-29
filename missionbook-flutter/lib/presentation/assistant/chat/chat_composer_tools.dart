@@ -13,6 +13,7 @@ import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
 import '../shared/assistant_display_widgets.dart';
 import 'chat_composer_controls.dart';
+import '../../widgets/app_inputs.dart';
 import '../../widgets/app_menu.dart';
 import '../../widgets/app_sheets.dart';
 
@@ -363,7 +364,7 @@ class ChatModelControlState extends State<ChatModelControl> {
                           ),
                           if (enabled)
                             const Icon(
-                              Icons.expand_more,
+                              Icons.expand_more_rounded,
                               size: AppMetrics.iconXs,
                             ),
                         ],
@@ -568,26 +569,19 @@ class _ChatModelPopoverState extends State<_ChatModelPopover> {
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         Padding(
-                          padding: const EdgeInsets.fromLTRB(10, 2, 10, 6),
-                          child: TextField(
+                          padding: const EdgeInsets.only(
+                            bottom: AppMetrics.spaceXs,
+                          ),
+                          child: AppSearchField(
+                            fieldKey: const Key('chat-model-search-input'),
+                            hintText: '搜索模型',
                             controller: _searchController,
                             onChanged: (value) =>
                                 setState(() => _query = value.trim()),
-                            style: text.bodyMedium,
-                            decoration: InputDecoration(
-                              isDense: true,
-                              filled: false,
-                              border: InputBorder.none,
-                              enabledBorder: InputBorder.none,
-                              focusedBorder: InputBorder.none,
-                              contentPadding: const EdgeInsets.symmetric(
-                                vertical: 4,
-                              ),
-                              hintText: '搜索模型...',
-                              hintStyle: text.bodyMedium?.copyWith(
-                                color: appColors.textSecondary,
-                              ),
-                            ),
+                            onClear: () {
+                              _searchController.clear();
+                              setState(() => _query = '');
+                            },
                           ),
                         ),
                         ConstrainedBox(
@@ -739,8 +733,8 @@ class _ChatModelPopoverState extends State<_ChatModelPopover> {
                                         ),
                                         Icon(
                                           _showModels
-                                              ? Icons.expand_more
-                                              : Icons.expand_less,
+                                              ? Icons.expand_more_rounded
+                                              : Icons.expand_less_rounded,
                                           size: AppMetrics.iconXs,
                                         ),
                                       ],

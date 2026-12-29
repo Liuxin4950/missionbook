@@ -241,9 +241,7 @@ class _DevelopmentDiffViewState extends State<DevelopmentDiffView> {
   @override
   Widget build(BuildContext context) {
     if (widget.diff.isEmpty) return const SizedBox.shrink();
-    final monoStyle = Theme.of(
-      context,
-    ).textTheme.bodySmall?.copyWith(fontFamily: 'monospace', height: 1.45);
+    final monoStyle = AppTypography.codeStyle(context);
     if (_lines.length > _maxStyledLines) {
       return SelectionArea(
         child: SingleChildScrollView(
@@ -334,7 +332,7 @@ class DevelopmentChangeCard extends StatelessWidget {
                 Expanded(
                   child: Text(
                     '改动了 ${changes.length} 个文件 +$added −$removed',
-                    style: textTheme.labelLarge?.copyWith(
+                    style: textTheme.titleMedium?.copyWith(
                       color: colors.textPrimary,
                     ),
                   ),
@@ -363,10 +361,7 @@ class DevelopmentChangeCard extends StatelessWidget {
                         change.path,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: textTheme.bodySmall?.copyWith(
-                          fontFamily: 'monospace',
-                          color: colors.textPrimary,
-                        ),
+                        style: AppTypography.codeStyle(context),
                       ),
                     ),
                     const SizedBox(width: AppMetrics.spaceSm),

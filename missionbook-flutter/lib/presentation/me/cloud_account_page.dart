@@ -11,9 +11,11 @@ import '../../application/cloud/snapshot_sync_ports.dart';
 import '../../application/cloud/snapshot_sync_service.dart';
 import '../../application/settings/device_settings_ports.dart';
 import '../../core/layout/app_layout.dart';
+import '../../core/theme/app_theme.dart';
 import '../../core/theme/app_tokens.dart';
 import '../../core/theme/colors.dart';
 import '../widgets/app_chrome.dart';
+import '../widgets/app_common_widgets.dart';
 import '../widgets/app_inputs.dart';
 import '../widgets/app_settings_widgets.dart';
 import '../widgets/app_sheets.dart';
@@ -311,11 +313,9 @@ class _CloudAccountPageState extends State<CloudAccountPage> {
                     const SizedBox(height: AppMetrics.spaceLg),
                     FilledButton(
                       key: const Key('cloud-password-save'),
-                      style: FilledButton.styleFrom(
-                        minimumSize: const Size(
-                          AppMetrics.touchTargetMin,
-                          AppMetrics.actionMinHeight,
-                        ),
+                      style: AppTheme.primaryActionStyle(
+                        context,
+                        minWidth: AppMetrics.touchTargetMin,
                       ),
                       onPressed: busy ? null : submit,
                       child: Text(busy ? '正在修改…' : '确认修改'),
@@ -823,11 +823,9 @@ class _CloudAccountPageState extends State<CloudAccountPage> {
             const SizedBox(height: AppMetrics.spaceXl),
             FilledButton(
               key: const Key('cloud-auth-submit'),
-              style: FilledButton.styleFrom(
-                minimumSize: const Size(
-                  AppMetrics.touchTargetMin,
-                  AppMetrics.actionMinHeight,
-                ),
+              style: AppTheme.primaryActionStyle(
+                context,
+                minWidth: AppMetrics.touchTargetMin,
               ),
               onPressed: busy ? null : _submitAuth,
               child: Row(
@@ -1116,18 +1114,20 @@ class _CloudAccountPageState extends State<CloudAccountPage> {
             spacing: AppMetrics.spaceSm,
             runSpacing: AppMetrics.spaceSm,
             children: [
-              _StatusChip(
+              AppStatusBadge(
                 icon: syncEnabled
                     ? Icons.cloud_done_outlined
                     : Icons.cloud_off_outlined,
                 label: syncEnabled ? '本机已授权同步' : '仅本机使用',
-                highlighted: syncEnabled,
+                pill: true,
+                tone: syncEnabled ? AppBadgeTone.primary : AppBadgeTone.neutral,
+                emphasized: syncEnabled,
               ),
               if (currentDevice != null)
-                _StatusChip(
+                AppStatusBadge(
                   icon: _platformIcon(currentDevice.platform),
                   label: currentDevice.deviceName,
-                  highlighted: false,
+                  pill: true,
                 ),
             ],
           ),
@@ -1169,6 +1169,7 @@ class _CloudAccountPageState extends State<CloudAccountPage> {
                   widget.dataManagement != null)) ...[
             const SizedBox(height: AppMetrics.spaceLg),
             Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
               spacing: AppMetrics.spaceSm,
               runSpacing: AppMetrics.spaceSm,
               children: [
@@ -1288,54 +1289,6 @@ class _PromiseItem extends StatelessWidget {
           ),
         ),
       ],
-    );
-  }
-}
-
-class _StatusChip extends StatelessWidget {
-  const _StatusChip({
-    required this.icon,
-    required this.label,
-    required this.highlighted,
-  });
-
-  final IconData icon;
-  final String label;
-  final bool highlighted;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = context.appColors;
-    final text = Theme.of(context).textTheme;
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: highlighted ? colors.primarySoft : colors.surfaceMuted,
-        borderRadius: BorderRadius.circular(AppMetrics.radiusPill),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(
-          horizontal: AppMetrics.spaceMd,
-          vertical: AppMetrics.spaceXs,
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              icon,
-              size: AppMetrics.iconXs,
-              color: highlighted ? colors.primary : colors.textSecondary,
-            ),
-            const SizedBox(width: AppMetrics.spaceXs),
-            Text(
-              label,
-              style: text.bodySmall?.copyWith(
-                color: highlighted ? colors.primary : colors.textSecondary,
-                fontWeight: highlighted ? FontWeight.w600 : FontWeight.w400,
-              ),
-            ),
-          ],
-        ),
-      ),
     );
   }
 }
@@ -1471,11 +1424,9 @@ class _CloudNicknameSheetState extends State<_CloudNicknameSheet> {
               const SizedBox(height: AppMetrics.spaceLg),
               FilledButton(
                 key: const Key('cloud-nickname-save'),
-                style: FilledButton.styleFrom(
-                  minimumSize: const Size(
-                    AppMetrics.touchTargetMin,
-                    AppMetrics.actionMinHeight,
-                  ),
+                style: AppTheme.primaryActionStyle(
+                  context,
+                  minWidth: AppMetrics.touchTargetMin,
                 ),
                 onPressed: busy ? null : _save,
                 child: Text(busy ? '正在保存…' : '保存'),

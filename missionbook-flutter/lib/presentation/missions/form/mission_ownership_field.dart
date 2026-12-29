@@ -105,7 +105,7 @@ class _MissionOwnershipFieldState extends State<MissionOwnershipField> {
                         for (var i = 0; i < names.length; i++) ...[
                           if (i > 0)
                             Icon(
-                              Icons.chevron_right,
+                              Icons.chevron_right_rounded,
                               size: AppMetrics.iconSm,
                               color: context.appColors.textSecondary,
                             ),
@@ -140,7 +140,7 @@ class _MissionOwnershipFieldState extends State<MissionOwnershipField> {
                   ),
                   const SizedBox(width: AppMetrics.spaceSm),
                   Icon(
-                    Icons.expand_more,
+                    Icons.expand_more_rounded,
                     size: AppMetrics.iconMd,
                     color: context.appColors.primary,
                   ),
@@ -363,7 +363,7 @@ class _OwnershipPickerState extends State<_OwnershipPicker> {
                               subtitle: Text(option.path),
                               trailing: option.value == widget.value
                                   ? Icon(
-                                      Icons.check,
+                                      Icons.check_rounded,
                                       color: context.appColors.primary,
                                     )
                                   : null,
@@ -392,7 +392,7 @@ class _OwnershipPickerState extends State<_OwnershipPicker> {
     title: const Text('独立任务'),
     subtitle: const Text('不关联目标或节点'),
     trailing: widget.value.goalId == null
-        ? Icon(Icons.check, color: context.appColors.primary)
+        ? Icon(Icons.check_rounded, color: context.appColors.primary)
         : null,
     onTap: () => Navigator.pop(context, const MissionOwnership()),
   );

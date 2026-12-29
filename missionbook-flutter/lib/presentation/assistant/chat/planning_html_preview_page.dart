@@ -343,6 +343,7 @@ class _PlanningHtmlPreviewPanelState extends State<PlanningHtmlPreviewPanel> {
                 ],
               ),
               Wrap(
+                crossAxisAlignment: WrapCrossAlignment.center,
                 spacing: AppMetrics.spaceXs,
                 children: [
                   if (_tab == _PreviewViewTab.rendered && handle != null)

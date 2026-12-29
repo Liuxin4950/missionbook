@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:markdown/markdown.dart' as md;
 
-import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
 import 'assistant_display_widgets.dart';
 
@@ -61,10 +60,7 @@ class AssistantMathInlineElementBuilder extends MarkdownElementBuilder {
     TextStyle? parentStyle,
   ) {
     final style =
-        parentStyle ??
-        preferredStyle ??
-        Theme.of(context).textTheme.bodyLarge ??
-        AppTypography.readingBody;
+        parentStyle ?? preferredStyle ?? Theme.of(context).textTheme.bodyLarge!;
     final scaler = MediaQuery.textScalerOf(context);
     final span = buildAssistantMathSpan(
       element.textContent,
@@ -98,8 +94,7 @@ class AssistantMathBlock extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final style =
-        Theme.of(context).textTheme.bodyLarge ?? AppTypography.readingBody;
+    final style = Theme.of(context).textTheme.bodyLarge!;
     final scaler = MediaQuery.textScalerOf(context);
     final span = buildAssistantMathSpan(
       raw,

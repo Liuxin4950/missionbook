@@ -321,15 +321,8 @@ class AssistantCodeBlock extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
     final appColors = context.appColors;
-    final baseStyle =
-        theme.textTheme.bodySmall?.copyWith(
-          fontFamily: 'monospace',
-          height: 1.45,
-        ) ??
-        AppTypography.metadata.copyWith(fontFamily: 'monospace', height: 1.45);
+    final baseStyle = AppTypography.codeStyle(context);
     final styleOf = <AssistantCodeTokenKind, TextStyle?>{
       AssistantCodeTokenKind.plain: baseStyle,
       AssistantCodeTokenKind.keyword: baseStyle.copyWith(
@@ -342,7 +335,9 @@ class AssistantCodeBlock extends StatelessWidget {
         color: appColors.textSecondary,
         fontStyle: FontStyle.italic,
       ),
-      AssistantCodeTokenKind.number: baseStyle.copyWith(color: colors.tertiary),
+      AssistantCodeTokenKind.number: baseStyle.copyWith(
+        color: appColors.scheduleBlueAccent,
+      ),
       AssistantCodeTokenKind.punctuation: baseStyle.copyWith(
         color: appColors.textSecondary,
       ),
@@ -360,7 +355,7 @@ class AssistantCodeBlock extends StatelessWidget {
                 language ?? '代码',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.labelSmall?.copyWith(
+                style: Theme.of(context).textTheme.labelSmall?.copyWith(
                   color: appColors.textSecondary,
                 ),
               ),

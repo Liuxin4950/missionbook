@@ -1209,6 +1209,7 @@ extension _AssistantComposer on _AssistantPageState {
                         padding: const EdgeInsets.all(AppMetrics.spaceXl),
                         child: SelectableText(
                           AssistantAttachment.textFile(file.block)!.text,
+                          style: AppTypography.proseStyle(context),
                         ),
                       ),
               ),

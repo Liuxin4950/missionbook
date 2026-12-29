@@ -152,7 +152,7 @@ class ChatComposerMenu<T> extends StatelessWidget {
                       ),
                     ),
                   ),
-                  const Icon(Icons.expand_more, size: AppMetrics.iconXs),
+                  const Icon(Icons.expand_more_rounded, size: AppMetrics.iconXs),
                 ],
               ),
       ),

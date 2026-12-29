@@ -3,14 +3,14 @@ part of 'assistant_page.dart';
 extension _AssistantPageDevelopment on _AssistantPageState {
   bool get _developmentWebViewActive =>
       _developmentModeSelected &&
-      !_librarySpaceSelected &&
+      !_showingSidebarUtility &&
       _development.viewMode == DevelopmentViewMode.web &&
       _development.webReady;
 
   Widget _buildConversationSlot(AssistantController controller) {
     final content = _buildConversationSurface(controller);
     final bridge = _development.bridge;
-    if (bridge == null || !_developmentModeSelected || _librarySpaceSelected) {
+    if (bridge == null || !_developmentModeSelected || _showingSidebarUtility) {
       return content;
     }
     return DevelopmentReview(bridge: bridge, child: content);
@@ -23,6 +23,13 @@ extension _AssistantPageDevelopment on _AssistantPageState {
         embedded: true,
         onReferenceFile: _referenceLibraryFileFromSpace,
         onReferenceFiles: _referenceLibraryFilesFromSpace,
+      );
+    }
+    if (_schedulesSelected) {
+      return PlanningSchedulesPage(
+        controller: controller,
+        development: _development,
+        embedded: true,
       );
     }
     final launchUrl = _development.webLaunchUrl;
@@ -285,7 +292,7 @@ extension _AssistantPageDevelopment on _AssistantPageState {
       return [
         AppMenuButton<VoidCallback>(
           tooltip: '更多开发操作',
-          icon: const Icon(Icons.more_horiz_rounded),
+          icon: const Icon(Icons.more_horiz),
           onSelected: (action) => action(),
           itemBuilder: (_) => [
             if (webReady)
@@ -359,8 +366,8 @@ extension _AssistantPageDevelopment on _AssistantPageState {
         search: _sidebarSearch,
         onNewSession: () {
           if (closeDrawer) _closeSidebarDrawer();
-          if (_librarySpaceSelected) {
-            _refresh(() => _librarySpaceSelected = false);
+          if (_showingSidebarUtility) {
+            _refresh(() => _sidebarSection = _AssistantSidebarSection.chat);
           }
           unawaited(_newDevelopmentSession());
         },
@@ -441,8 +448,8 @@ extension _AssistantPageDevelopment on _AssistantPageState {
   }
 
   Future<void> _selectDevelopmentSession(String id) async {
-    if (_librarySpaceSelected) {
-      _refresh(() => _librarySpaceSelected = false);
+    if (_showingSidebarUtility) {
+      _refresh(() => _sidebarSection = _AssistantSidebarSection.chat);
     }
     if (id == _development.currentSessionId) return;
     _development.saveDraft(_input.text);

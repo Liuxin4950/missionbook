@@ -136,7 +136,9 @@ class _ReleaseDialogState extends State<_ReleaseDialog> {
               const SizedBox(height: AppMetrics.spaceMd),
               Text(
                 _error!,
-                style: TextStyle(color: Theme.of(context).colorScheme.error),
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: Theme.of(context).colorScheme.error,
+                ),
               ),
             ],
           ],
@@ -219,7 +221,10 @@ class _Notes extends StatelessWidget {
             style: text.bodySmall,
           ),
         const SizedBox(height: AppMetrics.spaceSm),
-        SelectableText(notes == null || notes.isEmpty ? '此版本暂无更新说明' : notes),
+        SelectableText(
+          notes == null || notes.isEmpty ? '此版本暂无更新说明' : notes,
+          style: AppTypography.proseStyle(context),
+        ),
       ],
     );
   }

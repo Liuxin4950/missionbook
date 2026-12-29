@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../../core/layout/app_layout.dart';
 import '../../core/layout/ui_scale_scope.dart';
 import '../../core/theme/app_tokens.dart';
+import 'app_help_label.dart';
 
 /// 可见内容在失去输入焦点时也继续刷新，真正隐藏或挂起后才停止。
 bool isAppVisible(AppLifecycleState? state) =>
@@ -72,26 +73,40 @@ abstract class VisibleClockState<T extends StatefulWidget> extends State<T>
 
 /// 分区标题统一提供读屏标题语义；设置页可选择更轻的标签层级。
 class AppSectionHeader extends StatelessWidget {
-  const AppSectionHeader(this.title, {super.key, this.subtle = false});
+  const AppSectionHeader(
+    this.title, {
+    super.key,
+    this.subtle = false,
+    this.help,
+    this.maxLines,
+  });
 
   final String title;
   final bool subtle; // 设置分组用轻标签，正文区块仍使用 titleMedium。
+  final String? help;
+  final int? maxLines;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final style = subtle
+        ? theme.textTheme.titleSmall?.copyWith(
+            color: theme.colorScheme.onSurfaceVariant,
+            fontWeight: FontWeight.w600,
+          )
+        : theme.textTheme.titleMedium;
+    final trimmedHelp = help?.trim();
     return Semantics(
       container: true,
       header: true,
-      child: Text(
-        title,
-        style: subtle
-            ? theme.textTheme.titleSmall?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
-                fontWeight: FontWeight.w600,
-              )
-            : theme.textTheme.titleMedium,
-      ),
+      child: trimmedHelp != null && trimmedHelp.isNotEmpty
+          ? AppHelpLabel(
+              label: title,
+              message: trimmedHelp,
+              style: style,
+              maxLines: maxLines ?? 2,
+            )
+          : Text(title, maxLines: maxLines, style: style),
     );
   }
 }

@@ -48,7 +48,7 @@ class _TodayHeader extends StatelessWidget {
                   textStyle: theme.textTheme.bodyMedium,
                 ),
                 label: Text(compactDate ? compactDateLabel : dateLabel),
-                icon: const Icon(Icons.expand_more, size: AppMetrics.iconSm),
+                icon: const Icon(Icons.expand_more_rounded, size: AppMetrics.iconSm),
                 iconAlignment: IconAlignment.end,
               ),
               if (showReturnToday)
@@ -123,7 +123,7 @@ class _WeekStrip extends StatelessWidget {
     Widget label(String value, TextStyle? style) => AnimatedDefaultTextStyle(
       duration: AppMotion.resolve(context, AppMotion.standard),
       curve: AppMotion.curveOf(context),
-      style: style ?? const TextStyle(),
+      style: style ?? Theme.of(context).textTheme.bodyMedium!,
       child: Text(value),
     );
     return LayoutBuilder(

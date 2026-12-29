@@ -536,7 +536,9 @@ class _PhotoCapturePanelState extends State<PhotoCapturePanel>
                     child: Text(
                       _error!,
                       textAlign: TextAlign.center,
-                      style: TextStyle(color: context.appColors.onMedia),
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: context.appColors.onMedia,
+                      ),
                     ),
                   ),
                 ),
@@ -684,12 +686,18 @@ class _PhotoCapturePanelState extends State<PhotoCapturePanel>
             const Center(child: CircularProgressIndicator()),
           if (_error != null) ...[
             const SizedBox(height: AppMetrics.spaceSm),
-            Text(_error!, style: TextStyle(color: context.appColors.error)),
+            Text(
+              _error!,
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: context.appColors.error,
+              ),
+            ),
           ],
           if (_capture == null && controller != null && _maxZoom > _minZoom)
             _zoomDial(onMedia: false),
           const SizedBox(height: AppMetrics.spaceMd),
           Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
             spacing: AppMetrics.spaceSm,
             runSpacing: AppMetrics.spaceSm,
             children: [

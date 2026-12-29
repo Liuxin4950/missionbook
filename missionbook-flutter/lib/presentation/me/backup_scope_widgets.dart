@@ -75,20 +75,39 @@ Widget scopeCard(
   Widget? action,
 }) => AppSectionCard(
   key: key,
+  padding: const EdgeInsets.symmetric(
+    horizontal: AppMetrics.spaceSm,
+    vertical: AppMetrics.spaceLg,
+  ),
   child: Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
+    crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      if (action == null)
-        AppSectionHeader(title)
-      else
-        Row(
-          children: [
-            Expanded(child: AppSectionHeader(title)),
-            action,
-          ],
+      Padding(
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppMetrics.rowHorizontalInset,
         ),
+        child: action == null
+            ? AppSectionHeader(title)
+            : Row(
+                children: [
+                  Expanded(child: AppSectionHeader(title)),
+                  action,
+                ],
+              ),
+      ),
       const SizedBox(height: AppMetrics.spaceSm),
-      ...children,
+      for (final child in children)
+        if (child is ListTile ||
+            child is CheckboxListTile ||
+            child is SwitchListTile)
+          child
+        else
+          Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppMetrics.rowHorizontalInset,
+            ),
+            child: child,
+          ),
     ],
   ),
 );

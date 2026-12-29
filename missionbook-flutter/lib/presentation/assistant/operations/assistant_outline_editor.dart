@@ -154,8 +154,14 @@ class _AssistantOutlineEditorState extends State<AssistantOutlineEditor> {
             ),
           ),
         if (_error != null)
-          Text(_error!, style: TextStyle(color: context.appColors.error)),
+          Text(
+            _error!,
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+              color: context.appColors.error,
+            ),
+          ),
         Wrap(
+          crossAxisAlignment: WrapCrossAlignment.center,
           alignment: WrapAlignment.end,
           spacing: AppMetrics.spaceSm,
           children: [

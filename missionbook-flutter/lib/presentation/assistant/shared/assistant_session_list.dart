@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import '../../../application/assistant/assistant_controller.dart';
 import '../../../application/assistant/assistant_ports.dart';
 import '../../../application/errors/user_error_message.dart';
+import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
 import '../../widgets/app_menu.dart';
@@ -194,9 +195,26 @@ class _AssistantSessionListState extends State<AssistantSessionList> {
           if (group.onNew != null)
             IconButton(
               tooltip: '在${group.label}中新建会话',
-              icon: const Icon(Icons.add_rounded, size: AppMetrics.iconSm),
+              icon: const Icon(Icons.add_rounded),
+              iconSize: AppMetrics.iconSm,
               padding: EdgeInsets.zero,
-              constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+              constraints: const BoxConstraints(
+                minWidth: AppMetrics.inlineHelpSize,
+                minHeight: AppMetrics.inlineHelpSize,
+              ),
+              style:
+                  IconButton.styleFrom(
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ).copyWith(
+                    foregroundBuilder: (context, states, child) =>
+                        AppTheme.compactIconButtonFeedback(
+                          context,
+                          states,
+                          child,
+                          tint: context.appColors.primary,
+                          diameter: AppMetrics.inlineHelpSize,
+                        ),
+                  ),
               onPressed: group.onNew,
             ),
           Icon(
@@ -234,9 +252,9 @@ class _AssistantSessionListState extends State<AssistantSessionList> {
         selectedColor: context.appColors.primarySoft.withValues(alpha: .65),
         padding: EdgeInsets.only(
           left: 10,
-          right: hasMenu ? 6 : 10,
-          top: 4,
-          bottom: 4,
+          right: hasMenu ? 4 : 10,
+          top: AppMetrics.spaceXs,
+          bottom: AppMetrics.spaceXs,
         ),
         minHeight: _sessionTileHeight,
         borderRadius: AppMetrics.radiusSm,
@@ -285,6 +303,7 @@ class _AssistantSessionListState extends State<AssistantSessionList> {
                 key: ValueKey('${widget.itemKeyPrefix}-menu-${entry.id}'),
                 tooltip: '会话操作',
                 enabled: entry.enabled,
+                compact: true,
                 onSelected: (value) {
                   if (value == 'move') {
                     entry.onMove?.call();
@@ -326,7 +345,7 @@ class _AssistantSessionListState extends State<AssistantSessionList> {
 }
 
 const double _groupHeaderHeight = 30.0;
-const double _sessionTileHeight = 34.0;
+const double _sessionTileHeight = AppMetrics.controlSurfaceMinHeight;
 
 Future<void> moveAssistantConversation(
   BuildContext context,

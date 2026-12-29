@@ -47,6 +47,7 @@ class DevelopmentWebSurface extends StatelessWidget {
           ),
           const SizedBox(height: AppMetrics.spaceMd),
           Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
             spacing: AppMetrics.spaceSm,
             runSpacing: AppMetrics.spaceSm,
             alignment: WrapAlignment.center,

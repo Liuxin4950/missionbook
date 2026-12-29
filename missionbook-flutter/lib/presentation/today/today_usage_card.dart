@@ -5,7 +5,6 @@ import '../../application/usage/app_usage_service.dart';
 import '../../core/theme/app_tokens.dart';
 import '../../core/theme/colors.dart';
 import '../../domain/entities/app_usage.dart';
-import '../widgets/app_common_widgets.dart';
 import '../widgets/usage_chart.dart';
 import 'schedule_section.dart' show todaySectionInset;
 
@@ -89,21 +88,15 @@ class _TodayUsageCardState extends State<TodayUsageCard>
                         '屏幕使用 · ${widget.date.month}月${widget.date.day}日',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.labelLarge,
+                        style: theme.textTheme.titleMedium,
                       ),
                     ),
                   ),
                   if (widget.onOpen != null)
-                    AppInteractiveSurface(
+                    TextButton(
                       key: const Key('today-usage-open'),
-                      onTap: widget.onOpen!,
-                      minHeight: 32,
-                      child: Text(
-                        '详情',
-                        style: theme.textTheme.labelSmall?.copyWith(
-                          color: theme.colorScheme.primary,
-                        ),
-                      ),
+                      onPressed: widget.onOpen,
+                      child: const Text('详情'),
                     ),
                 ],
               ),

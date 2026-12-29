@@ -4875,4 +4875,98 @@ void main() {
     expect(find.text('先完成最小一步。'), findsNothing);
     expect(tester.takeException(), isNull);
   });
+
+  assistantTest('侧栏资料空间、定时任务与会话项高度紧凑且定时任务可内联打开', (tester) async {
+    final schedules = PlanningScheduleService(
+      store: MemoryPlanningScheduleStore(),
+      onDeliver: (_) async {},
+    );
+    addTearDown(schedules.dispose);
+    await schedules.start();
+    await mount(
+      tester,
+      ScriptedModel([
+        (_) => textResponse('第一轮回复'),
+        (_) => textResponse('第二轮回复'),
+      ]),
+      width: 1440,
+      height: 900,
+      chatPage: true,
+      library: _OutlineOnlyLibrary(),
+      planningSchedules: schedules,
+    );
+
+    // 创建两条会话，使第一条未选中、第二条选中，验证两者高度一致。
+    await tester.enterText(find.byKey(const Key('assistant-input')), '上周复盘');
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('assistant-send')));
+    await pumpUntil(
+      tester,
+      () => assistant.conversations.length == 1 && !assistant.isBusy,
+    );
+    final firstId = assistant.currentSessionId!;
+    await tester.tap(find.byKey(const Key('assistant-sidebar-new')));
+    await pumpUntil(
+      tester,
+      () => assistant.currentSessionId == null && !assistant.isBusy,
+    );
+    await tester.enterText(find.byKey(const Key('assistant-input')), '你好');
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('assistant-send')));
+    await pumpUntil(
+      tester,
+      () => assistant.conversations.length == 2 && !assistant.isBusy,
+    );
+    await tester.pumpAndSettle();
+    final secondId = assistant.currentSessionId!;
+
+    final libraryItem = find.byKey(const Key('assistant-sidebar-library'));
+    final schedulesItem = find.byKey(const Key('assistant-sidebar-schedules'));
+    final unselectedTile = find.byKey(ValueKey('assistant-sidebar-$firstId'));
+    final selectedTile = find.byKey(ValueKey('assistant-sidebar-$secondId'));
+    expect(libraryItem, findsOneWidget);
+    expect(schedulesItem, findsOneWidget);
+    expect(unselectedTile, findsOneWidget);
+    expect(selectedTile, findsOneWidget);
+
+    final libraryRect = tester.getRect(libraryItem);
+    final schedulesRect = tester.getRect(schedulesItem);
+    expect(schedulesRect.top, greaterThanOrEqualTo(libraryRect.bottom));
+    expect(libraryRect.height, lessThanOrEqualTo(38));
+    expect(schedulesRect.height, lessThanOrEqualTo(38));
+    expect(tester.getSize(unselectedTile).height, lessThanOrEqualTo(38));
+    expect(tester.getSize(selectedTile).height, lessThanOrEqualTo(38));
+    expect(
+      tester.getSize(selectedTile).height,
+      closeTo(tester.getSize(unselectedTile).height, 0.5),
+    );
+
+    // 展开态点击定时任务，内联显示定时任务管理且不出现嵌套返回按钮。
+    await tester.tap(schedulesItem);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('planning-schedule-create-row')), findsOneWidget);
+    expect(find.byKey(const Key('planning-schedule-add-button')), findsNothing);
+    expect(find.byTooltip('返回'), findsNothing);
+
+    // 点选会话可切回对话。
+    await tester.tap(selectedTile);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('planning-schedule-create-row')), findsNothing);
+    expect(find.byKey(const Key('assistant-input')), findsOneWidget);
+
+    // 折叠侧栏后仍可通过图标入口切换定时任务。
+    await tester.tap(find.byKey(const Key('assistant-sidebar-collapse')));
+    await tester.pumpAndSettle();
+    final collapsedSchedules = find.byKey(
+      const Key('assistant-sidebar-collapsed-schedules'),
+    );
+    expect(collapsedSchedules, findsOneWidget);
+    await tester.tap(collapsedSchedules);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('planning-schedule-create-row')), findsOneWidget);
+    await tester.tap(collapsedSchedules);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('planning-schedule-create-row')), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
 }

@@ -1158,6 +1158,7 @@ class _SkillDetailPanelState extends State<_SkillDetailPanel> {
           ),
           const SizedBox(height: AppMetrics.spaceMd),
           Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
             spacing: AppMetrics.spaceSm,
             runSpacing: AppMetrics.spaceSm,
             children: [

@@ -748,10 +748,7 @@ class _AssistantSettingsPageState extends State<_GeneralSettings>
           AppMetrics.spaceLg,
         ),
         children: [
-          Text(
-            '基础身份',
-            style: textTheme.labelLarge?.copyWith(color: colors.textSecondary),
-          ),
+          const AppSectionHeader('基础身份', subtle: true),
           const SizedBox(height: AppMetrics.spaceSm),
           AdaptiveColumns(
             minColumnWidth: 240,
@@ -796,10 +793,7 @@ class _AssistantSettingsPageState extends State<_GeneralSettings>
             ],
           ),
           const SizedBox(height: AppMetrics.spaceMd),
-          Text(
-            '角色头像',
-            style: textTheme.labelLarge?.copyWith(color: colors.textSecondary),
-          ),
+          const AppSectionHeader('角色头像', subtle: true),
           const SizedBox(height: AppMetrics.spaceSm),
           AdaptiveColumns(
             minColumnWidth: 104,
@@ -838,12 +832,7 @@ class _AssistantSettingsPageState extends State<_GeneralSettings>
             spacing: AppMetrics.spaceSm,
             runSpacing: AppMetrics.spaceXs,
             children: [
-              Text(
-                '提示词与技能',
-                style: textTheme.labelLarge?.copyWith(
-                  color: colors.textSecondary,
-                ),
-              ),
+              const AppSectionHeader('提示词与技能', subtle: true),
               TextButton.icon(
                 key: const Key('assistant-preview-prompt'),
                 onPressed: () => _previewPrompt(draft),

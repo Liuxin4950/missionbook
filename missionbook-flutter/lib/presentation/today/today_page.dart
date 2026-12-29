@@ -662,7 +662,7 @@ class _TodayPageState extends State<TodayPage> with WidgetsBindingObserver {
                           ),
                           child: ListTile(
                             title: Text(detail.mission.title),
-                            trailing: const Icon(Icons.chevron_right),
+                            trailing: const Icon(Icons.chevron_right_rounded),
                             onTap: () => _openPendingRecord(detail),
                           ),
                         ),
@@ -786,29 +786,15 @@ class _TodayPageState extends State<TodayPage> with WidgetsBindingObserver {
                             ),
                           ),
                         ),
-                        AppInteractiveSurface(
+                        TextButton.icon(
                           key: const Key('today-all-missions'),
-                          onTap: _openAllSchedules,
-                          // 卡头文字行高度的紧凑底板，不按触控最小高度撑高。
-                          minHeight: 32,
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text(
-                                '查看全部',
-                                style: Theme.of(context).textTheme.labelSmall
-                                    ?.copyWith(
-                                      color: context.appColors.primary,
-                                    ),
-                              ),
-                              const SizedBox(width: AppMetrics.spaceSm),
-                              Icon(
-                                Icons.chevron_right_rounded,
-                                size: AppMetrics.iconSm,
-                                color: context.appColors.primary,
-                              ),
-                            ],
+                          onPressed: _openAllSchedules,
+                          icon: const Icon(
+                            Icons.chevron_right_rounded,
+                            size: AppMetrics.iconSm,
                           ),
+                          iconAlignment: IconAlignment.end,
+                          label: const Text('查看全部'),
                         ),
                       ],
                     ),

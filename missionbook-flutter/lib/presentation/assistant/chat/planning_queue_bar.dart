@@ -101,7 +101,7 @@ class _PlanningQueueBarState extends State<PlanningQueueBar> {
                         if (steering.isNotEmpty) '待注入引导 ${steering.length} 条',
                         if (queued.isNotEmpty) '排队任务 ${queued.length} 条',
                       ].join(' · '),
-                      style: textTheme.labelLarge,
+                      style: textTheme.titleMedium,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),

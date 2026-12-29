@@ -1,5 +1,6 @@
 import '../../widgets/app_notice.dart';
 import '../../../core/layout/app_layout.dart';
+import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../widgets/app_menu.dart';
 import '../../widgets/app_sheets.dart';
@@ -455,7 +456,10 @@ class _MissionDetailPageState extends State<MissionDetailPage>
                                   height: 180,
                                 ),
                               if (evidence['content'] != null)
-                                SelectableText(evidence['content'] as String),
+                                SelectableText(
+                                  evidence['content'] as String,
+                                  style: AppTypography.proseStyle(context),
+                                ),
                             ],
                           ),
                         );
@@ -656,10 +660,7 @@ class _MissionDetailPageState extends State<MissionDetailPage>
       auxiliaryAction = FilledButton.icon(
         key: const Key('detail-view-record'),
         onPressed: _isOpeningRecord ? null : () => _requestRecord(detail),
-        style: FilledButton.styleFrom(
-          minimumSize: const Size.fromHeight(AppMetrics.actionMinHeight),
-          shape: const StadiumBorder(),
-        ),
+        style: AppTheme.primaryActionStyle(context),
         icon: const Icon(Icons.receipt_long_outlined),
         label: const Text('查看执行记录', textAlign: TextAlign.center),
       );
@@ -724,12 +725,7 @@ class _MissionDetailPageState extends State<MissionDetailPage>
                         ? null
                         : () =>
                               _submit(action.prepare(ExecutionEventType.start)),
-                    style: FilledButton.styleFrom(
-                      minimumSize: const Size.fromHeight(
-                        AppMetrics.actionMinHeight,
-                      ),
-                      shape: const StadiumBorder(),
-                    ),
+                    style: AppTheme.primaryActionStyle(context),
                     icon: const Icon(Icons.play_arrow_rounded),
                     label: Text(
                       (detail.schedule.fixedStartAt?.isAfter(

@@ -970,7 +970,7 @@ class _AppShellState extends State<AppShell> {
         AppMetrics.spaceMd * 2 -
         AppMetrics.iconLg -
         AppMetrics.spaceSm;
-    final base = Theme.of(context).textTheme.labelMedium ?? const TextStyle();
+    final base = Theme.of(context).textTheme.labelMedium!;
     final style = base.copyWith(fontWeight: FontWeight.w600);
     final scaler = MediaQuery.textScalerOf(context);
     final direction = Directionality.of(context);
@@ -1263,10 +1263,9 @@ class _AppShellState extends State<AppShell> {
       duration: duration,
       curve: AppMotion.curveOf(context),
       style:
-          ((extended
-                      ? Theme.of(context).textTheme.labelMedium
-                      : Theme.of(context).textTheme.labelSmall) ??
-                  const TextStyle())
+          (extended
+                  ? Theme.of(context).textTheme.labelMedium!
+                  : Theme.of(context).textTheme.labelSmall!)
               .copyWith(
                 fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
                 color: foreground,

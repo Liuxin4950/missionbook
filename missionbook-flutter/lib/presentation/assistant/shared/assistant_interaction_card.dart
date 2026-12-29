@@ -33,6 +33,7 @@ class AssistantInteractionOptions extends StatelessWidget {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     return Wrap(
+      crossAxisAlignment: WrapCrossAlignment.center,
       spacing: AppMetrics.spaceSm,
       runSpacing: AppMetrics.spaceXs,
       children: [
@@ -58,7 +59,7 @@ class AssistantInteractionOptions extends StatelessWidget {
                       Flexible(
                         child: Text(
                           option.label,
-                          style: theme.textTheme.labelLarge,
+                          style: theme.textTheme.titleMedium,
                         ),
                       ),
                       if (option.recommended) ...[

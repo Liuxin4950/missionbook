@@ -492,7 +492,7 @@ class _GoalCard extends StatelessWidget {
                       key: Key('goal-${goal.id}'),
                       children: [
                         Icon(
-                          selected ? Icons.expand_less : Icons.expand_more,
+                          selected ? Icons.expand_less_rounded : Icons.expand_more_rounded,
                           size: AppMetrics.iconMd,
                           color: context.appColors.primary,
                         ),

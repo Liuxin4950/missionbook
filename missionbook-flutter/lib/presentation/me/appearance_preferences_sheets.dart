@@ -86,7 +86,9 @@ class MotionSettingsPanel extends StatelessWidget {
               padding: const EdgeInsets.all(AppMetrics.spaceMd),
               child: Text(
                 error!,
-                style: TextStyle(color: Theme.of(context).colorScheme.error),
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: Theme.of(context).colorScheme.error,
+                ),
               ),
             ),
         ],

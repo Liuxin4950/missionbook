@@ -109,6 +109,7 @@ class SyncModelConfigCard extends StatelessWidget {
                   Text('本机和云端模型配置不同，请选择保留的一方。', style: text.bodyMedium),
                   const SizedBox(height: AppMetrics.spaceSm),
                   Wrap(
+                    crossAxisAlignment: WrapCrossAlignment.center,
                     spacing: AppMetrics.spaceSm,
                     runSpacing: AppMetrics.spaceSm,
                     children: [

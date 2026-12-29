@@ -189,7 +189,7 @@ class _AssistantModelPickerState extends State<AssistantModelPicker> {
 }
 
 /// 搜索与列表共用可滚动视口，键盘或短横屏压缩高度时仍可操作。
-class _ModelPickerDialog extends StatelessWidget {
+class _ModelPickerDialog extends StatefulWidget {
   const _ModelPickerDialog({
     required this.title,
     required this.searchLabel,
@@ -201,6 +201,19 @@ class _ModelPickerDialog extends StatelessWidget {
   final String searchLabel;
   final ValueChanged<String> onSearch;
   final List<Widget> slivers;
+
+  @override
+  State<_ModelPickerDialog> createState() => _ModelPickerDialogState();
+}
+
+class _ModelPickerDialogState extends State<_ModelPickerDialog> {
+  final _searchController = TextEditingController();
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) => Dialog(
@@ -226,7 +239,7 @@ class _ModelPickerDialog extends StatelessWidget {
                   children: [
                     Expanded(
                       child: Text(
-                        title,
+                        widget.title,
                         style: Theme.of(context).textTheme.titleLarge,
                       ),
                     ),
@@ -241,14 +254,18 @@ class _ModelPickerDialog extends StatelessWidget {
                   ],
                 ),
                 const SizedBox(height: AppMetrics.spaceMd),
-                AppSearchField(hintText: searchLabel, onChanged: onSearch),
+                AppSearchField(
+                  hintText: widget.searchLabel,
+                  controller: _searchController,
+                  onChanged: widget.onSearch,
+                ),
               ],
             ),
           ),
         ),
         SliverPadding(
           padding: const EdgeInsets.symmetric(horizontal: AppMetrics.spaceXl),
-          sliver: SliverMainAxisGroup(slivers: slivers),
+          sliver: SliverMainAxisGroup(slivers: widget.slivers),
         ),
         const SliverToBoxAdapter(child: SizedBox(height: AppMetrics.spaceLg)),
       ],

@@ -219,7 +219,7 @@ class _MemoryPageState extends State<MemoryPage> {
                 IconButton(
                   onPressed: () => forget(entry),
                   tooltip: '忘记记忆',
-                  icon: const Icon(Icons.delete_outline),
+                  icon: const Icon(Icons.delete_outline_rounded),
                 ),
               ],
             ),
@@ -248,7 +248,10 @@ class _MemoryPageState extends State<MemoryPage> {
                       : source}',
                 ),
                 if (entry['sourceText'] != null)
-                  SelectableText('原话：${entry['sourceText']}'),
+                  SelectableText(
+                    '原话：${entry['sourceText']}',
+                    style: Theme.of(context).textTheme.bodyMedium,
+                  ),
                 Text(
                   expiry == null
                       ? '长期有效'
@@ -352,7 +355,7 @@ class _MemoryPageState extends State<MemoryPage> {
                   title: '日记本读取失败',
                   actions: OutlinedButton.icon(
                     onPressed: load,
-                    icon: const Icon(Icons.refresh),
+                    icon: const Icon(Icons.refresh_rounded),
                     label: const Text('重试'),
                   ),
                 );
@@ -423,7 +426,7 @@ class _MemoryPageState extends State<MemoryPage> {
                         if (_error != null)
                           Text(
                             _error!,
-                            style: TextStyle(color: context.appColors.error),
+                            style: Theme.of(context).textTheme.bodySmall?.copyWith(color: context.appColors.error),
                           ),
                       ],
                     ),
@@ -509,7 +512,7 @@ class _MemoryPageState extends State<MemoryPage> {
                                           _offset = data['nextOffset'] as int;
                                           load();
                                         },
-                                  icon: const Icon(Icons.chevron_right),
+                                  icon: const Icon(Icons.chevron_right_rounded),
                                 ),
                               ],
                             ),
@@ -937,7 +940,7 @@ class _MemoryEditorState extends State<_MemoryEditor> {
                 if (_error != null)
                   Text(
                     _error!,
-                    style: TextStyle(color: context.appColors.error),
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(color: context.appColors.error),
                   ),
                 const SizedBox(height: AppMetrics.spaceLg),
                 FilledButton(

@@ -94,7 +94,7 @@ class _MissionWeekTimetableState
         time: slot?.timeLabel,
         location: detail.mission.location,
       ),
-      trailing: const Icon(Icons.chevron_right),
+      trailing: const Icon(Icons.chevron_right_rounded),
       onTap: () => Navigator.pop(context, detail.mission.id),
     );
   }
@@ -218,7 +218,7 @@ class _MissionWeekTimetableState
                 const SizedBox(height: AppMetrics.spaceMd),
                 Text(
                   '${timetableWeekdays[day.date.weekday - 1]} · ${day.date.month}月${day.date.day}日',
-                  style: theme.textTheme.labelLarge,
+                  style: theme.textTheme.titleMedium,
                 ),
                 for (final detail in records) widget.buildOtherRow(detail),
               ],

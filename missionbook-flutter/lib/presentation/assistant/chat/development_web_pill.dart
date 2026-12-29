@@ -59,7 +59,7 @@ class _DevelopmentWebPillState extends State<DevelopmentWebPill> {
                 _action(
                   const Key('development-web-back'),
                   '返回',
-                  Icons.arrow_back_rounded,
+                  Icons.arrow_back,
                   widget.onBack,
                 ),
               _action(

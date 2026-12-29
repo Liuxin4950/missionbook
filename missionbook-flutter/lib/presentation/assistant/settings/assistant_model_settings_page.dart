@@ -126,7 +126,9 @@ class _ModelOverviewState extends State<_ModelOverview> {
                         const SizedBox(height: AppMetrics.spaceSm),
                         Text(
                           _controller.catalogWarning!,
-                          style: TextStyle(color: context.appColors.error),
+                          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                            color: context.appColors.error,
+                          ),
                         ),
                       ],
                     ),
@@ -290,7 +292,7 @@ class _ModelOverviewState extends State<_ModelOverview> {
                                       'assistant-delete-provider-${provider.providerId}',
                                     ),
                                     tooltip: '删除服务：${provider.displayName}',
-                                    icon: const Icon(Icons.delete_outline),
+                                    icon: const Icon(Icons.delete_outline_rounded),
                                     onPressed: _busy || _controller.isBusy
                                         ? null
                                         : () => _deleteProvider(provider),
@@ -353,7 +355,7 @@ class _ModelOverviewState extends State<_ModelOverview> {
                     liveRegion: true,
                     child: Text(
                       _error ?? _message!,
-                      style: TextStyle(
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
                         color: _error != null
                             ? context.appColors.error
                             : context.appColors.primary,

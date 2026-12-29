@@ -383,6 +383,7 @@ class _ExecutionReportFormState extends State<_ExecutionReportForm> {
                         title: const Text('修改日期、时段或补充说明'),
                         children: [
                           _textField(_date, '实际发生日期 YYYY-MM-DD'),
+                          const SizedBox(height: AppMetrics.spaceSm),
                           SwitchListTile(
                             title: const Text('具体时段未知'),
                             value: _unknown,
@@ -391,6 +392,7 @@ class _ExecutionReportFormState extends State<_ExecutionReportForm> {
                                 : (v) => setState(() => _unknown = v),
                           ),
                           if (!_unknown) ...[
+                            const SizedBox(height: AppMetrics.spaceSm),
                             _textField(_start, '实际开始 HH:mm'),
                             const SizedBox(height: AppMetrics.spaceMd),
                             _textField(_endDate, '结束日期 YYYY-MM-DD，可跨日'),
@@ -412,7 +414,8 @@ class _ExecutionReportFormState extends State<_ExecutionReportForm> {
                       if (!ended &&
                           _completed &&
                           detail.mission.verificationPolicy ==
-                              VerificationPolicy.optionalEvidence)
+                              VerificationPolicy.optionalEvidence) ...[
+                        const SizedBox(height: AppMetrics.spaceSm),
                         SwitchListTile(
                           title: const Text('接下来提交材料'),
                           value: _optional,
@@ -420,6 +423,7 @@ class _ExecutionReportFormState extends State<_ExecutionReportForm> {
                               ? null
                               : (v) => setState(() => _optional = v),
                         ),
+                      ],
                       if (!ended &&
                           _completed &&
                           detail.mission.verificationPolicy ==
@@ -448,7 +452,8 @@ class _ExecutionReportFormState extends State<_ExecutionReportForm> {
                           ),
                           child: Text(
                             _error!,
-                            style: TextStyle(color: context.appColors.error),
+                            style: Theme.of(context).textTheme.bodySmall
+                                ?.copyWith(color: context.appColors.error),
                           ),
                         ),
                       FilledButton(

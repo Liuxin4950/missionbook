@@ -11,6 +11,7 @@ import '../../../application/platform/platform_ports.dart';
 import '../../../application/assistant/planning_library.dart';
 import '../../../application/errors/user_error_message.dart';
 import '../../../core/layout/app_layout.dart';
+import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
 import '../../widgets/app_expansion.dart';
@@ -425,7 +426,9 @@ class _PlanningLibraryWorkspaceState extends State<PlanningLibraryWorkspace> {
               ),
               title: Text(
                 '删除资料',
-                style: TextStyle(color: context.appColors.error),
+                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                  color: context.appColors.error,
+                ),
               ),
               onTap: () => Navigator.of(context).pop('delete'),
             ),
@@ -516,40 +519,9 @@ class _PlanningLibraryWorkspaceState extends State<PlanningLibraryWorkspace> {
     },
   );
 
-  Widget _buildHeader() {
-    if (!widget.embedded) return _buildSearchField();
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final wide = constraints.maxWidth >= 560;
-        final heading = Text(
-          '资料空间',
-          style: Theme.of(
-            context,
-          ).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w700),
-        );
-        if (wide) {
-          return Row(
-            children: [
-              heading,
-              const Spacer(),
-              SizedBox(width: 280, child: _buildSearchField()),
-            ],
-          );
-        }
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            heading,
-            const SizedBox(height: AppMetrics.spaceSm),
-            _buildSearchField(),
-          ],
-        );
-      },
-    );
-  }
+  Widget _buildHeader() => _buildSearchField();
 
   Widget _buildCategoryBar() {
-    final appColors = context.appColors;
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
       child: Row(
@@ -562,22 +534,6 @@ class _PlanningLibraryWorkspaceState extends State<PlanningLibraryWorkspace> {
                 label: Text(category.label),
                 selected: _category == category,
                 showCheckmark: false,
-                selectedColor: appColors.primarySoft,
-                backgroundColor: Colors.transparent,
-                side: BorderSide(
-                  color: _category == category
-                      ? appColors.primary.withValues(alpha: .35)
-                      : appColors.hairline,
-                ),
-                labelStyle: Theme.of(context).textTheme.labelMedium?.copyWith(
-                  color: _category == category
-                      ? appColors.primary
-                      : appColors.textSecondary,
-                  fontWeight: _category == category
-                      ? FontWeight.w600
-                      : FontWeight.w500,
-                ),
-                shape: const StadiumBorder(),
                 onSelected: (_) {
                   if (_category == category) return;
                   setState(() => _category = category);
@@ -734,7 +690,7 @@ class _PlanningLibraryWorkspaceState extends State<PlanningLibraryWorkspace> {
                     ),
                   IconButton(
                     tooltip: '更多操作',
-                    icon: const Icon(Icons.more_horiz_rounded),
+                    icon: const Icon(Icons.more_horiz),
                     onPressed: _busy ? null : () => _showFileActions(file),
                   ),
                 ],
@@ -887,11 +843,8 @@ class _PlanningLibraryWorkspaceState extends State<PlanningLibraryWorkspace> {
                           ),
                         OutlinedButton.icon(
                           key: const Key('library-batch-delete'),
-                          style: OutlinedButton.styleFrom(
+                          style: AppTheme.outlinedActionStyle(
                             foregroundColor: appColors.error,
-                            side: BorderSide(
-                              color: appColors.error.withValues(alpha: 0.45),
-                            ),
                           ),
                           onPressed: _busy || _selectedIds.isEmpty
                               ? null
@@ -1450,9 +1403,7 @@ class _PlanningLibraryReaderPageState extends State<PlanningLibraryReaderPage> {
         ? FontWeight.w600
         : (depth == 1 ? FontWeight.w500 : FontWeight.w400);
     final baseStyle = _isCode
-        ? Theme.of(
-            context,
-          ).textTheme.bodySmall?.copyWith(fontFamily: 'monospace')
+        ? AppTypography.codeStyle(context)
         : Theme.of(context).textTheme.bodyMedium;
     final location = entry['page'] is int
         ? '第 ${entry['page']} 页'
@@ -1723,27 +1674,6 @@ class _PlanningLibraryReaderPageState extends State<PlanningLibraryReaderPage> {
     }
   }
 
-  ButtonStyle _uniformButtonStyle({
-    Color? foregroundColor,
-    Color? backgroundColor,
-    BorderSide? side,
-  }) => ButtonStyle(
-    minimumSize: const WidgetStatePropertyAll(Size(0, 40)),
-    padding: const WidgetStatePropertyAll(
-      EdgeInsets.symmetric(
-        horizontal: AppMetrics.spaceMd,
-        vertical: AppMetrics.spaceSm,
-      ),
-    ),
-    foregroundColor: foregroundColor == null
-        ? null
-        : WidgetStatePropertyAll(foregroundColor),
-    backgroundColor: backgroundColor == null
-        ? null
-        : WidgetStatePropertyAll(backgroundColor),
-    side: side == null ? null : WidgetStatePropertyAll(side),
-  );
-
   Widget _buildMetaAndOcrSection(
     BuildContext context,
     AppColors appColors, {
@@ -1820,13 +1750,13 @@ class _PlanningLibraryReaderPageState extends State<PlanningLibraryReaderPage> {
                 if (!ok) ...[
                   const SizedBox(height: AppMetrics.spaceSm),
                   Wrap(
+                    crossAxisAlignment: WrapCrossAlignment.center,
                     spacing: AppMetrics.spaceXs,
                     runSpacing: AppMetrics.spaceXs,
                     children: [
                       if (isWindows)
                         OutlinedButton.icon(
                           key: const Key('library-ocr-open-settings'),
-                          style: _uniformButtonStyle(),
                           onPressed: _openWindowsLanguageSettings,
                           icon: const Icon(
                             Icons.settings_outlined,
@@ -1836,7 +1766,6 @@ class _PlanningLibraryReaderPageState extends State<PlanningLibraryReaderPage> {
                         ),
                       OutlinedButton.icon(
                         key: const Key('library-ocr-recheck'),
-                        style: _uniformButtonStyle(),
                         onPressed: idle ? _refreshOcrStatus : null,
                         icon: const Icon(
                           Icons.refresh_rounded,
@@ -1884,7 +1813,6 @@ class _PlanningLibraryReaderPageState extends State<PlanningLibraryReaderPage> {
           SizedBox(
             width: double.infinity,
             child: OutlinedButton.icon(
-              style: _uniformButtonStyle(),
               onPressed: idle && original
                   ? () => _work((token) async {
                       _part = await _library.processPage(
@@ -1912,7 +1840,6 @@ class _PlanningLibraryReaderPageState extends State<PlanningLibraryReaderPage> {
               SizedBox(
                 width: double.infinity,
                 child: OutlinedButton.icon(
-                  style: _uniformButtonStyle(),
                   onPressed: idle && original
                       ? () => _work(
                           (token) => _processBook(token, onlyFailed: false),
@@ -1930,7 +1857,6 @@ class _PlanningLibraryReaderPageState extends State<PlanningLibraryReaderPage> {
                 children: [
                   Expanded(
                     child: OutlinedButton.icon(
-                      style: _uniformButtonStyle(),
                       onPressed: idle && original
                           ? () => _work((token) async {
                               _part = await _library.processPage(
@@ -1952,7 +1878,6 @@ class _PlanningLibraryReaderPageState extends State<PlanningLibraryReaderPage> {
                   const SizedBox(width: AppMetrics.spaceXs),
                   Expanded(
                     child: OutlinedButton.icon(
-                      style: _uniformButtonStyle(),
                       onPressed: idle && original
                           ? () => _work((_) async {
                               _preview = _preview == null
@@ -1976,11 +1901,8 @@ class _PlanningLibraryReaderPageState extends State<PlanningLibraryReaderPage> {
                 SizedBox(
                   width: double.infinity,
                   child: OutlinedButton.icon(
-                    style: _uniformButtonStyle(
+                    style: AppTheme.outlinedActionStyle(
                       foregroundColor: appColors.warning,
-                      side: BorderSide(
-                        color: appColors.warning.withValues(alpha: 0.45),
-                      ),
                     ),
                     onPressed: idle && original
                         ? () => _work(
@@ -2051,7 +1973,6 @@ class _PlanningLibraryReaderPageState extends State<PlanningLibraryReaderPage> {
     crossAxisAlignment: WrapCrossAlignment.center,
     children: [
       FilledButton.icon(
-        style: _uniformButtonStyle(),
         onPressed: idle
             ? () => Navigator.pop(context, {..._info!, 'position': _position})
             : null,
@@ -2060,7 +1981,6 @@ class _PlanningLibraryReaderPageState extends State<PlanningLibraryReaderPage> {
       ),
       if (_part != null)
         OutlinedButton.icon(
-          style: _uniformButtonStyle(),
           onPressed: idle
               ? () => _work((_) async {
                   await _library.mark(
@@ -2081,17 +2001,13 @@ class _PlanningLibraryReaderPageState extends State<PlanningLibraryReaderPage> {
         ),
       OutlinedButton.icon(
         key: const Key('library-reader-delete'),
-        style: _uniformButtonStyle(
-          foregroundColor: appColors.error,
-          side: BorderSide(color: appColors.error.withValues(alpha: 0.45)),
-        ),
+        style: AppTheme.outlinedActionStyle(foregroundColor: appColors.error),
         onPressed: idle ? _delete : null,
         icon: const Icon(Icons.delete_outline_rounded, size: AppMetrics.iconSm),
         label: const Text('删除资料'),
       ),
       if (!idle)
         OutlinedButton.icon(
-          style: _uniformButtonStyle(),
           onPressed: () => _running?.cancel(),
           icon: const Icon(Icons.stop_circle_outlined, size: AppMetrics.iconSm),
           label: const Text('停止处理'),
@@ -2354,7 +2270,7 @@ class _PlanningLibraryReaderPageState extends State<PlanningLibraryReaderPage> {
                         ),
                         IconButton(
                           tooltip: '下一页',
-                          icon: const Icon(Icons.chevron_right),
+                          icon: const Icon(Icons.chevron_right_rounded),
                           onPressed:
                               idle &&
                                   matches == null &&
@@ -2448,12 +2364,12 @@ class _PlanningLibraryReaderPageState extends State<PlanningLibraryReaderPage> {
                                         height: AppMetrics.spaceSm,
                                       ),
                                       Wrap(
+                                        crossAxisAlignment: WrapCrossAlignment.center,
                                         spacing: AppMetrics.spaceSm,
                                         runSpacing: AppMetrics.spaceXs,
                                         children: [
                                           if (!hasPreview)
                                             OutlinedButton.icon(
-                                              style: _uniformButtonStyle(),
                                               onPressed: idle
                                                   ? () => _work((_) async {
                                                       _preview = await _library
@@ -2470,7 +2386,6 @@ class _PlanningLibraryReaderPageState extends State<PlanningLibraryReaderPage> {
                                               label: const Text('查看原页'),
                                             ),
                                           OutlinedButton.icon(
-                                            style: _uniformButtonStyle(),
                                             onPressed: idle
                                                 ? () => _work((token) async {
                                                     _part = await _library
@@ -2498,8 +2413,7 @@ class _PlanningLibraryReaderPageState extends State<PlanningLibraryReaderPage> {
                                 )
                               : SelectableText(
                                   pagedText,
-                                  style: Theme.of(context).textTheme.bodyMedium
-                                      ?.copyWith(height: 1.65),
+                                  style: AppTypography.proseStyle(context),
                                 ),
                         ),
                       )
@@ -2580,9 +2494,7 @@ class _PlanningLibraryReaderPageState extends State<PlanningLibraryReaderPage> {
                       controller: _editController,
                       minLines: 12,
                       maxLines: 30,
-                      style: Theme.of(
-                        context,
-                      ).textTheme.bodyMedium?.copyWith(fontFamily: 'monospace'),
+                      style: AppTypography.codeStyle(context),
                       decoration: const InputDecoration(
                         labelText: '编辑文本内容',
                         alignLabelWithHint: true,

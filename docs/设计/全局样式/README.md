@@ -32,11 +32,12 @@
 
 ### 尺寸 AppMetrics
 
-- 圆角：`radiusXxs 2` / `radiusXs 4` / `radiusSm 8` / `radiusMd 12` / `radiusLg 16` / `radiusXl 20` / `radiusXxl 24` / `radiusPill 999`。
+- 圆角：`radiusXxs 2` / `radiusXs 4` / `radiusSm 8`（常规按钮、芯片、标签、紧凑搜索框） / `radiusMd 12`（输入框、通栏主操作、选项行、代码块） / `radiusLg 16`（弹出菜单、提示横幅、分段外框、聊天气泡） / `radiusXl 20`（卡片、对话框） / `radiusXxl 24`（底部弹层） / `radiusPill 999`。
 - 间距（4 的倍数）：`spaceXs 4` / `spaceSm 8` / `spaceMd 12` / `spaceLg 16` / `spaceXl 20` / `spaceXxl 24` / `space3Xl 32`；`sectionGap = spaceLg`。
 - 结构高度：`touchTargetMin 48`、`actionMinHeight 52`、`topBarHeight 64`、`searchFieldHeight 36`、`dashboardScheduleMinHeight 560`、`inlinePreviewHeight 400`（聊天内嵌预览）。
 - 描边/阴影：`strokeThin 1`、`strokeFocus 1.5`、`shadowBlur 24`、`shadowOffsetY 4`。
 - 行内元信息用 `iconXs 14`，行内操作与菜单用 `iconSm 18`，普通操作与返回用 `iconMd 20`，主导航与重点状态用 `iconLg 24`。空态与插画可用 `iconDisplay 32` 和 `iconXl 40`。
+- 常用图标变体统一：`chevron_right_rounded`、`refresh_rounded`、`expand_more_rounded`、`expand_less_rounded`、`delete_outline_rounded`、`check_rounded`、`add_rounded`、`close_rounded`、`search_rounded`、`more_horiz`、`arrow_back`（由 `design_token_contract_test.dart` 守护）。
 
 ### 按钮和菜单
 
@@ -44,7 +45,9 @@
 |---|---|---|
 | 顶栏、卡片、助手工具 | 20dp 图标，悬停圆直径 32dp | 普通 `IconButton` 继承主题。图标外的透明区域可点，完整命中范围至少 48dp |
 | 返回、发送与描边按钮 | 20dp 图标，默认 36dp 圆面 | 返回共用 `AppBackButton`，有底色或描边的按钮用 `AppTheme.surfaceIconButtonStyle`，状态反馈只绘制在原圆面内 |
-| 文字操作 | 默认左右 12dp、上下 8dp，圆角 12dp，可见面最小高度 36dp | `TextButton` 保留 48dp 触控高度。改文字颜色用 `AppTheme.textActionStyle`，避免框架根据前景色恢复默认悬停色 |
+| 常规实心、描边、文字按钮 | 36dp 可见面、8dp 圆角、12px 字号（实心 `w600`，描边/文字 `w500`）、18dp 图标，水平留白统一 16dp、垂直 8dp | `FilledButton` / `OutlinedButton` / `TextButton` 共用 `VisualDensity.standard` 与 `padded` 48dp 触控高度，同行居中对齐（跨桌面与移动端一致）。自定义颜色分别用 `AppTheme.outlinedActionStyle` / `AppTheme.textActionStyle` |
+| 52dp 通栏主操作 / 双按钮确认 | 52dp（或 48dp）可见面、12dp 圆角、14px `labelLarge` 字号、20dp 图标 | 通栏主操作统一用 `AppTheme.primaryActionStyle`；`AppConfirmDialog` / `MissionActionPair` 同样使用 12dp 圆角与 `padded` 标准密度 |
+| 芯片与紧凑搜索框 | 8dp 圆角（与 36dp 按钮同比例） | `chipTheme` 与 `AppSearchField(dense: true)` 共享 `AppMetrics.radiusSm`；常规 48dp 输入框共享 `AppMetrics.radiusMd` |
 | 操作行与菜单 | 常规行最小高度 48dp，图文间距 8dp，菜单相邻项间隔 4dp | 用 `AppInteractiveSurface`、`AppMenuButton`、`AppMenuItem` 或 `showAppActions`。选中底色和勾标常驻，悬停与按下限制在各自圆角内 |
 | 行内帮助 | 18dp 图标，28dp 独立按钮 | `AppHelpLabel` 保留紧凑例外，避免占用父行的点击区 |
 
@@ -87,7 +90,7 @@
 ### 跨端原生同步
 
 - **Windows**：主窗口通过 `syncAssistantOverlayTheme`、`syncAssistantOverlayUiScale`、`syncAssistantOverlayMotion`（含 `preference` 与 `curveStyle`）同步给 Win32 标题栏（`DWMWA_USE_IMMERSIVE_DARK_MODE`）及 `WindowsAssistantOverlayApp`（在 `MaterialApp.builder` 注入主题、`UiScaleScope`、`AppScaledTextScaler`、减少动效与 `AppMotionSpec`）。
-- **Android**：Flutter 保存偏好后用 `refreshAssistantOverlayAppearance` 通知悬浮窗刷新，原生侧不回写。 `AssistantNativeTheme.kt` 统一读取 `page_theme.txt`、`page_ui_scale.txt`、`page_motion.txt`（含 `preference` 与 `curveStyle`），为原生悬浮面板、输入框、按钮、文字与动效插值器提供与 Flutter 同源的深浅色、缩放比例与节奏。快捷入口与面板操作使用 20dp 图标、12sp 标签。标题 14sp，角标和辅助标注 11sp。图文行、单图标和收起动作分别复用 `AssistantOverlayAction`、`panelIcon` 和 `minimizeButton`。
+- **Android**：Flutter 保存偏好后用 `refreshAssistantOverlayAppearance` 通知悬浮窗刷新，原生侧不回写。 `AssistantNativeTheme.kt` 与桌面小组件 `TodayWidgetLayoutPlanner.kt` 的浅深色板均由 `design_token_contract_test.dart` 与 `AppColors` 逐项校验同源。快捷入口与面板操作使用 20dp 图标、12sp 标签。标题 14sp，角标和辅助标注 11sp。图文行、单图标和收起动作分别复用 `AssistantOverlayAction`、`panelIcon` 和 `minimizeButton`。
 
 ## 100% 宽度与多列自适应
 
@@ -114,7 +117,7 @@
 | [app_inputs.dart](../../../missionbook-flutter/lib/presentation/widgets/app_inputs.dart) | `AppLabeledField` / `AppTextField` / `AppSearchField` / `AppDropdownFormField` / `AppSelectorField` / `AppSelectionTile` / `AppSegmentedControl` |
 | [app_sheets.dart](../../../missionbook-flutter/lib/presentation/widgets/app_sheets.dart) / [app_date_picker.dart](../../../missionbook-flutter/lib/presentation/widgets/app_date_picker.dart) | 统一 `showAppDialog` / `showAppBottomSheet` / `showAppTextInputDialog` / `showAdaptiveSheet` / `AppConfirmDialog` / `showAppDatePicker` / `showAppTimePicker` |
 | [app_top_bar.dart](../../../missionbook-flutter/lib/presentation/widgets/app_top_bar.dart) | `AppTopBar` 和 `AppBackButton` 统一顶栏、返回入口与操作图标 |
-| [app_common_widgets.dart](../../../missionbook-flutter/lib/presentation/widgets/app_common_widgets.dart) | `AppInteractiveSurface` 交互行与 `AppPillButton` 胶囊按钮 |
+| [app_common_widgets.dart](../../../missionbook-flutter/lib/presentation/widgets/app_common_widgets.dart) | `AppInteractiveSurface` 交互行、`AppPillButton` 胶囊按钮、`AppStatusBadge` 状态标签、`AppEmptyState` 空态 |
 | [app_menu.dart](../../../missionbook-flutter/lib/presentation/widgets/app_menu.dart) | `AppMenuButton`、`AppMenuItem`、`AppMenuLabel` 与跨平台操作入口 `showAppActions` |
 | [adaptive_columns.dart](../../../missionbook-flutter/lib/presentation/widgets/adaptive_columns.dart) / [app_settings_widgets.dart](../../../missionbook-flutter/lib/presentation/widgets/app_settings_widgets.dart) | `AdaptiveColumns` / `AppSettingsGrid` 等响应式容器 |
 | [app_chrome.dart](../../../missionbook-flutter/lib/presentation/widgets/app_chrome.dart) | `pageContentMaxWidth`、`PageContentFrame`、`PageFooterBar`、`PageSurfaceScope`、`AppAnimatedSize` |

@@ -180,7 +180,7 @@ class _TodoTile extends StatelessWidget {
     final colors = context.appColors;
     final (icon, color) = switch (todo.status) {
       'completed' => (Icons.check_circle_rounded, colors.primary),
-      'in_progress' => (Icons.radio_button_checked_rounded, colors.accent),
+      'in_progress' => (Icons.radio_button_checked_rounded, colors.warning),
       _ => (Icons.radio_button_unchecked_rounded, colors.textSecondary),
     };
     final completed = todo.status == 'completed';

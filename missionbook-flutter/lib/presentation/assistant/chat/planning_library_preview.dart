@@ -249,11 +249,7 @@ class _LibraryTextPreviewCardState extends State<LibraryTextPreviewCard> {
     AppColors appColors, {
     required bool useOriginalLineNumbers,
   }) {
-    final textStyle = Theme.of(context).textTheme.bodySmall?.copyWith(
-      fontFamily: 'monospace',
-      height: 1.55,
-      color: appColors.textPrimary,
-    );
+    final textStyle = AppTypography.codeStyle(context);
     if (displayText.isEmpty) {
       return Text(
         '此处没有可读文字',
@@ -275,7 +271,7 @@ class _LibraryTextPreviewCardState extends State<LibraryTextPreviewCard> {
     final lines = displayText.split('\n');
     final startNum = useOriginalLineNumbers ? widget.startLine : 1;
     final maxDigits = (startNum + lines.length - 1).toString().length;
-    final gutterStyle = textStyle?.copyWith(color: appColors.textSecondary);
+    final gutterStyle = textStyle.copyWith(color: appColors.textSecondary);
 
     Widget buildRowContent() {
       if (_wordWrap && lines.length <= 400) {
@@ -503,9 +499,7 @@ class _LibraryTextPreviewCardState extends State<LibraryTextPreviewCard> {
                   )
                 : SelectableText(
                     displayText.isEmpty ? '此处没有可读文字' : displayText,
-                    style: Theme.of(
-                      context,
-                    ).textTheme.bodyMedium?.copyWith(height: 1.7),
+                    style: AppTypography.proseStyle(context),
                   ),
           ),
         ],

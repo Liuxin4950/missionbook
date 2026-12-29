@@ -6,6 +6,7 @@ import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:markdown/markdown.dart' as md;
 
 import '../../../core/theme/app_tokens.dart';
+import '../../../core/theme/colors.dart';
 import 'assistant_display_widgets.dart';
 
 class AssistantChartMarkdownElementBuilder extends MarkdownElementBuilder {
@@ -30,7 +31,10 @@ class AssistantMarkdownChart extends StatelessWidget {
   Widget build(BuildContext context) {
     final chart = AssistantChartData.tryParse(raw);
     if (chart == null) {
-      return AssistantBlockFrame(title: '图表数据无法显示', child: SelectableText(raw));
+      return AssistantBlockFrame(
+        title: '图表数据无法显示',
+        child: SelectableText(raw, style: AppTypography.codeStyle(context)),
+      );
     }
     return AssistantBlockFrame(
       title: chart.title,
@@ -195,7 +199,7 @@ class _BarChart extends StatelessWidget {
                                 child: DecoratedBox(
                                   decoration: BoxDecoration(
                                     color: data.points[index].value < 0
-                                        ? colors.tertiary
+                                        ? context.appColors.error
                                         : colors.primary,
                                     borderRadius: BorderRadius.circular(
                                       AppMetrics.radiusXs,

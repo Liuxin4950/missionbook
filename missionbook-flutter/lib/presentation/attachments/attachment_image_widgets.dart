@@ -122,7 +122,7 @@ class AttachmentImageStatus extends StatelessWidget {
                   if (onRetry != null)
                     TextButton.icon(
                       onPressed: onRetry,
-                      icon: const Icon(Icons.refresh),
+                      icon: const Icon(Icons.refresh_rounded),
                       label: const Text('重新读取图片'),
                     ),
                 ],

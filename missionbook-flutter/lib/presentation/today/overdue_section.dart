@@ -87,11 +87,8 @@ class OverdueMissionsSection extends StatelessWidget {
               TextButton.icon(
                 key: const Key('today-overdue-toggle'),
                 onPressed: onToggle,
-                style: TextButton.styleFrom(
-                  textStyle: theme.textTheme.labelSmall,
-                ),
                 icon: Icon(
-                  expanded ? Icons.expand_less : Icons.expand_more,
+                  expanded ? Icons.expand_less_rounded : Icons.expand_more_rounded,
                   size: AppMetrics.iconSm,
                 ),
                 iconAlignment: IconAlignment.end,
@@ -231,9 +228,6 @@ class _OverdueMissionRow extends StatelessWidget {
                   TextButton(
                     key: ValueKey('overdue-replan-${detail.mission.id}'),
                     onPressed: onAssistant,
-                    style: TextButton.styleFrom(
-                      textStyle: theme.textTheme.labelSmall,
-                    ),
                     child: const Text('重排'),
                   ),
                 Icon(

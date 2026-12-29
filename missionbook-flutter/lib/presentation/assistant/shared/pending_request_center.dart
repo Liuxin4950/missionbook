@@ -265,7 +265,7 @@ ButtonStyle requestActionStyle(
     foregroundColor: foreground,
     disabledBackgroundColor: colors.disabled,
     disabledForegroundColor: colors.onDisabled,
-    textStyle: AppTypography.itemTitle,
+    textStyle: Theme.of(context).textTheme.labelMedium,
   );
 }
 
@@ -365,7 +365,7 @@ class PendingRequestActionCard extends StatelessWidget {
           const SizedBox(height: AppMetrics.spaceXs),
           Text(
             summary.summary,
-            style: AppTypography.sectionTitle.copyWith(
+            style: Theme.of(context).textTheme.titleMedium?.copyWith(
               color: context.appColors.textPrimary,
             ),
           ),

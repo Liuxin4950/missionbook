@@ -595,13 +595,11 @@ class _SupervisionWhitelistPageState extends State<SupervisionWhitelistPage> {
             child: ListView(
               padding: AppLayout.pagePadding(context),
               children: [
-                TextField(
-                  key: const Key('supervision-whitelist-search'),
+                AppSearchField(
+                  fieldKey: const Key('supervision-whitelist-search'),
+                  hintText: '搜索应用名称',
                   controller: _search,
-                  decoration: const InputDecoration(
-                    prefixIcon: Icon(Icons.search_rounded),
-                    hintText: '搜索应用名称',
-                  ),
+                  onChanged: (_) => setState(() {}),
                 ),
                 const SizedBox(height: AppMetrics.spaceMd),
                 Text(
@@ -615,7 +613,9 @@ class _SupervisionWhitelistPageState extends State<SupervisionWhitelistPage> {
                     padding: const EdgeInsets.only(top: AppMetrics.spaceSm),
                     child: Text(
                       error,
-                      style: TextStyle(color: context.appColors.error),
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: context.appColors.error,
+                      ),
                     ),
                   ),
                 const SizedBox(height: AppMetrics.spaceMd),

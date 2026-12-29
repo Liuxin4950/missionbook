@@ -496,7 +496,11 @@ class DevelopmentUserBubble extends StatelessWidget {
                   ],
                 ),
               ),
-            if (hasText) SelectableText(item.text),
+            if (hasText)
+              SelectableText(
+                item.text,
+                style: Theme.of(context).textTheme.bodyMedium,
+              ),
           ],
         ),
       ),
@@ -525,7 +529,10 @@ class _AttachmentBadge extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppMetrics.spaceSm,
+        vertical: AppMetrics.spaceXs,
+      ),
       decoration: BoxDecoration(
         color: colors.surface.withValues(alpha: .72),
         borderRadius: BorderRadius.circular(AppMetrics.radiusSm),
@@ -752,7 +759,7 @@ class _CollapseHeader extends StatelessWidget {
             ),
           ),
           Icon(
-            expanded ? Icons.expand_less : Icons.expand_more,
+            expanded ? Icons.expand_less_rounded : Icons.expand_more_rounded,
             size: AppMetrics.iconSm,
           ),
         ],
@@ -890,7 +897,7 @@ class DevelopmentToolCard extends StatelessWidget {
                     item.name,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.labelLarge,
+                    style: Theme.of(context).textTheme.titleMedium,
                   ),
                   DevelopmentToolSummaryStrip(item: item),
                 ],
@@ -994,7 +1001,10 @@ class _DevelopmentFinalAnswerState extends State<DevelopmentFinalAnswer> {
       builder: (context) => AlertDialog(
         scrollable: true,
         title: const Text('选择文字'),
-        content: SelectableText(text),
+        content: SelectableText(
+          text,
+          style: AppTypography.proseStyle(context),
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(),
@@ -1271,6 +1281,7 @@ class DevelopmentApprovalCard extends StatelessWidget {
           Text(request.describe('zh')),
           const SizedBox(height: AppMetrics.spaceSm),
           Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
             spacing: AppMetrics.spaceSm,
             runSpacing: AppMetrics.spaceXs,
             children: [
@@ -1336,9 +1347,7 @@ class _CodePanel extends StatelessWidget {
           child: SingleChildScrollView(
             child: SelectableText(
               text,
-              style: Theme.of(
-                context,
-              ).textTheme.bodySmall?.copyWith(fontFamily: 'monospace'),
+              style: AppTypography.codeStyle(context),
             ),
           ),
         ),

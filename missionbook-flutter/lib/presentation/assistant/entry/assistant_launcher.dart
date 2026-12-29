@@ -1217,6 +1217,7 @@ class AssistantLauncherState extends State<AssistantLauncher>
             AppMetrics.spaceSm,
           ),
           child: Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
             alignment: WrapAlignment.end,
             spacing: AppMetrics.spaceSm,
             runSpacing: AppMetrics.spaceXs,

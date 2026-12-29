@@ -62,6 +62,7 @@ import '../shared/assistant_thinking.dart';
 import '../settings/assistant_settings_page.dart';
 import '../settings/assistant_speech_settings_page.dart';
 import '../settings/development_mode_settings_page.dart';
+import '../settings/planning_schedules_page.dart';
 import '../workbench/development_workbench_page.dart';
 import 'assistant_context_sheet.dart';
 import 'development_mode_view.dart';
@@ -95,6 +96,8 @@ class AssistantPage extends StatefulWidget {
   State<AssistantPage> createState() => _AssistantPageState();
 }
 
+enum _AssistantSidebarSection { chat, library, schedules }
+
 class _AssistantPageState extends State<AssistantPage> {
   void _refresh([VoidCallback? update]) => setState(update ?? () {});
 
@@ -106,7 +109,15 @@ class _AssistantPageState extends State<AssistantPage> {
   late final _scroll = AssistantOutputScroll(_refresh);
   String? _draftSession;
   bool _developmentModeSelected = false;
-  bool _librarySpaceSelected = false;
+  _AssistantSidebarSection _sidebarSection = _AssistantSidebarSection.chat;
+  bool get _librarySpaceSelected =>
+      _sidebarSection == _AssistantSidebarSection.library;
+  bool get _schedulesSelected =>
+      _sidebarSection == _AssistantSidebarSection.schedules;
+  bool get _showingSidebarUtility =>
+      _sidebarSection != _AssistantSidebarSection.chat;
+  bool get _showSchedulesSidebarEntry =>
+      widget.controller.planningSchedules != null || _development.supported;
   bool _goalMode = false;
   String? _dismissedSlashText;
   bool _sidebarCollapsed = false;
@@ -450,12 +461,21 @@ class _AssistantPageState extends State<AssistantPage> {
                                         AppPageHeader(
                                           title: _librarySpaceSelected
                                               ? '资料空间'
+                                              : _schedulesSelected
+                                              ? '定时任务'
                                               : _developmentModeSelected
                                               ? '开发'
                                               : controller.persona.name,
                                           subtitle: _librarySpaceSelected
                                               ? const Text(
                                                   '支持存储任意格式文件与文档',
+                                                  maxLines: 1,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                )
+                                              : _schedulesSelected
+                                              ? const Text(
+                                                  '规划与开发定时任务统一管理',
                                                   maxLines: 1,
                                                   overflow:
                                                       TextOverflow.ellipsis,
@@ -532,6 +552,8 @@ class _AssistantPageState extends State<AssistantPage> {
   Widget _buildTopBar({required bool wide, required bool compactActions}) {
     final title = _librarySpaceSelected
         ? '资料空间'
+        : _schedulesSelected
+        ? '定时任务'
         : _developmentModeSelected
         ? (_development.currentSessionTitle ?? '开发')
         : widget.controller.currentSessionId == null
@@ -821,7 +843,7 @@ class _AssistantPageState extends State<AssistantPage> {
   List<Widget> _activeHeaderActions({
     required bool showNew,
     required bool compact,
-  }) => _developmentModeSelected
+  }) => _developmentModeSelected && !_showingSidebarUtility
       ? _developmentHeaderActions(showNew, compact)
       : _headerActions(showNew, compact);
 
@@ -916,11 +938,41 @@ class _AssistantPageState extends State<AssistantPage> {
         ),
         const SizedBox(height: AppMetrics.spaceXs),
         SizedBox(height: AppMetrics.touchTargetMin, child: _buildModePill()),
-        if (controller.library != null) ...[
+        if (controller.library != null || _showSchedulesSidebarEntry) ...[
           const SizedBox(height: AppMetrics.spaceSm),
-          _buildLibrarySpaceNavItem(closeDrawer: inDrawer),
-        ],
-        const SizedBox(height: AppMetrics.spaceMd),
+          if (controller.library != null)
+            _buildSidebarNavItem(
+              key: const Key('assistant-sidebar-library'),
+              icon: Icons.folder_copy_outlined,
+              label: '资料空间',
+              selected: _librarySpaceSelected,
+              onTap: () {
+                if (inDrawer) _closeSidebarDrawer();
+                _inputFocus.unfocus();
+                setState(
+                  () => _sidebarSection = _AssistantSidebarSection.library,
+                );
+              },
+            ),
+          if (controller.library != null && _showSchedulesSidebarEntry)
+            const SizedBox(height: 2),
+          if (_showSchedulesSidebarEntry)
+            _buildSidebarNavItem(
+              key: const Key('assistant-sidebar-schedules'),
+              icon: Icons.schedule_send_outlined,
+              label: '定时任务',
+              selected: _schedulesSelected,
+              onTap: () {
+                if (inDrawer) _closeSidebarDrawer();
+                _inputFocus.unfocus();
+                setState(
+                  () => _sidebarSection = _AssistantSidebarSection.schedules,
+                );
+              },
+            ),
+          const SizedBox(height: AppMetrics.spaceXs),
+        ] else
+          const SizedBox(height: AppMetrics.spaceSm),
         if (_developmentModeSelected)
           Expanded(
             child: _buildDevelopmentSidebarContent(closeDrawer: inDrawer),
@@ -938,7 +990,7 @@ class _AssistantPageState extends State<AssistantPage> {
                     unawaited(_newSession());
                   },
           ),
-          const SizedBox(height: AppMetrics.spaceSm),
+          const SizedBox(height: AppMetrics.spaceXs),
           Expanded(
             child: ValueListenableBuilder<TextEditingValue>(
               valueListenable: _sidebarSearch,
@@ -1054,29 +1106,34 @@ class _AssistantPageState extends State<AssistantPage> {
     );
   }
 
-  Widget _buildLibrarySpaceNavItem({required bool closeDrawer}) {
+  Widget _buildSidebarNavItem({
+    required Key key,
+    required IconData icon,
+    required String label,
+    required bool selected,
+    required VoidCallback onTap,
+  }) {
     final appColors = context.appColors;
-    final selected = _librarySpaceSelected;
     return AppInteractiveSurface(
-      key: const Key('assistant-sidebar-library'),
+      key: key,
       selected: selected,
+      selectedColor: appColors.primarySoft.withValues(alpha: .65),
       showHoverWhenSelected: false,
-      onTap: () {
-        if (closeDrawer) _closeSidebarDrawer();
-        _inputFocus.unfocus();
-        setState(() => _librarySpaceSelected = true);
-      },
+      minHeight: AppMetrics.controlSurfaceMinHeight,
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      borderRadius: AppMetrics.radiusSm,
+      onTap: onTap,
       child: Row(
         children: [
           Icon(
-            Icons.folder_copy_outlined,
+            icon,
             size: AppMetrics.iconSm,
             color: selected ? appColors.primary : appColors.textSecondary,
           ),
           const SizedBox(width: AppMetrics.spaceSm),
           Expanded(
             child: Text(
-              '资料空间',
+              label,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: Theme.of(context).textTheme.bodyMedium?.copyWith(
@@ -1099,7 +1156,7 @@ class _AssistantPageState extends State<AssistantPage> {
     if (_developmentModeSelected) {
       _selectMode(false);
     }
-    setState(() => _librarySpaceSelected = false);
+    setState(() => _sidebarSection = _AssistantSidebarSection.chat);
     controller.addAttachments([
       for (final file in files) libraryReference(file),
     ], target: controller.draftKey);
@@ -1111,11 +1168,11 @@ class _AssistantPageState extends State<AssistantPage> {
   }
 
   void _selectMode(bool selected) {
-    if (selected == _developmentModeSelected && !_librarySpaceSelected) {
+    if (selected == _developmentModeSelected && !_showingSidebarUtility) {
       return;
     }
-    if (selected == _developmentModeSelected && _librarySpaceSelected) {
-      setState(() => _librarySpaceSelected = false);
+    if (selected == _developmentModeSelected && _showingSidebarUtility) {
+      setState(() => _sidebarSection = _AssistantSidebarSection.chat);
       return;
     }
     if (_recordingVoice) {
@@ -1130,7 +1187,7 @@ class _AssistantPageState extends State<AssistantPage> {
     setState(() {
       _nextMessageMode = null;
       _developmentModeSelected = selected;
-      _librarySpaceSelected = false;
+      _sidebarSection = _AssistantSidebarSection.chat;
       _goalMode = false;
       _dismissedSlashText = null;
       _sidebarSearch.clear();
@@ -1261,8 +1318,8 @@ class _AssistantPageState extends State<AssistantPage> {
   }
 
   Future<void> _selectConversation(String id) async {
-    if (_librarySpaceSelected) {
-      setState(() => _librarySpaceSelected = false);
+    if (_showingSidebarUtility) {
+      setState(() => _sidebarSection = _AssistantSidebarSection.chat);
     }
     try {
       await widget.controller.openConversation(id);
@@ -1315,10 +1372,10 @@ class _AssistantPageState extends State<AssistantPage> {
                 key: const Key('assistant-sidebar-collapsed-mode'),
                 style: AppTheme.surfaceIconButtonStyle(
                   context,
-                  backgroundColor: _librarySpaceSelected
+                  backgroundColor: _showingSidebarUtility
                       ? null
                       : appColors.primarySoft,
-                  foregroundColor: _librarySpaceSelected
+                  foregroundColor: _showingSidebarUtility
                       ? appColors.textSecondary
                       : appColors.primary,
                 ),
@@ -1331,7 +1388,9 @@ class _AssistantPageState extends State<AssistantPage> {
                   onPressed: () {
                     _inputFocus.unfocus();
                     setState(
-                      () => _librarySpaceSelected = !_librarySpaceSelected,
+                      () => _sidebarSection = _librarySpaceSelected
+                          ? _AssistantSidebarSection.chat
+                          : _AssistantSidebarSection.library,
                     );
                   },
                   style: AppTheme.surfaceIconButtonStyle(
@@ -1345,6 +1404,34 @@ class _AssistantPageState extends State<AssistantPage> {
                   ),
                   icon: const Icon(
                     Icons.folder_copy_outlined,
+                    size: AppMetrics.iconMd,
+                  ),
+                ),
+              ],
+              if (_showSchedulesSidebarEntry) ...[
+                const SizedBox(height: AppMetrics.spaceXs),
+                IconButton(
+                  key: const Key('assistant-sidebar-collapsed-schedules'),
+                  tooltip: '定时任务',
+                  onPressed: () {
+                    _inputFocus.unfocus();
+                    setState(
+                      () => _sidebarSection = _schedulesSelected
+                          ? _AssistantSidebarSection.chat
+                          : _AssistantSidebarSection.schedules,
+                    );
+                  },
+                  style: AppTheme.surfaceIconButtonStyle(
+                    context,
+                    backgroundColor: _schedulesSelected
+                        ? appColors.primarySoft
+                        : null,
+                    foregroundColor: _schedulesSelected
+                        ? appColors.primary
+                        : appColors.textSecondary,
+                  ),
+                  icon: const Icon(
+                    Icons.schedule_send_outlined,
                     size: AppMetrics.iconMd,
                   ),
                 ),
@@ -1481,7 +1568,7 @@ class _AssistantPageState extends State<AssistantPage> {
         const AppMenuAction(
           'regenerate',
           '重新回答',
-          Icons.refresh,
+          Icons.refresh_rounded,
           key: Key('assistant-regenerate'),
         ),
       const AppMenuAction(
@@ -1718,8 +1805,8 @@ class _AssistantPageState extends State<AssistantPage> {
   );
 
   List<Widget> _headerActions(bool showNew, bool compact) {
-    final reader = _librarySpaceSelected ? null : _readAloud;
-    final voiceCall = _librarySpaceSelected
+    final reader = _showingSidebarUtility ? null : _readAloud;
+    final voiceCall = _showingSidebarUtility
         ? null
         : AssistantScope.maybeOf(context)?.voiceCall;
     return [
@@ -1818,6 +1905,7 @@ class _AssistantPageState extends State<AssistantPage> {
                   ],
                   const SizedBox(height: AppMetrics.spaceLg),
                   Wrap(
+                    crossAxisAlignment: WrapCrossAlignment.center,
                     alignment: WrapAlignment.spaceEvenly,
                     spacing: AppMetrics.spaceMd,
                     runSpacing: AppMetrics.spaceSm,
@@ -1996,7 +2084,12 @@ class _AssistantPageState extends State<AssistantPage> {
                 controller: _scroll,
                 keyboardDismissBehavior:
                     ScrollViewKeyboardDismissBehavior.onDrag,
-                padding: EdgeInsets.fromLTRB(padding, 16, padding, 20),
+                padding: EdgeInsets.fromLTRB(
+                  padding,
+                  AppMetrics.spaceLg,
+                  padding,
+                  AppMetrics.spaceXl,
+                ),
                 itemCount: entries.length,
                 separatorBuilder: (_, index) => entries[index + 1].tightJoin
                     ? const SizedBox.shrink()
@@ -2081,8 +2174,8 @@ class _AssistantPageState extends State<AssistantPage> {
   }
 
   Future<void> _newSession({String? folderName}) async {
-    if (_librarySpaceSelected) {
-      setState(() => _librarySpaceSelected = false);
+    if (_showingSidebarUtility) {
+      setState(() => _sidebarSection = _AssistantSidebarSection.chat);
     }
     try {
       await widget.controller.startNewSession(
@@ -2228,7 +2321,12 @@ class _AssistantPageState extends State<AssistantPage> {
       if (sessionId != null && sessionId.isNotEmpty) {
         await _development.openSession(sessionId);
       }
-      if (mounted) setState(() => _developmentModeSelected = true);
+      if (mounted) {
+        setState(() {
+          _developmentModeSelected = true;
+          _sidebarSection = _AssistantSidebarSection.chat;
+        });
+      }
       if (!context.mounted) return;
       await showAssistantConversation(context);
       return;

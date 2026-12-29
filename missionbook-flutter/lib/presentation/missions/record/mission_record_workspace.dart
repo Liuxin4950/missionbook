@@ -207,7 +207,7 @@ class _MissionRecordWorkspaceState extends State<MissionRecordWorkspace>
               OutlinedButton.icon(
                 key: const Key('record-refresh-retry'),
                 onPressed: _refresh,
-                icon: const Icon(Icons.refresh),
+                icon: const Icon(Icons.refresh_rounded),
                 label: Text('$_refreshError，点击重试'),
               ),
             MissionHeading(detail: detail, showPhase: false),

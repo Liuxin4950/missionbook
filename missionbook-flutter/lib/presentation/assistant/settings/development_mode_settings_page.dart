@@ -9,7 +9,6 @@ import '../../../application/assistant/development_compatibility.dart';
 import '../../../application/assistant/development_mode_controller.dart';
 import '../../../application/assistant/development_runtime.dart';
 import '../../../core/layout/app_layout.dart';
-import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
 import '../../widgets/app_chrome.dart';
@@ -379,7 +378,7 @@ class _DevelopmentModeSettingsPageState
                 const SizedBox(height: AppMetrics.spaceSm),
                 Text(
                   _controller.error!,
-                  style: TextStyle(color: context.appColors.error),
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(color: context.appColors.error),
                 ),
               ],
             ],
@@ -433,7 +432,6 @@ class _DevelopmentModeSettingsPageState
 
   Widget _versionCard(BuildContext context) {
     final status = _controller.runtimeStatus;
-    final style = AppTheme.actionGroupStyle(context);
     final text = Theme.of(context).textTheme;
     final colors = context.appColors;
     final entries = {
@@ -519,7 +517,6 @@ class _DevelopmentModeSettingsPageState
           const SizedBox(height: AppMetrics.spaceLg),
           _environmentActions(context, [
             OutlinedButton.icon(
-              style: style,
               onPressed: _controller.maintenanceBusy
                   ? null
                   : _controller.refreshTools,
@@ -527,7 +524,6 @@ class _DevelopmentModeSettingsPageState
               label: Text(_controller.refreshingTools ? '检测中' : '重新检测'),
             ),
             OutlinedButton.icon(
-              style: style,
               onPressed: () => unawaited(_copyDiagnostics(context)),
               icon: const Icon(Icons.copy_all_rounded),
               label: const Text('复制诊断'),
@@ -596,7 +592,6 @@ class _DevelopmentModeSettingsPageState
                 alignment: Alignment.centerLeft,
                 child: FilledButton.icon(
                   key: const Key('development-node-repair'),
-                  style: AppTheme.actionGroupStyle(context),
                   onPressed:
                       _controller.maintenanceBusy || _controller.hasActiveTask
                       ? null
@@ -618,7 +613,6 @@ class _DevelopmentModeSettingsPageState
   }
 
   Widget _environmentCard(BuildContext context) {
-    final actionStyle = AppTheme.actionGroupStyle(context);
     final status = _controller.runtimeStatus;
     final desktop = _controller.isNativeDesktop;
     final installing = _controller.installing;
@@ -712,7 +706,7 @@ class _DevelopmentModeSettingsPageState
             padding: const EdgeInsets.all(AppMetrics.spaceMd),
             child: Text(
               error,
-              style: TextStyle(color: context.appColors.error),
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(color: context.appColors.error),
             ),
           ),
         if (!installing)
@@ -721,7 +715,6 @@ class _DevelopmentModeSettingsPageState
             child: _environmentActions(context, [
               if (!installed)
                 FilledButton.icon(
-                  style: actionStyle,
                   onPressed: busy
                       ? null
                       : () => unawaited(_controller.install(connect: false)),
@@ -731,7 +724,6 @@ class _DevelopmentModeSettingsPageState
               else ...[
                 if (available)
                   FilledButton.icon(
-                    style: actionStyle,
                     onPressed: busy || active
                         ? null
                         : () => unawaited(_controller.upgrade()),
@@ -740,7 +732,6 @@ class _DevelopmentModeSettingsPageState
                   ),
                 if (!status.running)
                   FilledButton.tonalIcon(
-                    style: actionStyle,
                     onPressed: busy
                         ? null
                         : () => unawaited(_controller.startRuntimeOnly()),
@@ -749,7 +740,6 @@ class _DevelopmentModeSettingsPageState
                   )
                 else ...[
                   OutlinedButton.icon(
-                    style: actionStyle,
                     onPressed: busy
                         ? null
                         : () => unawaited(_controller.stopEnvironment()),
@@ -757,7 +747,6 @@ class _DevelopmentModeSettingsPageState
                     label: const Text('停止环境'),
                   ),
                   OutlinedButton.icon(
-                    style: actionStyle,
                     onPressed: busy || active
                         ? null
                         : () => unawaited(_controller.restart()),
@@ -766,7 +755,6 @@ class _DevelopmentModeSettingsPageState
                   ),
                 ],
                 OutlinedButton.icon(
-                  style: actionStyle,
                   onPressed: busy
                       ? null
                       : () => unawaited(_controller.checkUpdate()),

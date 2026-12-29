@@ -14,6 +14,7 @@ import 'package:mission_book/data/repositories/drift_mission_repository.dart';
 import 'package:mission_book/presentation/missions/detail/mission_detail_page.dart';
 import 'package:mission_book/presentation/missions/form/mission_form_page.dart';
 import 'package:mission_book/presentation/today/today_page.dart';
+import 'package:mission_book/presentation/widgets/app_date_picker.dart';
 
 import 'create_mission_page_test.dart' show PendingRepository;
 import '../detail/mission_detail_page_test.dart' show exampleDetail;
@@ -348,7 +349,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('mission-date')));
     await tester.pumpAndSettle();
-    expect(find.byType(CalendarDatePicker), findsOneWidget);
+    expect(find.byType(AppCalendar), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -393,7 +394,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('mission-date')));
     await tester.pumpAndSettle();
     tester
-        .widget<CalendarDatePicker>(find.byType(CalendarDatePicker))
+        .widget<AppCalendar>(find.byType(AppCalendar))
         .onDateChanged(DateTime.utc(2026, 10, 24));
     await tester.pumpAndSettle();
     await tester.tap(find.text('保存修改'));
@@ -422,7 +423,7 @@ void main() {
     await tester.tap(picker);
     await tester.pumpAndSettle();
     tester
-        .widget<CalendarDatePicker>(find.byType(CalendarDatePicker))
+        .widget<AppCalendar>(find.byType(AppCalendar))
         .onDateChanged(DateTime.utc(2026, 10, 24));
     await tester.tap(find.text('确定'));
     await tester.pumpAndSettle();

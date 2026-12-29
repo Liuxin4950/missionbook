@@ -42,27 +42,52 @@ abstract final class AppTheme {
     padding: padding,
   ).copyWith(overlayColor: _feedback(foregroundColor));
 
-  /// 让同行的实心、描边和文字按钮共用高度、字号与图标基线，保留各自的语义色。
-  static ButtonStyle actionGroupStyle(BuildContext context) => ButtonStyle(
-    minimumSize: const WidgetStatePropertyAll(
-      Size(AppMetrics.touchTargetMin, AppMetrics.touchTargetMin),
+  /// OutlinedButton.styleFrom 会按前景色推导默认反馈色。
+  /// 自定义描边按钮颜色时沿用本应用的悬停、按下和键盘焦点强度。
+  static ButtonStyle outlinedActionStyle({
+    required Color foregroundColor,
+    Color? borderColor,
+    Color? backgroundColor,
+    TextStyle? textStyle,
+    EdgeInsetsGeometry? padding,
+  }) => OutlinedButton.styleFrom(
+    foregroundColor: foregroundColor,
+    backgroundColor: backgroundColor,
+    side: BorderSide(
+      color: borderColor ?? foregroundColor.withValues(alpha: 0.45),
     ),
-    visualDensity: VisualDensity.standard,
-    alignment: Alignment.center,
-    iconSize: const WidgetStatePropertyAll(AppMetrics.iconMd),
-    textStyle: WidgetStatePropertyAll(Theme.of(context).textTheme.labelMedium),
-    padding: const WidgetStatePropertyAll(
-      EdgeInsets.symmetric(
-        horizontal: AppMetrics.spaceSm,
-        vertical: AppMetrics.spaceSm,
-      ),
-    ),
-    shape: WidgetStatePropertyAll(
-      RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(AppMetrics.radiusLg),
-      ),
-    ),
-  );
+    textStyle: textStyle,
+    padding: padding,
+  ).copyWith(overlayColor: _feedback(foregroundColor));
+
+  /// 52dp 通栏主操作按钮：与输入框共用 12dp 圆角和 14px 主操作字号。
+  static ButtonStyle primaryActionStyle(
+    BuildContext context, {
+    Color? backgroundColor,
+    Color? foregroundColor,
+    double minWidth = double.infinity,
+  }) =>
+      FilledButton.styleFrom(
+        backgroundColor: backgroundColor,
+        foregroundColor: foregroundColor,
+        textStyle: Theme.of(context).textTheme.labelLarge,
+        minimumSize: Size(minWidth, AppMetrics.actionMinHeight),
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppMetrics.spaceXl,
+          vertical: AppMetrics.spaceMd,
+        ),
+        iconSize: AppMetrics.iconMd,
+        tapTargetSize: MaterialTapTargetSize.padded,
+        visualDensity: VisualDensity.standard,
+        alignment: Alignment.center,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.all(Radius.circular(AppMetrics.radiusMd)),
+        ),
+      ).copyWith(
+        overlayColor: foregroundColor == null
+            ? null
+            : _feedback(foregroundColor),
+      );
 
   /// 带底色或描边的按钮在自身圆面内反馈。由 Material 的 padded 热区补足触控尺寸。
   static ButtonStyle surfaceIconButtonStyle(
@@ -344,7 +369,7 @@ abstract final class AppTheme {
         checkmarkColor: palette.primary,
         side: BorderSide(color: palette.hairline),
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(AppMetrics.radiusLg),
+          borderRadius: BorderRadius.circular(AppMetrics.radiusSm),
         ),
         padding: const EdgeInsets.symmetric(
           horizontal: AppMetrics.spaceSm,
@@ -552,15 +577,24 @@ abstract final class AppTheme {
       filledButtonTheme: FilledButtonThemeData(
         style:
             FilledButton.styleFrom(
-              textStyle: textTheme.labelLarge,
+              textStyle: textTheme.labelMedium?.copyWith(
+                fontWeight: FontWeight.w600,
+              ),
               disabledBackgroundColor: palette.disabled,
               disabledForegroundColor: palette.onDisabled,
+              padding: AppMetrics.buttonPadding,
               minimumSize: const Size(
                 AppMetrics.touchTargetMin,
-                AppMetrics.touchTargetMin,
+                AppMetrics.controlSurfaceMinHeight,
               ),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(AppMetrics.radiusLg),
+              iconSize: AppMetrics.iconSm,
+              tapTargetSize: MaterialTapTargetSize.padded,
+              visualDensity: VisualDensity.standard,
+              alignment: Alignment.center,
+              shape: const RoundedRectangleBorder(
+                borderRadius: BorderRadius.all(
+                  Radius.circular(AppMetrics.radiusSm),
+                ),
               ),
             ).copyWith(
               splashFactory: NoSplash.splashFactory,
@@ -571,12 +605,19 @@ abstract final class AppTheme {
         style:
             OutlinedButton.styleFrom(
               textStyle: textTheme.labelMedium,
+              padding: AppMetrics.buttonPadding,
               minimumSize: const Size(
                 AppMetrics.touchTargetMin,
-                AppMetrics.touchTargetMin,
+                AppMetrics.controlSurfaceMinHeight,
               ),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(AppMetrics.radiusLg),
+              iconSize: AppMetrics.iconSm,
+              tapTargetSize: MaterialTapTargetSize.padded,
+              visualDensity: VisualDensity.standard,
+              alignment: Alignment.center,
+              shape: const RoundedRectangleBorder(
+                borderRadius: BorderRadius.all(
+                  Radius.circular(AppMetrics.radiusSm),
+                ),
               ),
             ).copyWith(
               splashFactory: NoSplash.splashFactory,
@@ -587,16 +628,18 @@ abstract final class AppTheme {
         style:
             TextButton.styleFrom(
               textStyle: textTheme.labelMedium,
-              padding: AppMetrics.textButtonPadding,
+              padding: AppMetrics.buttonPadding,
               minimumSize: const Size(
                 AppMetrics.touchTargetMin,
                 AppMetrics.controlSurfaceMinHeight,
               ),
+              iconSize: AppMetrics.iconSm,
               tapTargetSize: MaterialTapTargetSize.padded,
               visualDensity: VisualDensity.standard,
+              alignment: Alignment.center,
               shape: const RoundedRectangleBorder(
                 borderRadius: BorderRadius.all(
-                  Radius.circular(AppMetrics.radiusMd),
+                  Radius.circular(AppMetrics.radiusSm),
                 ),
               ),
             ).copyWith(

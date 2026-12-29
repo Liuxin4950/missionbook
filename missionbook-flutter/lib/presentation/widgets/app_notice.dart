@@ -168,7 +168,8 @@ class _NoticeBannerState extends State<_NoticeBanner> {
                             widget.message,
                             style:
                                 theme.contentTextStyle ??
-                                TextStyle(color: colors.onInverseSurface),
+                                Theme.of(context).textTheme.bodyMedium
+                                    ?.copyWith(color: colors.onInverseSurface),
                           ),
                         ),
                       ),

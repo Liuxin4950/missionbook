@@ -54,7 +54,7 @@ Future<void> showTimetableConflicts(
                         '${slot.timeLabel} · ${phaseLabel(slot.detail.phase)}'
                         '${slot.visible ? '' : ' · 已被筛选隐藏'}',
                       ),
-                      trailing: const Icon(Icons.chevron_right),
+                      trailing: const Icon(Icons.chevron_right_rounded),
                       onTap: () => Navigator.pop(context, slot.id),
                     ),
                   const Divider(),

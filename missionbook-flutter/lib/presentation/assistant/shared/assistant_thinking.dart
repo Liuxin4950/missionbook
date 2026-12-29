@@ -95,7 +95,7 @@ class _AssistantThinkingState extends State<AssistantThinking> {
                   ),
                 ),
                 Icon(
-                  _expanded ? Icons.expand_less : Icons.expand_more,
+                  _expanded ? Icons.expand_less_rounded : Icons.expand_more_rounded,
                   size: AppMetrics.iconSm,
                 ),
               ],
@@ -234,7 +234,7 @@ class _AssistantProcessState extends State<AssistantProcess> {
                 ),
                 if (hasChildren)
                   Icon(
-                    _expanded ? Icons.expand_less : Icons.expand_more,
+                    _expanded ? Icons.expand_less_rounded : Icons.expand_more_rounded,
                     size: AppMetrics.iconSm,
                   ),
               ],

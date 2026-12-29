@@ -704,6 +704,7 @@ class MissionEvidenceSectionState extends State<MissionEvidenceSection>
                 Padding(
                   padding: const EdgeInsets.only(top: AppMetrics.spaceMd),
                   child: Wrap(
+                    crossAxisAlignment: WrapCrossAlignment.center,
                     spacing: AppMetrics.spaceMd,
                     runSpacing: AppMetrics.spaceSm,
                     children: [
@@ -770,7 +771,7 @@ class MissionEvidenceSectionState extends State<MissionEvidenceSection>
               if (_imageError != null) ...[
                 Text(
                   _imageError!,
-                  style: TextStyle(color: context.appColors.error),
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(color: context.appColors.error),
                 ),
                 const SizedBox(height: AppMetrics.spaceSm),
                 OutlinedButton(
@@ -824,7 +825,7 @@ class MissionEvidenceSectionState extends State<MissionEvidenceSection>
                 liveRegion: true,
                 child: Text(
                   _error!,
-                  style: TextStyle(color: context.appColors.error),
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(color: context.appColors.error),
                 ),
               ),
               const SizedBox(height: AppMetrics.spaceSm),

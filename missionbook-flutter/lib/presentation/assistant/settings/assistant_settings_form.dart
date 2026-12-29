@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../../../application/assistant/assistant_controller.dart';
 import '../../../application/errors/user_error_message.dart';
 import '../../../core/layout/app_layout.dart';
+import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
 import '../../widgets/app_sheets.dart';
@@ -224,11 +225,7 @@ class _AssistantSettingsFormState extends State<AssistantSettingsForm> {
                         AppSettingsFooterAction(
                           child: FilledButton(
                             key: widget.saveKey,
-                            style: FilledButton.styleFrom(
-                              minimumSize: const Size.fromHeight(
-                                AppMetrics.actionMinHeight,
-                              ),
-                            ),
+                            style: AppTheme.primaryActionStyle(context),
                             onPressed: widget.busy ? null : widget.onSave,
                             child: Text(
                               widget.busy ? '正在处理…' : widget.saveLabel,

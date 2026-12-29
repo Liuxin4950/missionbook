@@ -236,6 +236,76 @@ class _AppIllustrationState extends State<AppIllustration>
   );
 }
 
+/// 统一的状态与能力标签，全部使用语义色板与文字角色。
+enum AppBadgeTone { neutral, primary, warning, error, accent }
+
+class AppStatusBadge extends StatelessWidget {
+  const AppStatusBadge({
+    super.key,
+    required this.label,
+    this.icon,
+    this.tone = AppBadgeTone.neutral,
+    this.pill = false,
+    this.emphasized = false,
+    this.padding,
+  });
+
+  final String label;
+  final IconData? icon;
+  final AppBadgeTone tone;
+  final bool pill;
+  final bool emphasized;
+  final EdgeInsetsGeometry? padding;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.appColors;
+    final (background, foreground) = switch (tone) {
+      AppBadgeTone.primary => (palette.primarySoft, palette.primary),
+      AppBadgeTone.warning => (palette.warningSoft, palette.warning),
+      AppBadgeTone.error => (palette.errorSoft, palette.error),
+      AppBadgeTone.accent => (palette.accent, palette.onAccent),
+      AppBadgeTone.neutral => (palette.surfaceMuted, palette.textSecondary),
+    };
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: background,
+        borderRadius: BorderRadius.circular(
+          pill ? AppMetrics.radiusPill : AppMetrics.radiusSm,
+        ),
+      ),
+      child: Padding(
+        padding:
+            padding ??
+            EdgeInsets.symmetric(
+              horizontal: pill ? AppMetrics.spaceMd : AppMetrics.spaceSm,
+              vertical: AppMetrics.spaceXs,
+            ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (icon != null) ...[
+              Icon(icon, size: AppMetrics.iconXs, color: foreground),
+              const SizedBox(width: AppMetrics.spaceXs),
+            ],
+            Flexible(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                  color: foreground,
+                  fontWeight: emphasized ? FontWeight.w600 : FontWeight.w500,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 /// 空态共用插画尺寸、文字层级与间距；各页提供自己的真实说明和操作。
 class AppEmptyState extends StatelessWidget {
   const AppEmptyState({

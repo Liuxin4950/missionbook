@@ -303,24 +303,11 @@ class AppSettingsSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final subtleStyle = Theme.of(context).textTheme.titleSmall?.copyWith(
-      color: Theme.of(context).colorScheme.onSurfaceVariant,
-      fontWeight: FontWeight.w600,
-    );
-    final trimmedHelp = help?.trim();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: [
-        if (trimmedHelp != null && trimmedHelp.isNotEmpty)
-          AppHelpLabel(
-            label: title,
-            message: trimmedHelp,
-            style: subtleStyle,
-            maxLines: 1,
-          )
-        else
-          AppSectionHeader(title, subtle: true),
+        AppSectionHeader(title, subtle: true, help: help, maxLines: 1),
         const SizedBox(height: AppMetrics.spaceSm),
         AppSectionCard(padding: padding, child: child),
       ],

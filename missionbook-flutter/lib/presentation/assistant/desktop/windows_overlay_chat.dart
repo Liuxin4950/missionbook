@@ -48,9 +48,8 @@ class _WindowsOverlayChat extends StatelessWidget {
                         title.isEmpty || title == '新会话'
                             ? (name.isEmpty ? '书祺' : name)
                             : title,
-                        style: AppTypography.sectionTitle.copyWith(
-                          color: context.appColors.textPrimary,
-                        ),
+                        style: Theme.of(context).textTheme.titleMedium
+                            ?.copyWith(color: context.appColors.textPrimary),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                       ),
@@ -75,7 +74,7 @@ class _WindowsOverlayChat extends StatelessWidget {
                       menuWidth: 152,
                       alignRight: true,
                       icon: const Icon(
-                        Icons.more_horiz_rounded,
+                        Icons.more_horiz,
                         size: AppMetrics.iconSm,
                       ),
                       onSelected: (choice) async {
@@ -177,7 +176,7 @@ class _WindowsOverlayChat extends StatelessWidget {
           Expanded(
             child: Text(
               label,
-              style: AppTypography.metadata.copyWith(
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
                 color: isError
                     ? context.appColors.error
                     : context.appColors.textSecondary,
@@ -285,14 +284,17 @@ class _WindowsOverlayChat extends StatelessWidget {
           ),
         ),
       if (!host._hasChat || host._key.isEmpty)
-        const Text('正在打开会话…', style: AppTypography.metadata),
+        Text('正在打开会话…', style: Theme.of(context).textTheme.bodySmall),
       if (host._snapshot['canUseImages'] == false && host._images.isNotEmpty)
-        const Text('当前模型无法接收图片，可在完整会话切换模型。', style: AppTypography.metadata),
+        Text(
+          '当前模型无法接收图片，可在完整会话切换模型。',
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
       if (host._draftConflict)
         Wrap(
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            const Text('草稿已在另一窗口修改', style: AppTypography.metadata),
+            Text('草稿已在另一窗口修改', style: Theme.of(context).textTheme.bodySmall),
             TextButton(
               onPressed: () =>
                   host._acceptState(host._snapshot, replaceDraft: true),
@@ -305,7 +307,7 @@ class _WindowsOverlayChat extends StatelessWidget {
           liveRegion: true,
           child: Text(
             error,
-            style: AppTypography.metadata.copyWith(
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
               color: context.appColors.error,
             ),
           ),
@@ -378,8 +380,9 @@ class _WindowsOverlayChat extends StatelessWidget {
             if (isUser)
               Text(
                 text,
-                style: AppTypography.itemTitle.copyWith(
+                style: Theme.of(host.context).textTheme.bodySmall?.copyWith(
                   color: host.context.appColors.textPrimary,
+                  height: AppTypography.readingLineHeight,
                 ),
               )
             else
@@ -390,7 +393,10 @@ class _WindowsOverlayChat extends StatelessWidget {
                 onLinkTap: (href) => _handleOverlayLink(href, deliveries),
               ),
           if (imageCount > 0)
-            Text('图片 × $imageCount', style: AppTypography.metadata),
+            Text(
+              '图片 × $imageCount',
+              style: Theme.of(host.context).textTheme.bodySmall,
+            ),
         ],
       ),
     ),
@@ -457,7 +463,7 @@ class _WindowsOverlayChat extends StatelessWidget {
                       name,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: AppTypography.itemTitle.copyWith(
+                      style: Theme.of(context).textTheme.titleSmall?.copyWith(
                         color: colors.textPrimary,
                       ),
                     ),
@@ -465,7 +471,7 @@ class _WindowsOverlayChat extends StatelessWidget {
                       meta,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: AppTypography.metadata.copyWith(
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
                         color: colors.textSecondary,
                       ),
                     ),
@@ -510,14 +516,16 @@ class _WindowsOverlayChat extends StatelessWidget {
           children: [
             Text(
               _text(item, 'label'),
-              style: AppTypography.itemTitle.copyWith(
+              style: Theme.of(host.context).textTheme.titleSmall?.copyWith(
                 color: host.context.appColors.textPrimary,
               ),
             ),
             if (preview.isNotEmpty)
-              Text(preview, style: AppTypography.metadata),
-            if (detail.isNotEmpty) Text(detail, style: AppTypography.metadata),
+              Text(preview, style: Theme.of(host.context).textTheme.bodySmall),
+            if (detail.isNotEmpty)
+              Text(detail, style: Theme.of(host.context).textTheme.bodySmall),
             Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
               alignment: WrapAlignment.end,
               spacing: AppMetrics.spaceXs,
               children: [
@@ -664,13 +672,13 @@ class _WindowsOverlayChat extends StatelessWidget {
         children: [
           _icon(
             '返回聊天',
-            Icons.arrow_back_rounded,
+            Icons.arrow_back,
             () => host._showPreview(null),
           ),
           Expanded(
             child: Text(
               _text(preview.item, 'name'),
-              style: AppTypography.itemTitle.copyWith(
+              style: Theme.of(host.context).textTheme.titleSmall?.copyWith(
                 color: host.context.appColors.textPrimary,
               ),
               maxLines: 1,
@@ -902,13 +910,11 @@ class _WindowsOverlayChat extends StatelessWidget {
                 textInputAction: TextInputAction.newline,
                 readOnly: !ready || host._working,
                 inputFormatters: [LengthLimitingTextInputFormatter(16000)],
-                style: AppTypography.itemTitle.copyWith(
-                  color: context.appColors.textPrimary,
-                ),
+                style: Theme.of(context).textTheme.bodyLarge,
                 decoration: InputDecoration(
                   isDense: true,
                   hintText: '问${_assistantName(host)}…',
-                  hintStyle: AppTypography.metadata.copyWith(
+                  hintStyle: Theme.of(context).textTheme.bodySmall?.copyWith(
                     color: context.appColors.textSecondary,
                   ),
                   filled: false,
@@ -1131,13 +1137,13 @@ class _OverlayProcessSummaryState extends State<_OverlayProcessSummary> {
                       title,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: AppTypography.metadata.copyWith(
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
                         color: colors.textSecondary,
                       ),
                     ),
                   ),
                   Icon(
-                    _expanded ? Icons.expand_less : Icons.expand_more,
+                    _expanded ? Icons.expand_less_rounded : Icons.expand_more_rounded,
                     size: AppMetrics.iconSm,
                     color: colors.textSecondary,
                   ),
@@ -1183,9 +1189,8 @@ class _OverlayProcessSummaryState extends State<_OverlayProcessSummary> {
                               _text(op, 'label'),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: AppTypography.metadata.copyWith(
-                                color: colors.textPrimary,
-                              ),
+                              style: Theme.of(context).textTheme.bodySmall
+                                  ?.copyWith(color: colors.textPrimary),
                             ),
                           ),
                         ],
@@ -1194,7 +1199,7 @@ class _OverlayProcessSummaryState extends State<_OverlayProcessSummary> {
                   if (widget.thinking.isNotEmpty)
                     Text(
                       widget.thinking,
-                      style: AppTypography.metadata.copyWith(
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
                         color: colors.textSecondary,
                       ),
                     ),

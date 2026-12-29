@@ -569,6 +569,7 @@ class _DevelopmentWebSurfaceState extends State<DevelopmentWebSurface> {
               ),
               const SizedBox(height: AppMetrics.spaceLg),
               Wrap(
+                crossAxisAlignment: WrapCrossAlignment.center,
                 spacing: AppMetrics.spaceSm,
                 runSpacing: AppMetrics.spaceSm,
                 children: [

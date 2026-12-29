@@ -39,7 +39,6 @@ class _FlexibleMissionSectionState extends State<_FlexibleMissionSection> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     final page = _pageInRange;
     final hasMore = widget.items.length > _previewCount;
     final visibleItems = _expanded
@@ -62,31 +61,12 @@ class _FlexibleMissionSectionState extends State<_FlexibleMissionSection> {
               Row(
                 children: [
                   Expanded(
-                    child: Semantics(
-                      header: true,
-                      child: Text('自选时间', style: theme.textTheme.labelLarge),
-                    ),
+                    child: const AppSectionHeader('自选时间'),
                   ),
-                  AppInteractiveSurface(
-                    onTap: widget.onCreate,
-                    minHeight: 32,
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          Icons.add_rounded,
-                          size: AppMetrics.iconSm,
-                          color: theme.colorScheme.primary,
-                        ),
-                        const SizedBox(width: AppMetrics.spaceSm),
-                        Text(
-                          '添加自选任务',
-                          style: theme.textTheme.labelSmall?.copyWith(
-                            color: theme.colorScheme.primary,
-                          ),
-                        ),
-                      ],
-                    ),
+                  TextButton.icon(
+                    onPressed: widget.onCreate,
+                    icon: const Icon(Icons.add_rounded, size: AppMetrics.iconSm),
+                    label: const Text('添加自选任务'),
                   ),
                 ],
               ),
@@ -141,11 +121,8 @@ class _FlexibleMissionSectionState extends State<_FlexibleMissionSection> {
                             _expanded = !_expanded;
                             if (!_expanded) _page = 0;
                           }),
-                          style: TextButton.styleFrom(
-                            textStyle: theme.textTheme.labelSmall,
-                          ),
                           icon: Icon(
-                            _expanded ? Icons.expand_less : Icons.expand_more,
+                            _expanded ? Icons.expand_less_rounded : Icons.expand_more_rounded,
                             size: AppMetrics.iconSm,
                           ),
                           label: Text(
@@ -343,7 +320,7 @@ class _TodayNextAction extends StatelessWidget {
               width: AppMetrics.strokeFocus,
               height: AppMetrics.actionMinHeight,
               decoration: BoxDecoration(
-                color: colors.tertiary,
+                color: context.appColors.warning,
                 borderRadius: BorderRadius.circular(AppMetrics.radiusXs),
               ),
             ),
@@ -354,9 +331,9 @@ class _TodayNextAction extends StatelessWidget {
                 children: [
                   Text(
                     '待补材料',
-                    style: Theme.of(
-                      context,
-                    ).textTheme.bodySmall?.copyWith(color: colors.tertiary),
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: context.appColors.warning,
+                    ),
                   ),
                   Text(
                     action.mission.title,

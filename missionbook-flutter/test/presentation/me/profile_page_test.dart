@@ -204,7 +204,7 @@ void main() {
         .first;
     final arrow = find.descendant(
       of: record,
-      matching: find.byIcon(Icons.chevron_right),
+      matching: find.byIcon(Icons.chevron_right_rounded),
     );
     expect(
       tester.getRect(title).left - row.left,

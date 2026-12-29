@@ -205,7 +205,7 @@ class WidgetNumberRow extends StatelessWidget {
                   key: Key('$keyPrefix-$fieldKey-value'),
                   textAlign: TextAlign.center,
                   style: theme.textTheme.bodyMedium?.copyWith(
-                    fontFeatures: const [FontFeature.tabularFigures()],
+                    fontFeatures: AppTypography.tabularFigures,
                   ),
                 ),
               ),

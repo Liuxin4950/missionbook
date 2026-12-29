@@ -156,7 +156,6 @@ class GoalMissionsSectionState extends State<GoalMissionsSection> {
               'node-create-mission-${widget.node?.id ?? widget.goal.id}',
             ),
             onPressed: _opening ? null : () => _open(),
-            style: TextButton.styleFrom(textStyle: theme.textTheme.labelSmall),
             icon: const Icon(Icons.add_rounded, size: AppMetrics.iconSm),
             label: Text(widget.node == null ? '为目标建任务' : '新建任务'),
           )
@@ -301,8 +300,8 @@ class GoalMissionsSectionState extends State<GoalMissionsSection> {
                                   ),
                                   Icon(
                                     _expanded
-                                        ? Icons.expand_less
-                                        : Icons.expand_more,
+                                        ? Icons.expand_less_rounded
+                                        : Icons.expand_more_rounded,
                                     size: AppMetrics.iconSm,
                                   ),
                                 ],

@@ -495,6 +495,7 @@ class _SyncCenterPageState extends State<SyncCenterPage> {
                 ],
                 const SizedBox(height: AppMetrics.spaceLg),
                 Wrap(
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   spacing: AppMetrics.spaceMd,
                   runSpacing: AppMetrics.spaceSm,
                   children: [
@@ -682,6 +683,7 @@ class _SyncCenterPageState extends State<SyncCenterPage> {
           if (account != null) ...[
             const SizedBox(height: AppMetrics.spaceMd),
             Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
               spacing: AppMetrics.spaceSm,
               runSpacing: AppMetrics.spaceSm,
               children: [

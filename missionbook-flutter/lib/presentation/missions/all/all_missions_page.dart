@@ -537,7 +537,7 @@ class _AllMissionsPageState extends State<AllMissionsPage>
                             9999
                     ? null
                     : () => move(1),
-                icon: const Icon(Icons.chevron_right),
+                icon: const Icon(Icons.chevron_right_rounded),
               ),
             ],
           ),
@@ -589,7 +589,7 @@ class _AllMissionsPageState extends State<AllMissionsPage>
         children: [
           Row(
             children: [
-              Expanded(child: Text('筛选任务', style: theme.textTheme.labelLarge)),
+              const Expanded(child: AppSectionHeader('筛选任务')),
               if (_activeFilterCount > 0)
                 TextButton(onPressed: _resetFilters, child: const Text('重置筛选')),
             ],
@@ -758,7 +758,7 @@ class _AllMissionsPageState extends State<AllMissionsPage>
             ],
           ),
           trailing: Icon(
-            Icons.chevron_right,
+            Icons.chevron_right_rounded,
             color: context.appColors.textSecondary,
           ),
           onTap: () => _open(detail),

@@ -183,7 +183,7 @@ class _AppTextInputDialogState extends State<_AppTextInputDialog> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (widget.message case final message?) ...[
-            Text(message),
+            Text(message, style: AppTypography.proseStyle(context)),
             const SizedBox(height: AppMetrics.spaceMd),
           ],
           AppTextField(
@@ -292,7 +292,7 @@ Future<void> showAppInfoSheet(
         children: [
           Text(title, style: Theme.of(context).textTheme.titleLarge),
           const SizedBox(height: AppMetrics.spaceMd),
-          Text(message),
+          Text(message, style: AppTypography.proseStyle(context)),
           const SizedBox(height: AppMetrics.spaceLg),
           OutlinedButton(
             onPressed: () => Navigator.pop(context),
@@ -355,7 +355,7 @@ class AppConfirmDialog extends StatelessWidget {
     final palette = context.appColors;
     final buttonStyle = theme.textTheme.labelLarge;
     final buttonShape = RoundedRectangleBorder(
-      borderRadius: BorderRadius.circular(AppMetrics.radiusLg),
+      borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
     );
 
     return Dialog(
@@ -404,6 +404,8 @@ class AppConfirmDialog extends StatelessWidget {
                       vertical: AppMetrics.spaceMd,
                     ),
                     textStyle: buttonStyle,
+                    tapTargetSize: MaterialTapTargetSize.padded,
+                    visualDensity: VisualDensity.standard,
                     shape: buttonShape,
                   ),
                   child: Text(cancelText, textAlign: TextAlign.center),
@@ -426,6 +428,8 @@ class AppConfirmDialog extends StatelessWidget {
                       vertical: AppMetrics.spaceMd,
                     ),
                     textStyle: buttonStyle,
+                    tapTargetSize: MaterialTapTargetSize.padded,
+                    visualDensity: VisualDensity.standard,
                     shape: buttonShape,
                   ),
                   child: Text(confirmText, textAlign: TextAlign.center),

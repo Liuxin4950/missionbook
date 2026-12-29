@@ -150,9 +150,6 @@ Widget _compactButton(String label, VoidCallback? onPressed, {Key? key}) =>
       child: OutlinedButton.icon(
         key: key,
         onPressed: onPressed,
-        style: OutlinedButton.styleFrom(
-          minimumSize: const Size(0, AppMetrics.touchTargetMin),
-        ),
         icon: const Icon(Icons.compress_rounded, size: AppMetrics.iconSm),
         label: Text(label),
       ),

@@ -641,7 +641,7 @@ class _MissionExecutionPageState
                     const SizedBox(width: AppMetrics.spaceSm),
                     Text(
                       '本次专注',
-                      style: theme.textTheme.labelLarge?.copyWith(
+                      style: theme.textTheme.titleMedium?.copyWith(
                         color: context.appColors.textPrimary,
                       ),
                     ),

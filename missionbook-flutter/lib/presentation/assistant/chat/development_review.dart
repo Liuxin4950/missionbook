@@ -4,6 +4,7 @@ import '../../../application/assistant/fixed_schedule_import.dart';
 import '../../../application/assistant/missionbook_bridge.dart';
 import '../../../application/assistant/bridge_business.dart';
 import '../operations/assistant_operation_card.dart' show assistantToolLabel;
+import '../../../core/theme/app_tokens.dart';
 import '../../widgets/app_sheets.dart';
 
 /// Shared by the native transcript and the full DSH surface.
@@ -168,9 +169,10 @@ class DevelopmentReview extends StatelessWidget {
                       ),
                     ),
                     Padding(
-                      padding: const EdgeInsets.all(12),
+                      padding: const EdgeInsets.all(AppMetrics.spaceMd),
                       child: Wrap(
-                        spacing: 12,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        spacing: AppMetrics.spaceMd,
                         children: [
                           TextButton(
                             onPressed: () => Navigator.pop(context, false),
@@ -260,7 +262,7 @@ class _BusinessSheetState extends State<_BusinessSheet> {
                       op.canonicalName == 'manageMemory'
                           ? '永久删除所选记忆及版本历史'
                           : '永久删除任务、执行记录和材料',
-                      style: TextStyle(
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
                         color: Theme.of(context).colorScheme.error,
                       ),
                     ),
@@ -313,7 +315,9 @@ class _BusinessSheetState extends State<_BusinessSheet> {
                     title: const Text('我已核对范围，确认永久删除且无法恢复'),
                     onChanged: (v) => setState(() => delete = v == true),
                   ),
+                const SizedBox(height: AppMetrics.spaceSm),
                 Wrap(
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   spacing: 12,
                   children: [
                     TextButton(

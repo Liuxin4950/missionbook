@@ -113,11 +113,10 @@ class _MessageBubble extends StatelessWidget {
                             else
                               SelectableText(
                                 text,
-                                style: Theme.of(context).textTheme.bodyLarge
-                                    ?.copyWith(
-                                      color: colors.onPrimaryContainer,
-                                      height: 1.5,
-                                    ),
+                                style: AppTypography.proseStyle(
+                                  context,
+                                  color: colors.onPrimaryContainer,
+                                ),
                               ),
                           for (final block in content)
                             if (AssistantAttachment.textFile(block)
@@ -189,6 +188,7 @@ class _MessageBubble extends StatelessWidget {
                 Padding(
                   padding: const EdgeInsets.only(top: AppMetrics.spaceXs),
                   child: Wrap(
+                    crossAxisAlignment: WrapCrossAlignment.center,
                     spacing: AppMetrics.spaceXs,
                     children: [
                       Builder(

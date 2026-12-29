@@ -295,7 +295,12 @@ class _OnboardingPageState extends State<OnboardingPage>
   }
 
   Widget _header() => Padding(
-    padding: const EdgeInsets.fromLTRB(24, 8, 16, 0),
+    padding: const EdgeInsets.fromLTRB(
+      AppMetrics.spaceXxl,
+      AppMetrics.spaceSm,
+      AppMetrics.spaceLg,
+      0,
+    ),
     child: Row(
       children: [
         Image.asset(
@@ -347,7 +352,12 @@ class _OnboardingPageState extends State<OnboardingPage>
         final Widget content;
         if (sideBySide) {
           content = Padding(
-            padding: const EdgeInsets.fromLTRB(24, 16, 32, 40),
+            padding: const EdgeInsets.fromLTRB(
+              AppMetrics.spaceXxl,
+              AppMetrics.spaceLg,
+              AppMetrics.space3Xl,
+              40,
+            ),
             child: Row(
               key: const Key('onboarding-two-columns'),
               children: [
@@ -457,7 +467,10 @@ class _OnboardingPageState extends State<OnboardingPage>
   Widget _words(BuildContext context, bool wide) {
     final text = Theme.of(context).textTheme;
     return Padding(
-      padding: EdgeInsets.symmetric(horizontal: wide ? 16 : 28, vertical: 12),
+      padding: EdgeInsets.symmetric(
+        horizontal: wide ? AppMetrics.spaceLg : 28,
+        vertical: AppMetrics.spaceMd,
+      ),
       child: AnimatedBuilder(
         animation: _progress,
         builder: (context, _) => Stack(
@@ -478,18 +491,15 @@ class _OnboardingPageState extends State<OnboardingPage>
                       Text(
                         _steps[i].title,
                         textAlign: wide ? TextAlign.left : TextAlign.center,
-                        style: AppTypography.pageTitle.copyWith(
-                          fontWeight: FontWeight.w700,
-                          color: context.appColors.textPrimary,
-                        ),
+                        style: text.headlineSmall,
                       ),
-                      const SizedBox(height: 12),
+                      const SizedBox(height: AppMetrics.spaceMd),
                       Text(
                         _steps[i].description,
                         textAlign: wide ? TextAlign.left : TextAlign.center,
-                        style: text.bodyLarge?.copyWith(
+                        style: AppTypography.proseStyle(
+                          context,
                           color: context.appColors.textSecondary,
-                          height: 1.6,
                         ),
                       ),
                     ],
@@ -509,8 +519,13 @@ class _OnboardingPageState extends State<OnboardingPage>
   }) {
     return Padding(
       padding: inline
-          ? const EdgeInsets.symmetric(horizontal: 16)
-          : const EdgeInsets.fromLTRB(24, 0, 24, 16),
+          ? const EdgeInsets.symmetric(horizontal: AppMetrics.spaceLg)
+          : const EdgeInsets.fromLTRB(
+              AppMetrics.spaceXxl,
+              0,
+              AppMetrics.spaceXxl,
+              AppMetrics.spaceLg,
+            ),
       child: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(
@@ -600,16 +615,18 @@ class _OnboardingPageState extends State<OnboardingPage>
                 ),
               if (_error case final error?)
                 Padding(
-                  padding: const EdgeInsets.only(bottom: 8),
+                  padding: const EdgeInsets.only(bottom: AppMetrics.spaceSm),
                   child: Semantics(
                     liveRegion: true,
                     child: Text(
                       error,
-                      style: TextStyle(color: context.appColors.error),
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: context.appColors.error,
+                      ),
                     ),
                   ),
                 ),
-              const SizedBox(height: 8),
+              const SizedBox(height: AppMetrics.spaceSm),
               Row(
                 children: [
                   if (_page > 0) ...[
@@ -621,16 +638,14 @@ class _OnboardingPageState extends State<OnboardingPage>
                         overlayTint: context.appColors.primary,
                       ),
                       onPressed: _saving ? null : () => _goTo(_page - 1),
-                      icon: const Icon(Icons.arrow_back_rounded),
+                      icon: const Icon(Icons.arrow_back),
                     ),
-                    const SizedBox(width: 12),
+                    const SizedBox(width: AppMetrics.spaceMd),
                   ],
                   Expanded(
                     child: FilledButton(
                       key: const Key('onboarding-next'),
-                      style: FilledButton.styleFrom(
-                        minimumSize: const Size(0, AppMetrics.actionMinHeight),
-                      ),
+                      style: AppTheme.primaryActionStyle(context, minWidth: 0),
                       onPressed: _saving ? null : _next,
                       child: _saving
                           ? SizedBox(

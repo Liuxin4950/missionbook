@@ -651,24 +651,8 @@ class AssistantVoiceActions extends StatelessWidget {
   final Key? cancelKey;
   final Key? finishKey;
 
-  ButtonStyle _actionStyle(BuildContext context) => ButtonStyle(
-    minimumSize: const WidgetStatePropertyAll(
-      Size(0, AppMetrics.controlSurfaceMinHeight),
-    ),
-    padding: const WidgetStatePropertyAll(AppMetrics.textButtonPadding),
-    tapTargetSize: MaterialTapTargetSize.padded,
-    textStyle: WidgetStatePropertyAll(Theme.of(context).textTheme.labelLarge),
-    iconSize: const WidgetStatePropertyAll(AppMetrics.iconSm),
-    shape: WidgetStatePropertyAll(
-      RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(AppMetrics.radiusLg),
-      ),
-    ),
-  );
-
   @override
   Widget build(BuildContext context) {
-    final style = _actionStyle(context);
     return Padding(
       padding: const EdgeInsets.only(top: AppMetrics.spaceSm),
       child: Row(
@@ -678,7 +662,6 @@ class AssistantVoiceActions extends StatelessWidget {
             message: '取消本次语音',
             child: TextButton.icon(
               key: cancelKey,
-              style: style,
               onPressed: onCancel,
               icon: const Icon(Icons.close_rounded),
               label: const Text('取消'),
@@ -689,7 +672,6 @@ class AssistantVoiceActions extends StatelessWidget {
             message: '结束录音并转文字',
             child: FilledButton.tonalIcon(
               key: finishKey,
-              style: style,
               onPressed: onFinish,
               icon: const Icon(Icons.check_rounded),
               label: const Text('完成'),
@@ -724,7 +706,12 @@ class AssistantVoiceErrorNotice extends StatelessWidget {
         spacing: AppMetrics.spaceSm,
         runSpacing: AppMetrics.spaceXs,
         children: [
-          Text(error, style: TextStyle(color: context.appColors.error)),
+          Text(
+            error,
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+              color: context.appColors.error,
+            ),
+          ),
           if (onOpenSettings != null)
             TextButton.icon(
               key: settingsKey,

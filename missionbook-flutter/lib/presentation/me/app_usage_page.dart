@@ -274,7 +274,7 @@ class _AppUsagePageState extends State<AppUsagePage>
                   AppSectionCard(
                     child: Text(
                       _error!,
-                      style: TextStyle(
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
                         color: Theme.of(context).colorScheme.error,
                       ),
                     ),
@@ -672,7 +672,7 @@ class _AppUsagePageState extends State<AppUsagePage>
             key: ValueKey(key),
             style: Theme.of(context).textTheme.titleMedium?.copyWith(
               color: color,
-              fontWeight: FontWeight.w600,
+              fontFeatures: AppTypography.tabularFigures,
             ),
           ),
         ),
@@ -691,7 +691,7 @@ class _AppUsagePageState extends State<AppUsagePage>
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text('24 小时应用前台与亮屏', style: theme.textTheme.titleSmall),
+            const AppSectionHeader('24 小时应用前台与亮屏'),
             const SizedBox(height: AppMetrics.spaceMd),
             UsageChart(trend, height: wide ? 220 : 120),
             const SizedBox(height: AppMetrics.spaceSm),
@@ -894,7 +894,8 @@ class _AppUsagePageState extends State<AppUsagePage>
               ),
             ],
           ),
-          if (_preferences != null)
+          if (_preferences != null) ...[
+            const SizedBox(height: AppMetrics.spaceXs),
             SwitchListTile(
               key: ValueKey('usage-exempt-${_selected!.key}'),
               title: const Text('执行期间免提醒'),
@@ -902,6 +903,8 @@ class _AppUsagePageState extends State<AppUsagePage>
               value: _preferences!.value.exemptApps.containsKey(_selected!.key),
               onChanged: (_) => unawaited(_toggleExempt(_selected!)),
             ),
+            const SizedBox(height: AppMetrics.spaceSm),
+          ],
           if (sessions == null)
             const LinearProgressIndicator()
           else if (sessions.isEmpty)
@@ -909,7 +912,9 @@ class _AppUsagePageState extends State<AppUsagePage>
           else
             for (final session in sessions)
               Padding(
-                padding: const EdgeInsets.symmetric(vertical: 4),
+                padding: const EdgeInsets.symmetric(
+                  vertical: AppMetrics.spaceXs,
+                ),
                 child: Row(
                   children: [
                     Expanded(

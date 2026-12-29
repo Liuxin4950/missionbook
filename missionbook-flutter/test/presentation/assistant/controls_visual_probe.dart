@@ -998,7 +998,7 @@ void main() {
       await tester.tap(toggleModelButton);
       await tester.pumpAndSettle();
       await tester.enterText(
-        find.widgetWithText(TextField, '搜索模型...'),
+        find.widgetWithText(TextField, '搜索模型'),
         'Messages',
       );
       await tester.pumpAndSettle();

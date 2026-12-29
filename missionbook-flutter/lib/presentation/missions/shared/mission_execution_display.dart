@@ -63,25 +63,16 @@ class MissionHeading extends StatelessWidget {
         style: Theme.of(context).textTheme.headlineSmall,
       ),
     );
-    final badge = Container(
+    final badge = AppStatusBadge(
       key: const Key('mission-phase'),
+      label: phaseLabel(detail.phase, schedule: detail.schedule),
+      pill: true,
+      tone: detail.phase == MissionPhase.running
+          ? AppBadgeTone.accent
+          : AppBadgeTone.primary,
       padding: const EdgeInsets.symmetric(
         horizontal: AppMetrics.spaceMd,
         vertical: AppMetrics.spaceSm,
-      ),
-      decoration: BoxDecoration(
-        color: detail.phase == MissionPhase.running
-            ? context.appColors.accent
-            : context.appColors.primarySoft,
-        borderRadius: BorderRadius.circular(AppMetrics.radiusXxl),
-      ),
-      child: Text(
-        phaseLabel(detail.phase, schedule: detail.schedule),
-        style: Theme.of(context).textTheme.titleSmall?.copyWith(
-          color: detail.phase == MissionPhase.running
-              ? context.appColors.onAccent
-              : context.appColors.textPrimary,
-        ),
       ),
     );
     // 标题先占自然宽度；放不下阶段徽标时徽标换到下一行，避免只剩一个字被挤到第二行。
@@ -206,10 +197,13 @@ class MissionActionFeedback extends StatelessWidget {
           liveRegion: true,
           child: Text(
             controller.error!,
-            style: TextStyle(color: context.appColors.error),
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+              color: context.appColors.error,
+            ),
           ),
         ),
         Wrap(
+          crossAxisAlignment: WrapCrossAlignment.center,
           spacing: AppMetrics.spaceSm,
           runSpacing: AppMetrics.spaceSm,
           children: [
@@ -458,7 +452,10 @@ class _MissionEventTimelineState extends State<MissionEventTimeline> {
         ? '本段没有其他应用使用记录'
         : null;
     return Padding(
-      padding: const EdgeInsets.only(left: 40, bottom: AppMetrics.spaceLg),
+      padding: const EdgeInsets.only(
+        left: AppMetrics.iconXl,
+        bottom: AppMetrics.spaceLg,
+      ),
       child: AppSectionCard(
         key: ValueKey('execution-usage-${segment.eventId}'),
         padding: EdgeInsets.zero,

@@ -246,7 +246,7 @@ class _GoalDetailPageState extends State<GoalDetailPage> {
                             children: [
                               SelectableText(
                                 goal.title,
-                                style: theme.textTheme.titleMedium,
+                                style: theme.textTheme.headlineSmall,
                               ),
                               const SizedBox(height: AppMetrics.spaceXs),
                               Text(
@@ -405,7 +405,7 @@ class _GoalDetailPageState extends State<GoalDetailPage> {
                           if (goal.description != null)
                             SelectableText(
                               goal.description!,
-                              style: theme.textTheme.bodyMedium,
+                              style: AppTypography.proseStyle(context),
                             ),
                           if (goal.why != null) ...[
                             const SizedBox(height: AppMetrics.spaceMd),
@@ -413,7 +413,7 @@ class _GoalDetailPageState extends State<GoalDetailPage> {
                             const SizedBox(height: AppMetrics.spaceSm),
                             SelectableText(
                               goal.why!,
-                              style: theme.textTheme.bodyMedium,
+                              style: AppTypography.proseStyle(context),
                             ),
                           ],
                         ],

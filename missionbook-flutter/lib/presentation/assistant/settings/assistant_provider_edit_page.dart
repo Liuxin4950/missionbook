@@ -328,7 +328,7 @@ class _AssistantProviderEditPageState extends State<AssistantProviderEditPage> {
                                     _clearCredential = !_clearCredential;
                                     if (_clearCredential) _credential.clear();
                                   }),
-                            icon: const Icon(Icons.delete_outline),
+                            icon: const Icon(Icons.delete_outline_rounded),
                             label: Text(
                               _clearCredential ? '取消清除' : '清除已保存 Key',
                             ),
@@ -444,7 +444,9 @@ class _AssistantProviderEditPageState extends State<AssistantProviderEditPage> {
                         liveRegion: true,
                         child: Text(
                           _modelsError!,
-                          style: TextStyle(color: context.appColors.error),
+                          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                            color: context.appColors.error,
+                          ),
                         ),
                       ),
                     if (_models.isEmpty)
@@ -757,7 +759,7 @@ class _ProviderModelRow extends StatelessWidget {
                 key: Key('assistant-provider-delete-${model.profileId}'),
                 tooltip: '删除模型',
                 onPressed: onDelete,
-                icon: const Icon(Icons.delete_outline),
+                icon: const Icon(Icons.delete_outline_rounded),
               ),
             ],
           ),

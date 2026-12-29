@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:timezone/timezone.dart' as tz;
 import '../../../application/missions/mission_service.dart';
 import '../../../core/layout/app_layout.dart';
+import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../domain/entities/mission_entities.dart';
 import '../../../domain/rules/mission_edit.dart';
@@ -509,7 +510,7 @@ class _MissionFormPageState extends State<MissionFormPage> {
       minLines: minLines,
       maxLines: maxLines,
       onChanged: onChanged,
-      style: emphasized ? Theme.of(context).textTheme.bodyLarge : null,
+      style: Theme.of(context).textTheme.bodyLarge,
       decoration: missionInputDecoration(context, hint: hint),
     ),
   );
@@ -787,17 +788,7 @@ class _MissionFormPageState extends State<MissionFormPage> {
                       child: const Text('检查保存结果'),
                     ),
                   FilledButton(
-                    style: FilledButton.styleFrom(
-                      minimumSize: const Size.fromHeight(
-                        AppMetrics.touchTargetMin,
-                      ),
-                      shape: const StadiumBorder(),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: AppMetrics.spaceXl,
-                        vertical: AppMetrics.spaceMd,
-                      ),
-                      textStyle: Theme.of(context).textTheme.labelLarge,
-                    ),
+                    style: AppTheme.primaryActionStyle(context),
                     onPressed: (_phase == _FormPhase.editing) ? _save : null,
                     child: Text(createButtonLabel),
                   ),

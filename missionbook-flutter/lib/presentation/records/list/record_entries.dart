@@ -67,7 +67,7 @@ class _RelatedRecordsEntryState extends State<RelatedRecordsEntry> {
         if (snapshot.hasError) {
           return TextButton.icon(
             onPressed: () => setState(_load),
-            icon: const Icon(Icons.refresh),
+            icon: const Icon(Icons.refresh_rounded),
             label: const Text('记录读取失败，点击重试'),
           );
         }

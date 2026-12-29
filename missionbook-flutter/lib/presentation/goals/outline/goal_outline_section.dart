@@ -369,7 +369,9 @@ class GoalOutlineSectionState extends State<GoalOutlineSection>
                   liveRegion: true,
                   child: Text(
                     _operationError!,
-                    style: TextStyle(color: context.appColors.error),
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: context.appColors.error,
+                    ),
                   ),
                 ),
               ),
@@ -655,7 +657,7 @@ class GoalOutlineSectionState extends State<GoalOutlineSection>
               duration: AppMotion.resolve(context, AppMotion.quick),
               curve: AppMotion.spatialCurveOf(context),
               child: Icon(
-                Icons.chevron_right,
+                Icons.chevron_right_rounded,
                 size: AppMetrics.iconMd,
                 color: context.appColors.primary,
               ),
@@ -742,7 +744,7 @@ class GoalOutlineSectionState extends State<GoalOutlineSection>
                                           node.title,
                                           style: Theme.of(
                                             context,
-                                          ).textTheme.labelLarge,
+                                          ).textTheme.titleMedium,
                                         ),
                                       ),
                                     ),

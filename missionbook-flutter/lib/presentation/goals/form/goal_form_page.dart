@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../../application/goals/goal_service.dart';
 import '../../../core/layout/app_layout.dart';
+import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
 import '../../../domain/entities/goal_entities.dart';
@@ -302,7 +303,8 @@ class _GoalFormPageState extends State<GoalFormPage> {
                             liveRegion: true,
                             child: Text(
                               _error!,
-                              style: TextStyle(color: context.appColors.error),
+                              style: Theme.of(context).textTheme.bodySmall
+                                  ?.copyWith(color: context.appColors.error),
                             ),
                           ),
                           TextButton(
@@ -331,7 +333,7 @@ class _GoalFormPageState extends State<GoalFormPage> {
             child: FilledButton.icon(
               key: const Key('goal-save'),
               onPressed: _saving ? null : _save,
-              icon: Icon(_saving ? Icons.hourglass_top : Icons.check),
+              icon: Icon(_saving ? Icons.hourglass_top : Icons.check_rounded),
               label: Text(
                 _saving
                     ? '正在保存…'
@@ -341,9 +343,7 @@ class _GoalFormPageState extends State<GoalFormPage> {
                           ? '创建目标'
                           : '保存修改'),
               ),
-              style: FilledButton.styleFrom(
-                minimumSize: const Size(0, AppMetrics.actionMinHeight),
-              ),
+              style: AppTheme.primaryActionStyle(context, minWidth: 0),
             ),
           ),
         ),

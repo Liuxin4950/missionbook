@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../../../application/assistant/planning_execution_orchestrator.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
+import '../../widgets/app_common_widgets.dart';
 
 /// 规划对话内的开发委托实时进度卡片（自动安装环境、启动 DSH、独立执行、回收产物）。
 class PlanningExecutionBanner extends StatelessWidget {
@@ -51,26 +52,13 @@ class PlanningExecutionBanner extends StatelessWidget {
                   Expanded(
                     child: Text(
                       '${progress.stage.label} · ${progress.taskTitle}',
-                      style: textTheme.labelLarge,
+                      style: textTheme.titleMedium,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
                   ),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: AppMetrics.spaceXs,
-                      vertical: 2,
-                    ),
-                    decoration: BoxDecoration(
-                      color: colors.surfaceMuted,
-                      borderRadius: BorderRadius.circular(AppMetrics.radiusXs),
-                    ),
-                    child: Text(
-                      progress.isIsolatedWorkspace ? '独立工作区' : '指定项目',
-                      style: textTheme.labelSmall?.copyWith(
-                        color: colors.textSecondary,
-                      ),
-                    ),
+                  AppStatusBadge(
+                    label: progress.isIsolatedWorkspace ? '独立工作区' : '指定项目',
                   ),
                   if (progress.cancellable) ...[
                     const SizedBox(width: AppMetrics.spaceXs),

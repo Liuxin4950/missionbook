@@ -7,6 +7,7 @@ import '../../../application/assistant/assistant_controller.dart';
 import '../../../application/errors/user_error_message.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
+import '../../widgets/app_common_widgets.dart';
 import '../../widgets/app_sheets.dart';
 
 /// 解析规划输入框里的 `/goal` 或 `/目标` 指令；不匹配返回 null。
@@ -67,20 +68,28 @@ class _PlanningGoalCardState extends State<PlanningGoalCard> {
     final needsRearm = goal.phase == PlanningGoalPhase.active && !armed;
     final expanded = !widget.collapsible || _expanded || needsRearm;
 
-    final (statusLabel, statusColor, statusBg) = switch (goal.phase) {
+    final (statusLabel, statusColor, statusTone) = switch (goal.phase) {
       PlanningGoalPhase.active when armed => (
         '进行中',
         colors.primary,
-        colors.primarySoft,
+        AppBadgeTone.primary,
       ),
-      PlanningGoalPhase.active => ('待核对恢复', colors.warning, colors.warningSoft),
+      PlanningGoalPhase.active => (
+        '待核对恢复',
+        colors.warning,
+        AppBadgeTone.warning,
+      ),
       PlanningGoalPhase.paused => (
         '已暂停',
         colors.textSecondary,
-        colors.surfaceMuted,
+        AppBadgeTone.neutral,
       ),
-      PlanningGoalPhase.blocked => ('受阻', colors.error, colors.errorSoft),
-      PlanningGoalPhase.complete => ('已达成', colors.primary, colors.primarySoft),
+      PlanningGoalPhase.blocked => ('受阻', colors.error, AppBadgeTone.error),
+      PlanningGoalPhase.complete => (
+        '已达成',
+        colors.primary,
+        AppBadgeTone.primary,
+      ),
     };
 
     return Container(
@@ -117,26 +126,9 @@ class _PlanningGoalCardState extends State<PlanningGoalCard> {
                         color: statusColor,
                       ),
                       const SizedBox(width: AppMetrics.spaceXs),
-                      Text('持续目标', style: textTheme.labelLarge),
+                      Text('持续目标', style: textTheme.titleMedium),
                       const SizedBox(width: AppMetrics.spaceSm),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: AppMetrics.spaceXs,
-                          vertical: 2,
-                        ),
-                        decoration: BoxDecoration(
-                          color: statusBg,
-                          borderRadius: BorderRadius.circular(
-                            AppMetrics.radiusXs,
-                          ),
-                        ),
-                        child: Text(
-                          statusLabel,
-                          style: textTheme.labelSmall?.copyWith(
-                            color: statusColor,
-                          ),
-                        ),
-                      ),
+                      AppStatusBadge(label: statusLabel, tone: statusTone),
                       const Spacer(),
                       Text(
                         '${goal.roundsStarted}/${goal.maxGoalRounds} 轮',
@@ -330,6 +322,7 @@ class _PlanningGoalCardState extends State<PlanningGoalCard> {
                   ],
                   const SizedBox(height: AppMetrics.spaceSm),
                   Wrap(
+                    crossAxisAlignment: WrapCrossAlignment.center,
                     spacing: AppMetrics.spaceSm,
                     runSpacing: AppMetrics.spaceXs,
                     children: [

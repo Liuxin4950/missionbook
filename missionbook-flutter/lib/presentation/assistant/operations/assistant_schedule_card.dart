@@ -165,13 +165,17 @@ class AssistantScheduleCard extends StatelessWidget {
               children: [
                 Text(
                   '存在时间冲突，本次没有保存任何任务。',
-                  style: TextStyle(color: context.appColors.error),
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: context.appColors.error,
+                  ),
                 ),
                 for (final issue in result!['issues'] as List)
                   if (issue is Map)
                     Text(
                       '${issue['itemId']}：${issue['message']}',
-                      style: TextStyle(color: context.appColors.error),
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: context.appColors.error,
+                  ),
                     ),
                 if (result['page'] is Map &&
                     (result['page'] as Map)['complete'] == false)
@@ -185,7 +189,9 @@ class AssistantScheduleCard extends StatelessWidget {
             child: Text(
               operation.planPreviewError ??
                   '${result?['message'] ?? operation.output ?? '计划未保存，请重新检查'}',
-              style: TextStyle(color: context.appColors.error),
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: context.appColors.error,
+              ),
             ),
           ),
         if (operation.planPreviewError != null && _waiting)
@@ -193,7 +199,7 @@ class AssistantScheduleCard extends StatelessWidget {
             onPressed: operation.planChecking
                 ? null
                 : () => controller.refreshPlanPreview(operation.callId),
-            icon: const Icon(Icons.refresh, size: AppMetrics.iconSm),
+            icon: const Icon(Icons.refresh_rounded, size: AppMetrics.iconSm),
             label: const Text('重新检查安排'),
           ),
         if (failed)
@@ -203,7 +209,7 @@ class AssistantScheduleCard extends StatelessWidget {
                 : () => controller.send(
                     '请重新查询相关任务与排期，核对并调整下面这份未保存的计划，继续使用计划卡提出，不直接重放旧操作。\n${jsonEncode(operation.input)}',
                   ),
-            icon: const Icon(Icons.refresh, size: AppMetrics.iconSm),
+            icon: const Icon(Icons.refresh_rounded, size: AppMetrics.iconSm),
             label: const Text('重新核对这份计划'),
           ),
         if (_waiting) ...[
@@ -227,7 +233,7 @@ class AssistantScheduleCard extends StatelessWidget {
                         }
                       }
                     : null,
-                icon: const Icon(Icons.check, size: AppMetrics.iconSm),
+                icon: const Icon(Icons.check_rounded, size: AppMetrics.iconSm),
                 label: Text('确认保存 ${items.length} 项'),
               );
               final cancel = TextButton(
@@ -798,7 +804,8 @@ class _PlanItemEditorState extends State<_PlanItemEditor> {
                     ? null
                     : (value) => setState(() => _fixed = value),
               ),
-              if (_fixed)
+              if (_fixed) ...[
+                const SizedBox(height: AppMetrics.spaceSm),
                 TextFormField(
                   controller: _time,
                   enabled: !_saving,
@@ -814,12 +821,15 @@ class _PlanItemEditorState extends State<_PlanItemEditor> {
                       ? null
                       : '请填写 24 小时制时间，例如 09:30',
                 ),
+              ],
               if (_error != null)
                 Padding(
                   padding: const EdgeInsets.only(top: AppMetrics.spaceMd),
                   child: Text(
                     _error!,
-                    style: TextStyle(color: context.appColors.error),
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: context.appColors.error,
+                  ),
                   ),
                 ),
               const SizedBox(height: AppMetrics.spaceXl),

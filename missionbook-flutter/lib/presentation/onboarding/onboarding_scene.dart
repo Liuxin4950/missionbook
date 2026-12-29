@@ -76,12 +76,11 @@ class OnboardingScene extends StatelessWidget {
                           size: 21,
                           color: context.appColors.primary,
                         ),
-                        const SizedBox(width: 12),
+                        const SizedBox(width: AppMetrics.spaceMd),
                         Text(
                           '读完一本书',
-                          style: AppTypography.readingBody.copyWith(
-                            color: context.appColors.textPrimary,
-                          ),
+                          style: Theme.of(context).textTheme.bodyLarge
+                              ?.copyWith(color: context.appColors.textPrimary),
                         ),
                       ],
                     ),
@@ -117,9 +116,10 @@ class OnboardingScene extends StatelessWidget {
                             const SizedBox(width: AppMetrics.spaceSm),
                             Text(
                               '第一章',
-                              style: AppTypography.sectionTitle.copyWith(
-                                color: context.appColors.textPrimary,
-                              ),
+                              style: Theme.of(context).textTheme.titleMedium
+                                  ?.copyWith(
+                                    color: context.appColors.textPrimary,
+                                  ),
                             ),
                           ],
                         ),
@@ -147,7 +147,9 @@ class OnboardingScene extends StatelessWidget {
                   ),
                   opacity: assistant,
                   child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppMetrics.spaceLg,
+                    ),
                     alignment: Alignment.centerLeft,
                     decoration: BoxDecoration(
                       color: context.appColors.primarySoft,
@@ -155,7 +157,7 @@ class OnboardingScene extends StatelessWidget {
                     ),
                     child: Text(
                       '想每天读一会儿书',
-                      style: AppTypography.readingBody.copyWith(
+                      style: Theme.of(context).textTheme.bodyLarge?.copyWith(
                         color: context.appColors.textPrimary,
                       ),
                     ),
@@ -187,17 +189,18 @@ class OnboardingScene extends StatelessWidget {
                               mainAxisAlignment: MainAxisAlignment.center,
                               children: [
                                 const _TaskRow(),
-                                const SizedBox(height: 20),
+                                const SizedBox(height: AppMetrics.spaceXl),
                                 Divider(
                                   height: 1,
                                   color: context.appColors.hairline,
                                 ),
-                                const SizedBox(height: 12),
+                                const SizedBox(height: AppMetrics.spaceMd),
                                 Text(
                                   '今天 · 留一点时间，专注眼前',
-                                  style: AppTypography.metadata.copyWith(
-                                    color: context.appColors.textSecondary,
-                                  ),
+                                  style: Theme.of(context).textTheme.bodySmall
+                                      ?.copyWith(
+                                        color: context.appColors.textSecondary,
+                                      ),
                                 ),
                               ],
                             ),
@@ -211,9 +214,10 @@ class OnboardingScene extends StatelessWidget {
                               children: [
                                 Text(
                                   '从今天的 20 分钟开始',
-                                  style: AppTypography.readingBody.copyWith(
-                                    color: context.appColors.textPrimary,
-                                  ),
+                                  style: Theme.of(context).textTheme.bodyLarge
+                                      ?.copyWith(
+                                        color: context.appColors.textPrimary,
+                                      ),
                                 ),
                                 const SizedBox(height: 18),
                                 const _TaskRow(),
@@ -268,7 +272,7 @@ class _Sheet extends StatelessWidget {
       borderRadius: BorderRadius.circular(AppMetrics.radiusLg),
       border: Border.all(color: context.appColors.hairline),
     ),
-    child: Padding(padding: const EdgeInsets.all(20), child: child),
+    child: Padding(padding: const EdgeInsets.all(AppMetrics.spaceXl), child: child),
   );
 }
 
@@ -294,14 +298,14 @@ class _TaskRow extends StatelessWidget {
           children: [
             Text(
               '阅读',
-              style: AppTypography.dialogTitle.copyWith(
+              style: Theme.of(context).textTheme.titleLarge?.copyWith(
                 color: context.appColors.textPrimary,
               ),
             ),
-            const SizedBox(height: 4),
+            const SizedBox(height: AppMetrics.spaceXs),
             Text(
               '20 分钟',
-              style: AppTypography.metadata.copyWith(
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
                 color: context.appColors.textSecondary,
               ),
             ),

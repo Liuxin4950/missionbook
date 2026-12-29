@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../../core/theme/app_theme.dart';
 import '../../core/theme/app_tokens.dart';
 import '../../core/theme/colors.dart';
 import 'book_landscape.dart';
@@ -66,10 +67,11 @@ class LaunchPage extends StatelessWidget {
                           Text(
                             message ?? '让方向，成为今天的行动。',
                             textAlign: TextAlign.center,
-                            style: AppTypography.readingBody.copyWith(
-                              color: colors.textSecondary,
-                              letterSpacing: 1.1,
-                            ),
+                            style: Theme.of(context).textTheme.bodyLarge
+                                ?.copyWith(
+                                  color: colors.textSecondary,
+                                  letterSpacing: 1.1,
+                                ),
                           ),
                         ],
                       ),
@@ -91,11 +93,9 @@ class LaunchPage extends StatelessWidget {
                       child: SizedBox(
                         width: AppMetrics.guideActionMaxWidth,
                         child: FilledButton.icon(
-                          style: FilledButton.styleFrom(
-                            minimumSize: const Size(
-                              0,
-                              AppMetrics.actionMinHeight,
-                            ),
+                          style: AppTheme.primaryActionStyle(
+                            context,
+                            minWidth: 0,
                           ),
                           key: const Key('launch-continue'),
                           onPressed: onRetry ?? onContinue,

@@ -233,6 +233,7 @@ class LinuxDevelopmentWebSurfaceState extends State<LinuxDevelopmentWebSurface>
                     Text(error, textAlign: TextAlign.center),
                     const SizedBox(height: AppMetrics.spaceMd),
                     Wrap(
+                      crossAxisAlignment: WrapCrossAlignment.center,
                       spacing: AppMetrics.spaceSm,
                       runSpacing: AppMetrics.spaceSm,
                       alignment: WrapAlignment.center,

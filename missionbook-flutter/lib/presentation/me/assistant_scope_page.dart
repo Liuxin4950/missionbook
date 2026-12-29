@@ -154,6 +154,7 @@ class _AssistantScopePageState extends State<AssistantScopePage> {
   Widget _rangeCard(BuildContext context, TextTheme text) {
     return scopeCard('按更新时间筛选', [
       Text('闭区间；未设置的一端不设限。', style: text.bodyMedium),
+      const SizedBox(height: AppMetrics.spaceSm),
       _dateTile(from: true),
       _dateTile(from: false),
       if (_invalidRange)
@@ -196,6 +197,7 @@ class _AssistantScopePageState extends State<AssistantScopePage> {
         Text('当前没有可选的会话文件夹。', style: text.bodyMedium)
       else
         Text('未分组会话单独列出。', style: text.bodyMedium),
+      const SizedBox(height: AppMetrics.spaceSm),
       for (final name in names)
         CheckboxListTile(
           key: Key(
@@ -229,7 +231,9 @@ class _AssistantScopePageState extends State<AssistantScopePage> {
         Padding(
           padding: const EdgeInsets.symmetric(vertical: AppMetrics.spaceSm),
           child: Text('没有匹配的会话。', style: text.bodyMedium),
-        ),
+        )
+      else
+        const SizedBox(height: AppMetrics.spaceSm),
       for (final conversation in matches)
         CheckboxListTile(
           key: Key('assistant-scope-session-${conversation.id}'),

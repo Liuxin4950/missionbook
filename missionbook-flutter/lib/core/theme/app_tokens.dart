@@ -12,9 +12,9 @@ abstract final class AppMetrics {
   // 形状 token：按用途分层，页面不再直接写圆角数字。
   static const radiusXxs = 2.0; // 细条端点等极小装饰。
   static const radiusXs = 4.0; // 进度端点、微型装饰。
-  static const radiusSm = 8.0; // 标签、内部小块。
-  static const radiusMd = 12.0; // 输入框、代码块、小图标底。
-  static const radiusLg = 16.0; // 按钮、分段选中、聊天气泡。
+  static const radiusSm = 8.0; // 常规按钮、芯片、标签、紧凑搜索框。
+  static const radiusMd = 12.0; // 输入框、通栏主操作、选项行、代码块。
+  static const radiusLg = 16.0; // 弹出菜单、提示横幅、分段外框、聊天气泡。
   static const radiusXl = 20.0; // 内容卡、操作卡。
   static const radiusXxl = 24.0; // 品牌卡、确认框、底部弹层。
   static const radiusPill = 999.0; // 胶囊，视觉上与 StadiumBorder 等价。
@@ -68,6 +68,10 @@ abstract final class AppMetrics {
   static const controlSurfaceMinHeight = 36.0;
   static const iconButtonSurface = controlSurfaceMinHeight;
   static const inlineHelpSize = 28.0;
+  static const buttonPadding = EdgeInsets.symmetric(
+    horizontal: spaceLg,
+    vertical: spaceSm,
+  );
   static const textButtonPadding = EdgeInsets.symmetric(
     horizontal: rowHorizontalInset,
     vertical: spaceSm,
@@ -235,12 +239,27 @@ abstract final class AppTypography {
     letterSpacing: -.8,
     fontWeight: FontWeight.w700,
   );
-  static const brandTitleCompact = TextStyle(
-    fontSize: 30,
-    height: 1.2,
-    letterSpacing: -.8,
-    fontWeight: FontWeight.w700,
+  static const readingLineHeight = 1.5;
+  static const tabularFigures = <FontFeature>[FontFeature.tabularFigures()];
+  static const code = TextStyle(
+    fontSize: 12,
+    height: readingLineHeight,
+    fontWeight: FontWeight.w400,
+    fontFamily: 'monospace',
   );
+
+  static TextStyle proseStyle(BuildContext context, {Color? color}) =>
+      (Theme.of(context).textTheme.bodyLarge ?? readingBody).copyWith(
+        height: readingLineHeight,
+        color: color,
+      );
+
+  static TextStyle codeStyle(BuildContext context, {Color? color}) =>
+      (Theme.of(context).textTheme.bodySmall ?? code).copyWith(
+        fontFamily: 'monospace',
+        height: readingLineHeight,
+        color: color ?? context.appColors.textPrimary,
+      );
   static const executionTimer = TextStyle(
     fontSize: 48,
     height: 56 / 48,

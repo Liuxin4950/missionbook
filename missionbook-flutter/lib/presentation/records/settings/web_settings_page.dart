@@ -173,7 +173,7 @@ class _WebSettingsPageState extends State<WebSettingsPage> {
                             title: _loadError!,
                             actions: OutlinedButton.icon(
                               onPressed: load,
-                              icon: const Icon(Icons.refresh),
+                              icon: const Icon(Icons.refresh_rounded),
                               label: const Text('重试'),
                             ),
                           )

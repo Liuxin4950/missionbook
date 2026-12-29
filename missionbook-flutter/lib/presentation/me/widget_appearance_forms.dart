@@ -134,7 +134,7 @@ class _TodayAppearanceState
               widgetRowDivider,
               WidgetSettingsSwitch(
                 switchKey: const Key('today-widget-showMore'),
-                icon: Icons.more_horiz_rounded,
+                icon: Icons.more_horiz,
                 title: '显示「另有 N 项」',
                 value: draft.showMore,
                 enabled: _canEdit,

@@ -123,13 +123,21 @@ class _AssistantMarkdownState extends State<AssistantMarkdown> {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final bodyStyle = widget.compact
-        ? theme.textTheme.bodySmall
-        : theme.textTheme.bodyLarge;
+        ? theme.textTheme.bodySmall?.copyWith(
+            color: colors.onSurface,
+            height: AppTypography.readingLineHeight,
+          )
+        : AppTypography.proseStyle(context);
     final headingStyle = widget.compact
         ? theme.textTheme.titleSmall
         : theme.textTheme.titleMedium;
     return MarkdownStyleSheet.fromTheme(theme).copyWith(
-      p: bodyStyle?.copyWith(height: 1.5),
+      p: bodyStyle,
+      a: bodyStyle?.copyWith(
+        color: colors.primary,
+        decoration: TextDecoration.underline,
+        decorationColor: colors.primary,
+      ),
       h1: widget.compact ? headingStyle : theme.textTheme.titleLarge,
       h2: headingStyle,
       h3: headingStyle,
@@ -137,8 +145,26 @@ class _AssistantMarkdownState extends State<AssistantMarkdown> {
       h5: headingStyle,
       h6: headingStyle,
       listBullet: bodyStyle,
+      blockquote: bodyStyle?.copyWith(color: colors.onSurfaceVariant),
+      blockquoteDecoration: BoxDecoration(
+        color: colors.surfaceContainer,
+        borderRadius: BorderRadius.circular(AppMetrics.radiusSm),
+        border: Border(
+          left: BorderSide(
+            color: colors.primary,
+            width: AppMetrics.strokeFocus * 2,
+          ),
+        ),
+      ),
+      tableHead: (widget.compact
+              ? theme.textTheme.titleSmall
+              : theme.textTheme.titleMedium)
+          ?.copyWith(color: colors.onSurface),
+      tableBody: bodyStyle,
       blockSpacing: widget.compact ? AppMetrics.spaceXs : AppMetrics.spaceSm,
-      code: theme.textTheme.bodySmall?.copyWith(fontFamily: 'monospace'),
+      code: AppTypography.codeStyle(
+        context,
+      ).copyWith(backgroundColor: colors.surfaceContainer),
       codeblockDecoration: BoxDecoration(
         color: colors.surfaceContainer,
         borderRadius: BorderRadius.circular(AppMetrics.radiusMd),

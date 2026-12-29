@@ -731,7 +731,7 @@ class _WindowsOverlayState extends State<_WindowsOverlay>
     ),
     'voice' => _tool('语音', Icons.mic_none_rounded, _openVoice),
     'capture' => _tool('截图', Icons.screenshot_monitor_outlined, _capture),
-    'more' => _tool('更多', Icons.more_horiz_rounded, () => _mode('more')),
+    'more' => _tool('更多', Icons.more_horiz, () => _mode('more')),
     'main' => _tool('会话', Icons.open_in_new_rounded, () => _openMain()),
     'usage' => _tool(
       '感知',
@@ -746,7 +746,7 @@ class _WindowsOverlayState extends State<_WindowsOverlay>
       () => _call('closeOverlay'),
       tooltip: '关闭悬浮球',
     ),
-    'back' => _tool('返回', Icons.arrow_back_rounded, () => _mode('tools')),
+    'back' => _tool('返回', Icons.arrow_back, () => _mode('tools')),
     _ => const SizedBox.shrink(),
   };
 
@@ -893,7 +893,7 @@ class _WindowsOverlayState extends State<_WindowsOverlay>
                   child: Text(
                     label,
                     key: const Key('windows-overlay-voice-hint'),
-                    style: AppTypography.metadata.copyWith(
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
                       color: context.appColors.primary,
                       fontWeight: FontWeight.w600,
                     ),
@@ -938,7 +938,7 @@ class _WindowsOverlayState extends State<_WindowsOverlay>
                 const SizedBox(width: AppMetrics.spaceXs),
                 Text(
                   '待处理 $count',
-                  style: AppTypography.metadata.copyWith(
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
                     color: context.appColors.warning,
                     fontWeight: FontWeight.w600,
                   ),
@@ -1003,7 +1003,7 @@ class _WindowsOverlayState extends State<_WindowsOverlay>
                 Expanded(
                   child: Text(
                     '待处理 ${requests.length} 项',
-                    style: AppTypography.sectionTitle.copyWith(
+                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
                       color: context.appColors.textPrimary,
                     ),
                   ),
@@ -1025,7 +1025,9 @@ class _WindowsOverlayState extends State<_WindowsOverlay>
                 message,
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
-                style: TextStyle(color: context.appColors.error),
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: context.appColors.error,
+                ),
               ),
             ),
           Expanded(
@@ -1033,7 +1035,7 @@ class _WindowsOverlayState extends State<_WindowsOverlay>
                 ? Center(
                     child: Text(
                       '请求已处理',
-                      style: AppTypography.metadata.copyWith(
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
                         color: context.appColors.textSecondary,
                       ),
                     ),
@@ -1251,7 +1253,7 @@ class _WindowsOverlayState extends State<_WindowsOverlay>
           children: [
             Text(
               _text(_notice, 'message'),
-              style: AppTypography.sectionTitle.copyWith(
+              style: Theme.of(context).textTheme.titleMedium?.copyWith(
                 color: context.appColors.textPrimary,
               ),
             ),
@@ -1259,7 +1261,7 @@ class _WindowsOverlayState extends State<_WindowsOverlay>
               const SizedBox(height: AppMetrics.spaceXs),
               Text(
                 preview,
-                style: AppTypography.metadata.copyWith(
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
                   color: context.appColors.textSecondary,
                 ),
               ),

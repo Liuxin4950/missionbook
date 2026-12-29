@@ -7,7 +7,6 @@ import '../../core/theme/app_tokens.dart';
 import '../../domain/entities/mission_entities.dart';
 import '../missions/shared/mission_display_widgets.dart';
 import '../widgets/app_chrome.dart';
-import '../widgets/app_common_widgets.dart';
 import 'empty_schedule.dart';
 import 'today_display.dart' as display;
 
@@ -21,8 +20,6 @@ const _trackWidth = AppMetrics.spaceLg;
 const _nodeSize = AppMetrics.spaceSm;
 const _terminalTrackInset = AppMetrics.spaceMd;
 const _minProgressTrackWidth = AppMetrics.space3Xl * 2;
-
-const _tabularFigures = [FontFeature.tabularFigures()];
 
 class ScheduleSection extends StatefulWidget {
   const ScheduleSection({
@@ -170,16 +167,10 @@ class _ScheduleSectionState extends VisibleClockState<ScheduleSection> {
                     ),
                   ),
                   if (!widget.fullList && widget.items.isNotEmpty)
-                    AppInteractiveSurface(
+                    TextButton(
                       key: const Key('today-all-missions'),
-                      onTap: widget.onOpenAll,
-                      minHeight: 32,
-                      child: Text(
-                        '查看全部 ›',
-                        style: theme.textTheme.labelSmall?.copyWith(
-                          color: theme.colorScheme.primary,
-                        ),
-                      ),
+                      onPressed: widget.onOpenAll,
+                      child: const Text('查看全部 ›'),
                     ),
                 ],
               ),
@@ -236,9 +227,6 @@ class _ScheduleSectionState extends VisibleClockState<ScheduleSection> {
                   child: TextButton(
                     key: const Key('schedule-more'),
                     onPressed: widget.onOpenAll,
-                    style: TextButton.styleFrom(
-                      textStyle: theme.textTheme.labelSmall,
-                    ),
                     child: Text('另有 $hidden 项'),
                   ),
                 ),
@@ -298,7 +286,7 @@ class ScheduleMissionRow extends StatelessWidget {
       fontWeight: FontWeight.w600,
     );
     final metaStyle = theme.textTheme.bodySmall!.copyWith(
-      fontFeatures: _tabularFigures,
+      fontFeatures: AppTypography.tabularFigures,
     );
     final statusStyle = theme.textTheme.labelSmall!.copyWith(
       color: colors.onSurface,

@@ -5,6 +5,7 @@ import '../../application/assistant/planning_library.dart';
 import '../../application/errors/user_error_message.dart';
 import '../../application/settings/device_settings_ports.dart';
 import '../../core/theme/app_tokens.dart';
+import '../widgets/app_chrome.dart';
 import '../widgets/app_sheets.dart';
 
 class PlanningBackupCard extends StatefulWidget {
@@ -107,14 +108,33 @@ class _PlanningBackupCardState extends State<PlanningBackupCard> {
   }
 
   @override
-  Widget build(BuildContext context) => Card(
-    child: Padding(
-      padding: const EdgeInsets.all(AppMetrics.spaceLg),
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    return AppSectionCard(
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppMetrics.spaceSm,
+        vertical: AppMetrics.spaceLg,
+      ),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text('个人资料库备份', style: Theme.of(context).textTheme.titleMedium),
-          const Text('独立 ZIP，默认包含目录、阅读进度和引用。'),
+          Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppMetrics.rowHorizontalInset,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const AppSectionHeader('个人资料库备份'),
+                const SizedBox(height: AppMetrics.spaceXs),
+                Text(
+                  '独立 ZIP，默认包含目录、阅读进度和引用。',
+                  style: text.bodyMedium,
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: AppMetrics.spaceMd),
           CheckboxListTile(
             title: const Text('带上原件'),
             value: _originals,
@@ -122,6 +142,7 @@ class _PlanningBackupCardState extends State<PlanningBackupCard> {
                 ? null
                 : (value) => setState(() => _originals = value!),
           ),
+          const SizedBox(height: AppMetrics.spaceXs),
           CheckboxListTile(
             title: const Text('带上解析结果'),
             subtitle: const Text('可能包含教材全文'),
@@ -130,28 +151,47 @@ class _PlanningBackupCardState extends State<PlanningBackupCard> {
                 ? null
                 : (value) => setState(() => _results = value!),
           ),
-          if (_token != null) const LinearProgressIndicator(),
-          if (_status != null) Text(_status!),
-          Wrap(
-            spacing: AppMetrics.spaceSm,
-            children: [
-              FilledButton(
-                onPressed: _token == null ? () => _run(_export) : null,
-                child: const Text('导出资料库'),
-              ),
-              OutlinedButton(
-                onPressed: _token == null ? () => _run(_restore) : null,
-                child: const Text('恢复资料库'),
-              ),
-              if (_token != null)
-                TextButton(
-                  onPressed: () => _token?.cancel(),
-                  child: const Text('取消'),
+          const SizedBox(height: AppMetrics.spaceMd),
+          Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppMetrics.rowHorizontalInset,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (_token != null) ...[
+                  const LinearProgressIndicator(),
+                  const SizedBox(height: AppMetrics.spaceSm),
+                ],
+                if (_status != null) ...[
+                  Text(_status!, style: text.bodyMedium),
+                  const SizedBox(height: AppMetrics.spaceSm),
+                ],
+                Wrap(
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: AppMetrics.spaceSm,
+                  runSpacing: AppMetrics.spaceXs,
+                  children: [
+                    FilledButton(
+                      onPressed: _token == null ? () => _run(_export) : null,
+                      child: const Text('导出资料库'),
+                    ),
+                    OutlinedButton(
+                      onPressed: _token == null ? () => _run(_restore) : null,
+                      child: const Text('恢复资料库'),
+                    ),
+                    if (_token != null)
+                      TextButton(
+                        onPressed: () => _token?.cancel(),
+                        child: const Text('取消'),
+                      ),
+                  ],
                 ),
-            ],
+              ],
+            ),
           ),
         ],
       ),
-    ),
-  );
+    );
+  }
 }

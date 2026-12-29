@@ -411,7 +411,7 @@ class _OnboardingPermissionStepState extends State<OnboardingPermissionStep>
           key: const Key('onboarding-permissions-back'),
           tooltip: _started ? '返回功能选择' : '返回引导',
           onPressed: _busy ? null : _back,
-          icon: const Icon(Icons.arrow_back_rounded),
+          icon: const Icon(Icons.arrow_back),
         ),
         const SizedBox(width: AppMetrics.spaceSm),
         Expanded(
@@ -446,9 +446,7 @@ class _OnboardingPermissionStepState extends State<OnboardingPermissionStep>
           const SizedBox(height: 100, child: BookLandscape()),
         Text(
           '选择你想用到的功能',
-          style: AppTypography.pageTitle.copyWith(
-            color: context.appColors.textPrimary,
-          ),
+          style: Theme.of(context).textTheme.headlineSmall,
         ),
         const SizedBox(height: AppMetrics.spaceSm),
         Text(
@@ -551,7 +549,10 @@ class _OnboardingPermissionStepState extends State<OnboardingPermissionStep>
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(option.title, style: AppTypography.dialogTitle),
+                        Text(
+                          option.title,
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
                         Text(
                           ready ? '已开启' : option.description,
                           style: Theme.of(context).textTheme.bodySmall
@@ -607,21 +608,14 @@ class _OnboardingPermissionStepState extends State<OnboardingPermissionStep>
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text('第 $number / $count 项', style: AppTypography.metadata),
-          const SizedBox(height: AppMetrics.spaceSm),
           Text(
-            copy.title,
-            style: AppTypography.pageTitle.copyWith(
-              color: context.appColors.textPrimary,
-            ),
+            '第 $number / $count 项',
+            style: Theme.of(context).textTheme.bodySmall,
           ),
           const SizedBox(height: AppMetrics.spaceSm),
-          Text(
-            copy.description,
-            style: AppTypography.readingBody.copyWith(
-              color: context.appColors.textPrimary,
-            ),
-          ),
+          Text(copy.title, style: Theme.of(context).textTheme.headlineSmall),
+          const SizedBox(height: AppMetrics.spaceSm),
+          Text(copy.description, style: Theme.of(context).textTheme.bodyLarge),
           const SizedBox(height: AppMetrics.spaceXxl),
           AppSectionCard(
             child: Row(
@@ -692,12 +686,7 @@ class _OnboardingPermissionStepState extends State<OnboardingPermissionStep>
           color: context.appColors.primary,
         ),
         const SizedBox(height: AppMetrics.spaceMd),
-        Text(
-          '权限设置结果',
-          style: AppTypography.pageTitle.copyWith(
-            color: context.appColors.textPrimary,
-          ),
-        ),
+        Text('权限设置结果', style: Theme.of(context).textTheme.headlineSmall),
         const SizedBox(height: AppMetrics.spaceSm),
         Text('之后可以在设置里调整这些功能。', style: Theme.of(context).textTheme.bodyMedium),
         const SizedBox(height: AppMetrics.spaceXxl),
@@ -759,7 +748,12 @@ class _OnboardingPermissionStepState extends State<OnboardingPermissionStep>
     padding: const EdgeInsets.only(top: AppMetrics.spaceMd),
     child: Semantics(
       liveRegion: true,
-      child: Text(text, style: TextStyle(color: context.appColors.error)),
+      child: Text(
+        text,
+        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+          color: context.appColors.error,
+        ),
+      ),
     ),
   );
 }

@@ -355,7 +355,7 @@ class FormalEvidenceSectionState extends State<FormalEvidenceSection>
                 onPressed: () => setState(() {
                   _images.remove(key);
                 }),
-                icon: const Icon(Icons.refresh),
+                icon: const Icon(Icons.refresh_rounded),
               )
             : null,
       ),
@@ -503,6 +503,7 @@ class FormalEvidenceSectionState extends State<FormalEvidenceSection>
         ),
         const SizedBox(height: AppMetrics.spaceMd),
         Wrap(
+          crossAxisAlignment: WrapCrossAlignment.center,
           spacing: AppMetrics.spaceSm,
           children: [
             FilledButton(
@@ -586,7 +587,9 @@ class FormalEvidenceSectionState extends State<FormalEvidenceSection>
               if (_attachmentError != null) ...[
                 Text(
                   _attachmentError!,
-                  style: TextStyle(color: context.appColors.error),
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: context.appColors.error,
+                  ),
                 ),
                 TextButton(
                   onPressed: _prepareAttachments,
@@ -664,7 +667,12 @@ class FormalEvidenceSectionState extends State<FormalEvidenceSection>
                   ],
                 ),
               if (_error != null) ...[
-                Text(_error!, style: TextStyle(color: context.appColors.error)),
+                Text(
+                  _error!,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: context.appColors.error,
+                  ),
+                ),
                 TextButton(
                   onPressed: _busy ? null : _readLatest,
                   child: const Text('读取最新材料'),

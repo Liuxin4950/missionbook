@@ -290,7 +290,7 @@ internal object AssistantNativeTheme {
         val states = StateListDrawable().apply {
             addState(intArrayOf(-android.R.attr.state_enabled),
                 android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT))
-            addState(intArrayOf(), clickableSurface(context, fill, radiusMd, colors.ripple))
+            addState(intArrayOf(), clickableSurface(context, fill, radiusSm, colors.ripple))
         }
         return InsetDrawable(states, x, y, x, y)
     }

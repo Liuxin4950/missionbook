@@ -111,7 +111,10 @@ class _AssistantOperationCardState extends State<AssistantOperationCard> {
           if (operation.input.isNotEmpty)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: AppMetrics.spaceSm),
-              child: SelectableText(jsonEncode(operation.input)),
+              child: SelectableText(
+                jsonEncode(operation.input),
+                style: AppTypography.codeStyle(context),
+              ),
             ),
           if (waiting)
             _WaitingActions(
@@ -155,6 +158,7 @@ class _AssistantOperationCardState extends State<AssistantOperationCard> {
           Padding(
             padding: const EdgeInsets.only(top: AppMetrics.spaceMd),
             child: Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
               spacing: AppMetrics.spaceSm,
               runSpacing: AppMetrics.spaceSm,
               children: [

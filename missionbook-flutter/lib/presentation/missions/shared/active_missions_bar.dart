@@ -191,7 +191,7 @@ class _ActiveMissionsBarState extends State<ActiveMissionsBar>
           else
             const Padding(
               padding: EdgeInsets.symmetric(horizontal: AppMetrics.spaceMd),
-              child: Icon(Icons.chevron_right),
+              child: Icon(Icons.chevron_right_rounded),
             ),
         ],
       );

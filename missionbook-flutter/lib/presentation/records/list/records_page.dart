@@ -173,7 +173,7 @@ class _RecordsPageState extends State<RecordsPage> {
                         details: const Text('请检查设备存储后重试。'),
                         actions: OutlinedButton.icon(
                           onPressed: _load,
-                          icon: const Icon(Icons.refresh),
+                          icon: const Icon(Icons.refresh_rounded),
                           label: const Text('重试'),
                         ),
                       ),
@@ -354,7 +354,7 @@ class _SwipeRecordState extends State<_SwipeRecord> {
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Icon(Icons.delete_outline, size: AppMetrics.iconMd),
+                          Icon(Icons.delete_outline_rounded, size: AppMetrics.iconMd),
                           SizedBox(height: AppMetrics.spaceXs),
                           Text('删除'),
                         ],

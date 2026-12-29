@@ -246,7 +246,7 @@ class _LocalScheduleCard extends StatelessWidget {
                   subtitle: Text(
                     '${item.schedule.plannedDurationMinutes} 分钟 · ${phaseLabel(item.phase)}',
                   ),
-                  trailing: const Icon(Icons.chevron_right),
+                  trailing: const Icon(Icons.chevron_right_rounded),
                   onTap: () => onOpen('mission', item.mission.id),
                 ),
           ],

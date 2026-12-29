@@ -152,7 +152,7 @@ void main() {
     await tester.tap(find.text('窄屏开发模型'));
     await tester.pumpAndSettle();
     expect(picks, 0);
-    expect(find.text('搜索模型...'), findsOneWidget);
+    expect(find.text('搜索模型'), findsOneWidget);
     await tester.ensureVisible(find.text('乙模型'));
     await tester.tap(find.text('乙模型'));
     await tester.pumpAndSettle();
@@ -296,7 +296,7 @@ void main() {
     await tester.tap(control);
     await tester.pumpAndSettle();
     expect(picks, 0);
-    expect(find.text('搜索模型...'), findsOneWidget);
+    expect(find.text('搜索模型'), findsOneWidget);
     await tester.ensureVisible(find.text('乙模型'));
     await tester.tap(find.text('乙模型'));
     await tester.pumpAndSettle();

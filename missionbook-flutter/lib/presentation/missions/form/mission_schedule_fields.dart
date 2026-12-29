@@ -99,8 +99,8 @@ class _MissionScheduleFieldsState extends State<MissionScheduleFields> {
                           ),
                           Icon(
                             _calendarExpanded
-                                ? Icons.expand_less
-                                : Icons.expand_more,
+                                ? Icons.expand_less_rounded
+                                : Icons.expand_more_rounded,
                             size: AppMetrics.iconMd,
                           ),
                         ],

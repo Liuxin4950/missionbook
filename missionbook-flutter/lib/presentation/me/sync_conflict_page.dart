@@ -173,6 +173,7 @@ class _SyncConflictPageState extends State<SyncConflictPage> {
                       padding: AppLayout.pagePadding(context),
                       children: [
                         Wrap(
+                          crossAxisAlignment: WrapCrossAlignment.center,
                           spacing: AppMetrics.spaceMd,
                           runSpacing: AppMetrics.spaceSm,
                           children: [

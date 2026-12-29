@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 
 import '../../../application/assistant/development_mode_controller.dart';
 import '../../../application/assistant/development_session_features.dart';
+import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
 import '../../widgets/app_chrome.dart';
@@ -860,6 +861,7 @@ class _DevelopmentGoalSheetState extends State<DevelopmentGoalSheet> {
               ),
               const SizedBox(height: AppMetrics.spaceMd),
               Wrap(
+                crossAxisAlignment: WrapCrossAlignment.center,
                 spacing: AppMetrics.spaceSm,
                 runSpacing: AppMetrics.spaceSm,
                 children: [
@@ -914,12 +916,14 @@ class _DevelopmentGoalSheetState extends State<DevelopmentGoalSheet> {
                     onPressed: disabled
                         ? null
                         : () => unawaited(_run(controller.clearGoal)),
-                    icon: Icon(
+                    style: AppTheme.textActionStyle(
+                      foregroundColor: colors.error,
+                    ),
+                    icon: const Icon(
                       Icons.delete_outline_rounded,
                       size: AppMetrics.iconSm,
-                      color: colors.error,
                     ),
-                    label: Text('清除目标', style: TextStyle(color: colors.error)),
+                    label: const Text('清除目标'),
                   ),
                 ],
               ),

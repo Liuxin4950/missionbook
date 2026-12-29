@@ -72,47 +72,16 @@ class AssistantCapabilityChip extends StatelessWidget {
   final AssistantChipTone tone;
 
   @override
-  Widget build(BuildContext context) {
-    final palette = context.appColors;
-    final (background, foreground) = switch (tone) {
-      AssistantChipTone.highlight => (palette.primarySoft, palette.primary),
-      AssistantChipTone.warning => (palette.warningSoft, palette.warning),
-      AssistantChipTone.error => (palette.errorSoft, palette.error),
-      AssistantChipTone.neutral => (palette.surfaceMuted, palette.textSecondary),
-    };
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: background,
-        borderRadius: BorderRadius.circular(AppMetrics.radiusSm),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(
-          horizontal: AppMetrics.spaceSm,
-          vertical: 3,
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (icon != null) ...[
-              Icon(icon, size: AppMetrics.iconXs, color: foreground),
-              const SizedBox(width: AppMetrics.spaceXs),
-            ],
-            Flexible(
-              child: Text(
-                label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                  color: foreground,
-                  fontWeight: FontWeight.w500,
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => AppStatusBadge(
+    label: label,
+    icon: icon,
+    tone: switch (tone) {
+      AssistantChipTone.highlight => AppBadgeTone.primary,
+      AssistantChipTone.warning => AppBadgeTone.warning,
+      AssistantChipTone.error => AppBadgeTone.error,
+      AssistantChipTone.neutral => AppBadgeTone.neutral,
+    },
+  );
 }
 
 /// 单个模型的能力摘要芯片组：输入类型、上下文/输出额度、思考档位与状态。

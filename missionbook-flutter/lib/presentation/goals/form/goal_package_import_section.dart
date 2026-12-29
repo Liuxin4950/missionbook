@@ -16,6 +16,7 @@ import '../../widgets/app_expansion.dart';
 import '../../widgets/app_inputs.dart';
 import '../../widgets/app_chrome.dart';
 import '../../../core/theme/colors.dart';
+import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/app_tokens.dart';
 
 /// 原导入区域内完成文件读取、分页预览和确认，支持恢复本机封存草稿。
@@ -425,9 +426,7 @@ class GoalPackageImportSectionState extends State<GoalPackageImportSection> {
           if (preview == null) ...[
             FilledButton.tonalIcon(
               key: const Key('goal-import-file'),
-              style: FilledButton.styleFrom(
-                minimumSize: const Size.fromHeight(AppMetrics.topBarHeight),
-              ),
+              style: AppTheme.primaryActionStyle(context),
               onPressed: _busy || _unknown || _restoring
                   ? null
                   : () => _prepare(file: true),
@@ -519,7 +518,10 @@ class GoalPackageImportSectionState extends State<GoalPackageImportSection> {
                   '普通文本、Excel 或任意 JSON 不能直接导入。下面是目标大纲的最小格式；课表请使用 MissionBook 课表导出文件。',
                 ),
                 const SizedBox(height: AppMetrics.spaceMd),
-                const SelectableText(_outlineExample),
+                SelectableText(
+                  _outlineExample,
+                  style: AppTypography.codeStyle(context),
+                ),
                 TextButton.icon(
                   onPressed: () async {
                     await Clipboard.setData(
@@ -619,7 +621,8 @@ class GoalPackageImportSectionState extends State<GoalPackageImportSection> {
               const SizedBox(height: AppMetrics.spaceSm),
               const Text('相同计划内容曾以其他包编号导入，本次确认将创建独立副本。'),
             ],
-            if (_reviewCode == 'DUE_AUTO_START' || _allowDue)
+            if (_reviewCode == 'DUE_AUTO_START' || _allowDue) ...[
+              const SizedBox(height: AppMetrics.spaceSm),
               SwitchListTile(
                 title: const Text('按当前时段自动开始'),
                 value: _allowDue,
@@ -630,7 +633,9 @@ class GoalPackageImportSectionState extends State<GoalPackageImportSection> {
                         unawaited(_review());
                       },
               ),
-            if (_reviewCode == 'SCHEDULE_CONFLICT' || _allowOverlaps)
+            ],
+            if (_reviewCode == 'SCHEDULE_CONFLICT' || _allowOverlaps) ...[
+              const SizedBox(height: AppMetrics.spaceSm),
               SwitchListTile(
                 title: const Text('保留重叠课程'),
                 value: _allowOverlaps,
@@ -641,20 +646,21 @@ class GoalPackageImportSectionState extends State<GoalPackageImportSection> {
                         unawaited(_review());
                       },
               ),
+            ],
             if (_reviewError != null)
               Semantics(
                 liveRegion: true,
                 child: Text(
                   _reviewError!,
-                  style: TextStyle(color: context.appColors.error),
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: context.appColors.error,
+                  ),
                 ),
               ),
             const SizedBox(height: AppMetrics.spaceXl),
             FilledButton.icon(
               key: const Key('goal-import-confirm'),
-              style: FilledButton.styleFrom(
-                minimumSize: const Size.fromHeight(AppMetrics.actionMinHeight),
-              ),
+              style: AppTheme.primaryActionStyle(context),
               onPressed:
                   _busy ||
                       _saved ||
@@ -662,7 +668,7 @@ class GoalPackageImportSectionState extends State<GoalPackageImportSection> {
                       !_unknown && _reviewError != null
                   ? null
                   : _commit,
-              icon: const Icon(Icons.check),
+              icon: const Icon(Icons.check_rounded),
               label: Text(
                 _saved
                     ? '已导入目标'
