@@ -238,10 +238,6 @@ class _ScheduleSectionState extends VisibleClockState<ScheduleSection> {
                     onPressed: widget.onOpenAll,
                     style: TextButton.styleFrom(
                       textStyle: theme.textTheme.labelSmall,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: AppMetrics.spaceSm,
-                      ),
-                      minimumSize: const Size(0, AppMetrics.touchTargetMin),
                     ),
                     child: Text('另有 $hidden 项'),
                   ),

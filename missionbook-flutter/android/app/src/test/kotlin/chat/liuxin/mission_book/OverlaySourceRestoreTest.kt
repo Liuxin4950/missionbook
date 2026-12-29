@@ -93,12 +93,40 @@ class OverlaySourceRestoreTest {
     }
 
     private fun boxOf(width: Int, height: Int) = OverlayPanelPlacement.Box(0, 0, width, height)
-    private fun ballOf(left: Int, top: Int) = OverlayPanelPlacement.Box(left, top, left + 56, top + 56)
+    private val avatar = AssistantNativeTheme.overlayAvatar
+    private fun ballOf(left: Int, top: Int) = OverlayPanelPlacement.Box(left, top, left + avatar, top + avatar)
+
+    @Test
+    fun `chat call and capture avoid the avatar after dragging changing height or rotating`() {
+        val gap = AssistantNativeTheme.overlayPanelGap
+        val min = AssistantNativeTheme.overlayMinWidth
+        for ((width, height) in listOf(320 to 620, 394 to 850, 850 to 394, 1024 to 720)) {
+            val safe = OverlayPanelPlacement.Box(gap, gap, width - gap, height - gap)
+            for (x in listOf(0, (width - avatar) / 2, width - avatar)) {
+                for (y in listOf(0, (height - avatar) / 2, height - avatar)) {
+                    val ball = ballOf(x, y)
+                    for (preferred in listOf(min, AssistantNativeTheme.overlayPanelWidth)) {
+                        val slot = requireNotNull(OverlayPanelPlacement.choose(safe, ball, preferred, min, gap))
+                        assertTrue(slot.width in min..preferred)
+                        assertTrue(slot.x >= safe.left && slot.x + slot.width <= safe.right)
+                        for (content in listOf(48, 96, 104, 320)) {
+                            val h = minOf(content, slot.height)
+                            val top = slot.y(h)
+                            assertTrue(top >= safe.top && top + h <= safe.bottom)
+                            assertTrue("面板不得盖住悬浮球 $ball $slot",
+                                slot.x + slot.width + gap <= ball.left || slot.x >= ball.right + gap ||
+                                    top + h + gap <= ball.top || top >= ball.bottom + gap)
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     @Test
     fun `menu opens inward with four non-overlapping buttons`() {
         val frame = boxOf(1000, 2000)
-        val ball = ballOf(944, 600)
+        val ball = ballOf(frame.right - avatar, 600)
         val placement = AssistantOverlayQuickMenu.place(frame, ball) { it }
         requireNotNull(placement)
         assertEquals("四个动作的布置", 4, placement.buttons.size)
@@ -124,7 +152,7 @@ class OverlaySourceRestoreTest {
     @Test
     fun `pending action keeps the same round menu at either screen edge`() {
         val frame = boxOf(360, 720)
-        for (ball in listOf(ballOf(0, 0), ballOf(304, 664))) {
+        for (ball in listOf(ballOf(0, 0), ballOf(frame.right - avatar, frame.bottom - avatar))) {
             val menu = requireNotNull(AssistantOverlayQuickMenu.place(frame, ball, 6) { it })
             assertEquals(6, menu.buttons.size)
             assertTrue(menu.buttons.zipWithNext().all { (a, b) -> a.bottom < b.top })
@@ -138,7 +166,7 @@ class OverlaySourceRestoreTest {
     @Test
     fun `menu mirrors exactly when the bubble is docked on the left`() {
         val frame = boxOf(1000, 2000)
-        val right = requireNotNull(AssistantOverlayQuickMenu.place(frame, ballOf(944, 600)) { it })
+        val right = requireNotNull(AssistantOverlayQuickMenu.place(frame, ballOf(frame.right - avatar, 600)) { it })
         val left = requireNotNull(AssistantOverlayQuickMenu.place(frame, ballOf(0, 600)) { it })
         assertEquals(right.buttons.size, left.buttons.size)
         for (index in right.buttons.indices) {
@@ -150,7 +178,7 @@ class OverlaySourceRestoreTest {
                 frame.width - mirrored.right,
                 actual.left,
             )
-            assertTrue("左侧球展开时动作在主球内侧", actual.left >= 56)
+            assertTrue("左侧球展开时动作在主球内侧", actual.left >= avatar)
         }
     }
 
@@ -159,8 +187,8 @@ class OverlaySourceRestoreTest {
         for (scale in listOf(1f, 2.625f, 3f)) {
             val dp = { n: Int -> (n * scale + .5f).toInt() }
             val frame = boxOf(dp(360), dp(720))
-            for (left in listOf(0, 304)) for (top in listOf(0, 300, 664)) {
-                val ball = OverlayPanelPlacement.Box(dp(left), dp(top), dp(left+56), dp(top+56))
+            for (left in listOf(0, 360 - avatar)) for (top in listOf(0, 300, 720 - avatar)) {
+                val ball = OverlayPanelPlacement.Box(dp(left), dp(top), dp(left + avatar), dp(top + avatar))
                 for (count in 4..6) {
                     val menu = requireNotNull(AssistantOverlayQuickMenu.place(frame, ball, count, dp))
                     val gaps = menu.buttons.zipWithNext().map { (a,b) ->

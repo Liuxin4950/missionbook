@@ -7,6 +7,7 @@ import '../../../domain/entities/mission_entities.dart';
 import '../../widgets/app_chrome.dart';
 import 'timetable_layout.dart';
 import '../shared/mission_display_widgets.dart';
+import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/app_tokens.dart';
 
 class MissionTimetable extends StatefulWidget {
@@ -149,7 +150,7 @@ class _MissionTimetableState extends VisibleClockState<MissionTimetable> {
                     size: AppMetrics.iconSm,
                   ),
                   label: const Text('查看时间冲突'),
-                  style: TextButton.styleFrom(
+                  style: AppTheme.textActionStyle(
                     foregroundColor: context.appColors.error,
                     textStyle: theme.textTheme.labelMedium,
                   ),
@@ -548,8 +549,12 @@ class _MissionTimetableState extends VisibleClockState<MissionTimetable> {
                         if (hasConflict && height >= 100 * scale)
                           InkWell(
                             onTap: () => _showConflicts(slot),
+                            borderRadius: BorderRadius.circular(
+                              AppMetrics.radiusSm,
+                            ),
                             child: Padding(
                               padding: const EdgeInsets.symmetric(
+                                horizontal: AppMetrics.spaceSm,
                                 vertical: AppMetrics.spaceXs,
                               ),
                               child: Text(

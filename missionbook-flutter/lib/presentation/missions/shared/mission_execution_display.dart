@@ -16,6 +16,7 @@ import '../../../domain/entities/execution_entities.dart';
 import '../../../domain/entities/mission_entities.dart';
 import '../../assistant/entry/assistant_scope.dart';
 import '../../widgets/adaptive_columns.dart';
+import '../../widgets/app_common_widgets.dart';
 import 'mission_display_widgets.dart';
 import '../../widgets/app_chrome.dart';
 
@@ -556,17 +557,13 @@ class _MissionEventTimelineState extends State<MissionEventTimeline> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            InkWell(
+                            AppInteractiveSurface(
                               key: ValueKey(
                                 'execution-usage-app-${segment.eventId}-${app.key}',
                               ),
-                              borderRadius: BorderRadius.circular(
-                                AppMetrics.radiusSm,
-                              ),
-                              onTap: _preferences == null
-                                  ? null
-                                  : () =>
-                                        _toggleUsageExempt(app.key, app.label),
+                              enabled: _preferences != null,
+                              onTap: () =>
+                                  _toggleUsageExempt(app.key, app.label),
                               child: Row(
                                 children: [
                                   Expanded(
@@ -575,6 +572,7 @@ class _MissionEventTimelineState extends State<MissionEventTimeline> {
                                       style: theme.textTheme.bodyMedium,
                                     ),
                                   ),
+                                  const SizedBox(width: AppMetrics.spaceSm),
                                   if (_preferences != null)
                                     Padding(
                                       padding: const EdgeInsets.only(

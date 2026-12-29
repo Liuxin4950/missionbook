@@ -65,7 +65,9 @@
 | [AssistantBubbleHint.kt](../../../missionbook-flutter/android/app/src/main/kotlin/chat/liuxin/mission_book/AssistantBubbleHint.kt) / [OverlayGeometry.kt](../../../missionbook-flutter/android/app/src/main/kotlin/chat/liuxin/mission_book/OverlayGeometry.kt) / [AssistantScreenCaptureService.kt](../../../missionbook-flutter/android/app/src/main/kotlin/chat/liuxin/mission_book/AssistantScreenCaptureService.kt) / [AssistantNativeTheme.kt](../../../missionbook-flutter/android/app/src/main/kotlin/chat/liuxin/mission_book/AssistantNativeTheme.kt) / [MainActivity.kt](../../../missionbook-flutter/android/app/src/main/kotlin/chat/liuxin/mission_book/MainActivity.kt) | 悬浮球旁唯一短时提示窗口与 `OverlayVoiceStatus` 投影、提示几何；屏幕捕获与悬浮几何；原生自绘表面共用设计令牌；系统桥、外部入口、设备能力与通道注册 |
 | [windows_assistant_overlay.cpp](../../../missionbook-flutter/windows/runner/windows_assistant_overlay.cpp) / [windows_system_tray.cpp](../../../missionbook-flutter/windows/runner/windows_system_tray.cpp) / [windows_tts_audio.cpp](../../../missionbook-flutter/windows/runner/windows_tts_audio.cpp) / [windows_usage_monitor.cpp](../../../missionbook-flutter/windows/runner/windows_usage_monitor.cpp) | Windows 悬浮窗、系统托盘、SAPI/MCI 语音输出通道（`mission_book/voice_call_audio`）与使用监控 |
 
-悬浮球动作按相邻圆心距离排布，矮屏收紧间距时仍需避免热区重叠。通话窗折叠时只显示最新消息预览，展开时复用消息行。停止朗读随通话状态显示，最小化与挂断独立。
+悬浮球动作按相邻圆心距离排布，矮屏收紧间距时仍需避免热区重叠。Android 文字、通话与截图共用 `AssistantOverlayService.placePanel`，以 52dp 头像为锚，面板与球间隔 8dp。文字与通话优先用 280dp 宽，截图默认 240dp，大字时按图文实测宽度增至最多 280dp，仍放不下时先保留标签。横向空间不足时由 `OverlayPanelPlacement` 选择球的上方或下方。
+
+三种面板、选区工具条、截图预览、录音和通话连接页从 `AssistantNativeTheme` 取圆角、间距和深浅色。快捷入口与面板的操作图标统一 20dp。标题 14sp，正文与操作 12sp，辅助标注 11sp，统一叠加应用比例与系统字体缩放。通话和截图使用 [AssistantOverlayAction.kt](../../../missionbook-flutter/android/app/src/main/kotlin/chat/liuxin/mission_book/AssistantOverlayAction.kt) 横排图文，状态底在 48dp 触控区内收至 36dp。通话状态随标题显示，空会话不放占位卡。收到消息后可展开记录。聊天和通话的减号只收起面板，拖动打开的面板不会把头像吸成侧边把手。通话进行中且球旁无其他面板时，`AssistantBubbleHint` 提供返回入口，直接恢复原通话，停止朗读、收起和挂断互相独立。
 
 ## 数据流概览
 
@@ -105,4 +107,6 @@ Android 与 Windows 普通聊天朗读均由工作区级 `AssistantChatReadAloud
 
 待处理请求投递：`PendingRequestNotifier` 按请求编号与版本统一记录投递——对应会话可见时在会话内处理，其他前台页面显示底部气泡，后台优先请求悬浮窗展示，无法展示才尝试 Android 系统通知（通道 `assistant_requests`、编号空间 `0x60000000`）；快捷动作允许通知内提交且无需完整审查，文字由 RemoteInput 收集，所有入口由实时来源复核版本与动作。领域模型与服务编排见[助手与总结](../助手与总结/README.md)。
 
-Android 连续截图：截图胶囊独立于聊天面板，一次授权复用同一虚拟显示器，每次点击隐藏胶囊并接入新的取图表面；截图批次绑定原草稿，预览可调整顺序与删除，完成时统一提交。长图由用户手动滚动并选择「接下一屏」，先粗定位再逐行复核、保留至少 10% 重叠；匹配不确定时保留已确认画面，可预览、撤销或重新采集，退出时释放投影并清理临时文件。
+Android 连续截图使用 [AssistantCaptureCapsuleView.kt](../../../missionbook-flutter/android/app/src/main/kotlin/chat/liuxin/mission_book/AssistantCaptureCapsuleView.kt)。进入时保留原球，拖动球移动工具栏，轻点球收放工具栏并保留批次。第一张图采集成功后显示预览计数、撤销和完成。已有内容时，工具栏退出需确认放弃当前批次或正在拼接的长图，收起面板会撤掉确认。悬浮窗不可见时，系统通知保留直接放弃整批的独立入口。取帧、全屏选区与预览时球和工具栏一起暂隐。恢复时按原截图票据和入口返回，完成才将本批次提交给原草稿。
+
+同一批次一次授权可复用虚拟显示器，每次取图接入新表面。长图由用户手动滚动并选择「接下一屏」，先粗定位再逐行复核，保留至少 10% 重叠。匹配不确定时保留已确认画面，可预览、撤销或重新采集，退出时释放投影并清理临时文件。

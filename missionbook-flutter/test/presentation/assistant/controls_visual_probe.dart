@@ -654,7 +654,7 @@ void main() {
         ),
       );
       expect(tester.getSize(button).height, 48);
-      expect(tester.getSize(surface).height, 30);
+      expect(tester.getSize(surface).height, AppMetrics.iconButtonFeedback);
       await mouse.moveTo(tester.getCenter(button));
       await tester.pumpAndSettle();
       final color =

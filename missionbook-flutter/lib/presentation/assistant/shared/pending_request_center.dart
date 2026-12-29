@@ -4,6 +4,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../../application/assistant/pending_request_service.dart';
+import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
 import '../../../domain/entities/pending_request.dart';
@@ -259,24 +260,11 @@ ButtonStyle requestActionStyle(
     PendingRequestAction.dismiss => (colors.errorSoft, colors.error),
     _ => (colors.surfaceMuted, colors.textPrimary),
   };
-  return TextButton.styleFrom(
+  return AppTheme.textActionStyle(
     backgroundColor: fill,
     foregroundColor: foreground,
     disabledBackgroundColor: colors.disabled,
     disabledForegroundColor: colors.onDisabled,
-    shape: RoundedRectangleBorder(
-      borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
-    ),
-    padding: const EdgeInsets.symmetric(
-      horizontal: AppMetrics.spaceSm,
-      vertical: AppMetrics.spaceXs,
-    ),
-    minimumSize: const Size(
-      AppMetrics.touchTargetMin,
-      AppMetrics.touchTargetMin - AppMetrics.spaceXs * 2,
-    ),
-    visualDensity: VisualDensity.standard,
-    tapTargetSize: MaterialTapTargetSize.padded,
     textStyle: AppTypography.itemTitle,
   );
 }
@@ -290,6 +278,7 @@ class RequestActions extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Wrap(
     spacing: AppMetrics.spaceXs,
+    runSpacing: AppMetrics.spaceXs,
     crossAxisAlignment: WrapCrossAlignment.center,
     children: children,
   );

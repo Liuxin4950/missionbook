@@ -283,44 +283,34 @@ extension _AssistantPageDevelopment on _AssistantPageState {
     final canStartNew = _development.canChangeModel;
     if ((connected || webReady) && compact) {
       return [
-        PopupMenuButton<VoidCallback>(
-          popUpAnimationStyle: AppMotion.overlayStyle(context),
+        AppMenuButton<VoidCallback>(
           tooltip: '更多开发操作',
           icon: const Icon(Icons.more_horiz_rounded),
           onSelected: (action) => action(),
           itemBuilder: (_) => [
             if (webReady)
-              PopupMenuItem(
+              AppMenuItem(
                 value: () => _setDevelopmentViewMode(DevelopmentViewMode.web),
-                child: const AppMenuLabel(
-                  label: '切换到完整 DSH',
-                  icon: Icons.web_asset_rounded,
-                ),
+                label: '切换到完整 DSH',
+                icon: Icons.web_asset_rounded,
               ),
             if (idle && showNew)
-              PopupMenuItem(
+              AppMenuItem(
                 enabled: canStartNew,
                 value: _newDevelopmentSession,
-                child: AppMenuLabel(
-                  label: opening ? '正在新建会话…' : '新会话',
-                  icon: Icons.add_comment_outlined,
-                  enabled: canStartNew,
-                ),
+                label: opening ? '正在新建会话…' : '新会话',
+                icon: Icons.add_comment_outlined,
               ),
             if (connected)
-              PopupMenuItem(
+              AppMenuItem(
                 value: _openDevelopmentWorkbench,
-                child: const AppMenuLabel(
-                  label: '开发工作台',
-                  icon: Icons.widgets_outlined,
-                ),
+                label: '开发工作台',
+                icon: Icons.widgets_outlined,
               ),
-            PopupMenuItem(
+            AppMenuItem(
               value: _openSettings,
-              child: const AppMenuLabel(
-                label: '开发模式设置',
-                icon: Icons.settings_outlined,
-              ),
+              label: '开发模式设置',
+              icon: Icons.settings_outlined,
             ),
           ],
         ),

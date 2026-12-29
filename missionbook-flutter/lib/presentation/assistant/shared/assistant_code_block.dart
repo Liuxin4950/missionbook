@@ -368,12 +368,7 @@ class AssistantCodeBlock extends StatelessWidget {
             IconButton(
               key: const Key('assistant-code-copy'),
               tooltip: '复制代码',
-              constraints: const BoxConstraints.tightFor(
-                width: AppMetrics.touchTargetMin,
-                height: AppMetrics.touchTargetMin,
-              ),
               iconSize: AppMetrics.iconSm,
-              color: appColors.textSecondary,
               onPressed: () async {
                 var feedback = '已复制代码';
                 try {

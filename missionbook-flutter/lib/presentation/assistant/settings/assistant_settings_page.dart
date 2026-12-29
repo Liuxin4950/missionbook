@@ -846,13 +846,6 @@ class _AssistantSettingsPageState extends State<_GeneralSettings>
               ),
               TextButton.icon(
                 key: const Key('assistant-preview-prompt'),
-                style: TextButton.styleFrom(
-                  visualDensity: VisualDensity.compact,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: AppMetrics.spaceSm,
-                    vertical: AppMetrics.spaceXs,
-                  ),
-                ),
                 onPressed: () => _previewPrompt(draft),
                 icon: const Icon(
                   Icons.visibility_outlined,

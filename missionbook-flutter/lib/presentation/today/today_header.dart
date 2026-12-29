@@ -38,18 +38,14 @@ class _TodayHeader extends StatelessWidget {
               TextButton.icon(
                 key: const Key('today-date-picker'),
                 onPressed: onPickDate,
-                style: TextButton.styleFrom(
+                style: AppTheme.textActionStyle(
                   padding: const EdgeInsets.symmetric(
                     horizontal: AppMetrics.spaceSm,
+                    vertical: AppMetrics.spaceSm,
                   ),
-                  minimumSize: const Size(0, AppMetrics.touchTargetMin),
                   backgroundColor: context.appColors.surfaceMuted,
                   foregroundColor: theme.colorScheme.onSurfaceVariant,
-                  alignment: Alignment.centerLeft,
                   textStyle: theme.textTheme.bodyMedium,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
-                  ),
                 ),
                 label: Text(compactDate ? compactDateLabel : dateLabel),
                 icon: const Icon(Icons.expand_more, size: AppMetrics.iconSm),
@@ -60,17 +56,7 @@ class _TodayHeader extends StatelessWidget {
                   key: const Key('today-return-current-week'),
                   tooltip: '回到今天',
                   onPressed: onReturnToday,
-                  style: IconButton.styleFrom(
-                    fixedSize: const Size(
-                      AppMetrics.touchTargetMin,
-                      AppMetrics.touchTargetMin,
-                    ),
-                    shape: const CircleBorder(),
-                  ),
-                  icon: const Icon(
-                    Icons.today_outlined,
-                    size: AppMetrics.iconMd,
-                  ),
+                  icon: const Icon(Icons.today_outlined),
                 ),
             ],
           ),
@@ -95,6 +81,7 @@ class _TodayHeader extends StatelessWidget {
                 icon: const Icon(Icons.view_list_outlined),
               ),
               IconButton.filled(
+                key: const Key('today-create-mission'),
                 onPressed: onCreate,
                 icon: Icon(
                   Icons.add_rounded,
@@ -104,8 +91,6 @@ class _TodayHeader extends StatelessWidget {
                 style: AppTheme.surfaceIconButtonStyle(
                   context,
                   overlayTint: context.appColors.onPrimary,
-                  fixedSize: const Size(48, 48),
-                  shape: const CircleBorder(),
                 ),
               ),
             ],

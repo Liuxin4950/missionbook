@@ -1,4 +1,5 @@
 import '../../widgets/app_notice.dart';
+import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../domain/entities/record_entities.dart';
 import '../../../application/errors/user_error_message.dart';
@@ -344,15 +345,20 @@ class _SwipeRecordState extends State<_SwipeRecord> {
                   excluding: _offset == 0,
                   child: TextButton(
                     onPressed: widget.onDelete,
-                    style: TextButton.styleFrom(
-                      backgroundColor: Theme.of(
-                        context,
-                      ).colorScheme.errorContainer,
-                      padding: EdgeInsets.zero,
+                    style: AppTheme.textActionStyle(
+                      foregroundColor: context.appColors.error,
+                      backgroundColor: context.appColors.errorSoft,
                     ),
-                    child: const Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [Icon(Icons.delete_outline), Text('删除')],
+                    child: const FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.delete_outline, size: AppMetrics.iconMd),
+                          SizedBox(height: AppMetrics.spaceXs),
+                          Text('删除'),
+                        ],
+                      ),
                     ),
                   ),
                 ),
@@ -413,18 +419,15 @@ class _RecordTile extends StatelessWidget {
               ),
               const SizedBox(width: AppMetrics.spaceSm),
               Expanded(child: Text(date, style: text.bodySmall)),
-              PopupMenuButton<String>(
-                popUpAnimationStyle: AppMotion.overlayStyle(context),
+              AppMenuButton<String>(
                 tooltip: '记录操作',
                 onSelected: (_) => onDelete(),
                 itemBuilder: (_) => [
-                  const PopupMenuItem(
+                  const AppMenuItem(
                     value: 'delete',
-                    child: AppMenuLabel(
-                      label: '删除记录',
-                      icon: Icons.delete_outline_rounded,
-                      destructive: true,
-                    ),
+                    label: '删除记录',
+                    icon: Icons.delete_outline_rounded,
+                    destructive: true,
                   ),
                 ],
                 icon: const Icon(Icons.more_horiz, size: AppMetrics.iconMd),

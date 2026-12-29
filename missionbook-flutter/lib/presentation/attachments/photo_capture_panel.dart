@@ -408,30 +408,21 @@ class _PhotoCapturePanelState extends State<PhotoCapturePanel>
   }) => Semantics(
     button: true,
     label: tooltip,
-    child: SizedBox(
-      width: AppMetrics.touchTargetMin,
-      height: AppMetrics.touchTargetMin,
-      child: IconButton(
-        tooltip: tooltip,
-        onPressed: onPressed,
-        style: AppTheme.surfaceIconButtonStyle(
-          context,
-          overlayTint: context.appColors.onMedia,
-          fixedSize: const Size(
-            AppMetrics.touchTargetMin,
-            AppMetrics.touchTargetMin,
-          ),
-          foregroundColor: context.appColors.onMedia,
-          disabledForegroundColor: context.appColors.onMedia.withValues(
-            alpha: .42,
-          ),
-          backgroundColor: context.appColors.mediaBackground.withValues(
-            alpha: .28,
-          ),
-          shape: const CircleBorder(),
+    child: IconButton(
+      tooltip: tooltip,
+      onPressed: onPressed,
+      style: AppTheme.surfaceIconButtonStyle(
+        context,
+        overlayTint: context.appColors.onMedia,
+        foregroundColor: context.appColors.onMedia,
+        disabledForegroundColor: context.appColors.onMedia.withValues(
+          alpha: .42,
         ),
-        icon: Icon(icon, size: AppMetrics.iconMd),
+        backgroundColor: context.appColors.mediaBackground.withValues(
+          alpha: .28,
+        ),
       ),
+      icon: Icon(icon),
     ),
   );
 
@@ -465,7 +456,7 @@ class _PhotoCapturePanelState extends State<PhotoCapturePanel>
                   overlayTint: hasCapture
                       ? context.appColors.onPrimary
                       : context.appColors.onMedia,
-                  fixedSize: const Size(68, 68),
+                  diameter: 68,
                   backgroundColor: hasCapture
                       ? context.appColors.primary
                       : Colors.transparent,
@@ -478,8 +469,6 @@ class _PhotoCapturePanelState extends State<PhotoCapturePanel>
                   disabledForegroundColor: context.appColors.primary.withValues(
                     alpha: .55,
                   ),
-                  shape: const CircleBorder(),
-                  padding: EdgeInsets.zero,
                 ),
                 icon: hasCapture
                     ? const Icon(Icons.check_rounded, size: AppMetrics.iconLg)
@@ -567,16 +556,11 @@ class _PhotoCapturePanelState extends State<PhotoCapturePanel>
                     style: AppTheme.surfaceIconButtonStyle(
                       context,
                       overlayTint: context.appColors.onMedia,
-                      fixedSize: const Size(
-                        AppMetrics.touchTargetMin,
-                        AppMetrics.touchTargetMin,
-                      ),
                       backgroundColor: context.appColors.mediaBackground
                           .withValues(alpha: .38),
                       foregroundColor: context.appColors.onMedia,
                       disabledForegroundColor: context.appColors.onMedia
                           .withValues(alpha: .4),
-                      shape: const CircleBorder(),
                     ),
                     icon: const Icon(Icons.arrow_back),
                   ),
@@ -648,7 +632,7 @@ class _PhotoCapturePanelState extends State<PhotoCapturePanel>
                     child: Center(
                       child: TextButton(
                         onPressed: _start,
-                        style: TextButton.styleFrom(
+                        style: AppTheme.textActionStyle(
                           foregroundColor: context.appColors.onMedia,
                           backgroundColor: context.appColors.mediaBackground
                               .withValues(alpha: .38),

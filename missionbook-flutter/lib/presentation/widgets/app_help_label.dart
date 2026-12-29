@@ -63,23 +63,29 @@ class _AppHelpLabelState extends State<AppHelpLabel> {
           showDuration: const Duration(seconds: 10),
           child: IconButton(
             key: ValueKey('help-${widget.label}'),
-            icon: const Icon(Icons.help_outline_rounded),
-            iconSize: AppMetrics.iconSm,
-            color: widget.enabled ? colors.textSecondary : colors.onDisabled,
-            padding: EdgeInsets.zero,
-            constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
-            style: IconButton.styleFrom(
-              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            ).copyWith(
-              foregroundBuilder: (context, states, child) =>
-                  AppTheme.compactIconButtonFeedback(
-                    context,
-                    states,
-                    child,
-                    tint: colors.primary,
-                    diameter: 28,
-                  ),
+            icon: Icon(
+              Icons.help_outline_rounded,
+              color: widget.enabled ? colors.textSecondary : colors.onDisabled,
             ),
+            iconSize: AppMetrics.iconSm,
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(
+              minWidth: AppMetrics.inlineHelpSize,
+              minHeight: AppMetrics.inlineHelpSize,
+            ),
+            style:
+                IconButton.styleFrom(
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ).copyWith(
+                  foregroundBuilder: (context, states, child) =>
+                      AppTheme.compactIconButtonFeedback(
+                        context,
+                        states,
+                        child,
+                        tint: colors.primary,
+                        diameter: AppMetrics.inlineHelpSize,
+                      ),
+                ),
             onPressed: () => _tooltip.currentState?.ensureTooltipVisible(),
           ),
         ),

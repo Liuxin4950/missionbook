@@ -8,6 +8,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:mission_book/application/cloud/release_check.dart';
 import 'package:mission_book/application/settings/device_settings_ports.dart';
+import 'package:mission_book/core/theme/app_theme.dart';
 import 'package:mission_book/data/cloud/missionbook_api.dart';
 import 'package:mission_book/data/cloud/release_store_native.dart';
 import 'package:mission_book/presentation/me/release_dialog.dart';
@@ -116,7 +117,9 @@ void main() {
   testWidgets('强制更新展示说明并阻止返回和忽略', (tester) async {
     final service = manager(mandatory: true);
     final release = await service.startup(_Device());
-    await tester.pumpWidget(const MaterialApp(home: Scaffold()));
+    await tester.pumpWidget(
+      MaterialApp(theme: AppTheme.light, home: const Scaffold()),
+    );
     unawaited(
       showReleaseDialog(
         tester.element(find.byType(Scaffold)),
@@ -136,6 +139,7 @@ void main() {
   testWidgets('日志展示历史版本、当前构建和缺失说明', (tester) async {
     await tester.pumpWidget(
       MaterialApp(
+        theme: AppTheme.dark,
         home: ReleaseHistoryDialog(source: manager(), device: _Device()),
       ),
     );

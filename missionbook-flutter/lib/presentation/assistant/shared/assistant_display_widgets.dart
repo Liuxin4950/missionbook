@@ -652,11 +652,11 @@ class AssistantVoiceActions extends StatelessWidget {
   final Key? finishKey;
 
   ButtonStyle _actionStyle(BuildContext context) => ButtonStyle(
-    minimumSize: const WidgetStatePropertyAll(Size(0, 36)),
-    padding: const WidgetStatePropertyAll(
-      EdgeInsets.symmetric(horizontal: AppMetrics.spaceMd),
+    minimumSize: const WidgetStatePropertyAll(
+      Size(0, AppMetrics.controlSurfaceMinHeight),
     ),
-    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+    padding: const WidgetStatePropertyAll(AppMetrics.textButtonPadding),
+    tapTargetSize: MaterialTapTargetSize.padded,
     textStyle: WidgetStatePropertyAll(Theme.of(context).textTheme.labelLarge),
     iconSize: const WidgetStatePropertyAll(AppMetrics.iconSm),
     shape: WidgetStatePropertyAll(
@@ -728,12 +728,6 @@ class AssistantVoiceErrorNotice extends StatelessWidget {
           if (onOpenSettings != null)
             TextButton.icon(
               key: settingsKey,
-              style: TextButton.styleFrom(
-                visualDensity: VisualDensity.compact,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: AppMetrics.spaceSm,
-                ),
-              ),
               onPressed: onOpenSettings,
               icon: Icon(
                 opensDownload

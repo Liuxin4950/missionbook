@@ -1,8 +1,6 @@
 part of 'windows_assistant_overlay.dart';
 
 class _WindowsOverlayChat extends StatelessWidget {
-  static const _toolbarVisualSize = 36.0;
-
   const _WindowsOverlayChat({required this.host});
 
   final _WindowsOverlayState host;
@@ -993,8 +991,8 @@ class _WindowsOverlayChat extends StatelessWidget {
               alignment: Alignment.center,
               children: [
                 Container(
-                  width: _toolbarVisualSize,
-                  height: _toolbarVisualSize,
+                  width: AppMetrics.iconButtonSurface,
+                  height: AppMetrics.iconButtonSurface,
                   decoration: BoxDecoration(
                     color: background,
                     shape: BoxShape.circle,

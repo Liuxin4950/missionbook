@@ -4,6 +4,7 @@ import '../../widgets/app_inputs.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../../domain/entities/mission_entities.dart';
+import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/app_tokens.dart';
 
 /// 日期、时长和时间安排；只管理日历展开，排期草稿仍由页面保存。
@@ -242,21 +243,19 @@ class _MissionScheduleFieldsState extends State<MissionScheduleFields> {
                 widget.onTimePolicyChanged(policy);
               }
             : null,
-        style: TextButton.styleFrom(
-          backgroundColor: selected
-              ? colors.secondaryContainer
-              : colors.primaryContainer,
-          foregroundColor: colors.onSurface,
-          disabledForegroundColor: colors.onSurfaceVariant,
-          minimumSize: const Size(72, 48),
-          padding: const EdgeInsets.symmetric(
-            horizontal: AppMetrics.spaceLg,
-            vertical: AppMetrics.spaceMd,
-          ),
-          shape: const StadiumBorder(),
-          textStyle: Theme.of(context).textTheme.labelMedium,
-          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-        ),
+        style:
+            AppTheme.textActionStyle(
+              backgroundColor: selected
+                  ? colors.secondaryContainer
+                  : colors.primaryContainer,
+              foregroundColor: colors.onSurface,
+              disabledForegroundColor: colors.onSurfaceVariant,
+            ).copyWith(
+              minimumSize: const WidgetStatePropertyAll(
+                Size(72, AppMetrics.controlSurfaceMinHeight),
+              ),
+              shape: const WidgetStatePropertyAll(StadiumBorder()),
+            ),
         child: Text(label),
       ),
     );

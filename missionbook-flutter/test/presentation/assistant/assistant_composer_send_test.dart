@@ -608,7 +608,7 @@ void main() {
         ),
       );
       expect(tester.getSize(button).height, 48);
-      expect(tester.getSize(surface).height, 30);
+      expect(tester.getSize(surface).height, AppMetrics.iconButtonFeedback);
       await mouse.moveTo(tester.getCenter(button));
       await tester.pumpAndSettle();
       final color =
@@ -631,6 +631,16 @@ void main() {
 
     await tester.tap(menu);
     await tester.pumpAndSettle();
+    Rect option(AssistantPermissionMode mode) => tester.getRect(
+      find.descendant(
+        of: find.byKey(ValueKey('assistant-permission-${mode.name}')),
+        matching: find.byType(InkWell),
+      ),
+    );
+    final selected = option(AssistantPermissionMode.relaxed);
+    final next = option(AssistantPermissionMode.full);
+    expect(selected.height, greaterThanOrEqualTo(AppMetrics.touchTargetMin));
+    expect(next.top - selected.bottom, AppMetrics.spaceXs);
     await tester.tap(find.byKey(const ValueKey('assistant-permission-full')));
     await tester.pumpAndSettle();
     expect(assistant.permissionMode, AssistantPermissionMode.full);

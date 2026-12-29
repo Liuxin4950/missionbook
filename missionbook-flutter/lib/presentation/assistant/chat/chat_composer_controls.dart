@@ -15,7 +15,9 @@ ButtonStyle chatComposerToolStyle(
 }) {
   final colors = context.appColors;
   final tint = feedback ?? colors.primary;
-  final diameter = send ? 36.0 : 30.0;
+  final diameter = send
+      ? AppMetrics.iconButtonSurface
+      : AppMetrics.iconButtonFeedback;
   return IconButton.styleFrom(
     minimumSize: const Size.square(AppMetrics.touchTargetMin),
     padding: EdgeInsets.zero,
@@ -35,7 +37,7 @@ ButtonStyle chatComposerToolStyle(
           child,
           tint: tint,
           diameter: diameter,
-          horizontalPadding: labeled ? 9 : 0,
+          horizontalPadding: labeled ? AppMetrics.spaceSm : 0,
           baseColor: active ? colors.primarySoft : null,
         ),
   );
@@ -135,7 +137,7 @@ class ChatComposerMenu<T> extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   icon,
-                  const SizedBox(width: 4),
+                  const SizedBox(width: AppMetrics.spaceXs),
                   Flexible(
                     child: Text(
                       caption,
@@ -191,15 +193,14 @@ class ChatComposerOption extends StatelessWidget {
   final Widget child;
 
   @override
-  Widget build(BuildContext context) => AppInteractiveSurface(
-    selected: selected,
-    enabled: enabled,
-    minHeight: AppMetrics.touchTargetMin,
-    padding: const EdgeInsets.symmetric(
-      horizontal: AppMetrics.rowHorizontalInset,
-      vertical: AppMetrics.spaceXs,
+  Widget build(BuildContext context) => Padding(
+    padding: AppMetrics.menuItemMargin,
+    child: AppInteractiveSurface(
+      selected: selected,
+      enabled: enabled,
+      showHoverWhenSelected: false,
+      onTap: onTap,
+      child: child,
     ),
-    onTap: onTap,
-    child: child,
   );
 }

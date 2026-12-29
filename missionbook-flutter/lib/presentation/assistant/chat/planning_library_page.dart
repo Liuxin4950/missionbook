@@ -15,6 +15,7 @@ import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
 import '../../widgets/app_expansion.dart';
 import '../../widgets/app_inputs.dart';
+import '../../widgets/app_menu.dart';
 import '../../widgets/app_sheets.dart';
 import '../../widgets/app_top_bar.dart';
 import '../../widgets/desktop_drop_overlay.dart';
@@ -608,10 +609,9 @@ class _PlanningLibraryWorkspaceState extends State<PlanningLibraryWorkspace> {
             ).textTheme.bodySmall?.copyWith(color: appColors.textSecondary),
           ),
         ),
-        PopupMenuButton<String>(
+        AppMenuButton<String>(
           key: const Key('library-sort-menu'),
           tooltip: '排序方式',
-          initialValue: _sort,
           onSelected: (value) {
             if (_sort == value) return;
             setState(() => _sort = value);
@@ -619,34 +619,29 @@ class _PlanningLibraryWorkspaceState extends State<PlanningLibraryWorkspace> {
           },
           itemBuilder: (_) => [
             for (final entry in sortLabels.entries)
-              PopupMenuItem<String>(
+              AppMenuItem<String>(
                 key: Key('library-sort-${entry.key}'),
                 value: entry.key,
-                child: Text(entry.value),
+                selected: _sort == entry.key,
+                label: entry.value,
               ),
           ],
-          child: Padding(
-            padding: const EdgeInsets.symmetric(
-              horizontal: AppMetrics.spaceSm,
-              vertical: AppMetrics.spaceXs,
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  Icons.sort_rounded,
-                  size: AppMetrics.iconSm,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                Icons.sort_rounded,
+                size: AppMetrics.iconSm,
+                color: appColors.textSecondary,
+              ),
+              const SizedBox(width: AppMetrics.spaceXs),
+              Text(
+                sortLabels[_sort] ?? '最近更新',
+                style: Theme.of(context).textTheme.labelMedium?.copyWith(
                   color: appColors.textSecondary,
                 ),
-                const SizedBox(width: AppMetrics.spaceXs),
-                Text(
-                  sortLabels[_sort] ?? '最近更新',
-                  style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                    color: appColors.textSecondary,
-                  ),
-                ),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
       ],

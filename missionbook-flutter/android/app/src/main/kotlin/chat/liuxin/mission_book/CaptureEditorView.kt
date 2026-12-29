@@ -1,14 +1,11 @@
 package chat.liuxin.mission_book
 
 import android.content.Context
-import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.Canvas
-import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
-import android.graphics.drawable.RippleDrawable
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -128,16 +125,16 @@ internal class CaptureSelectionView(context: Context, private val image: Bitmap)
     }
     private fun changed() { invalidate(); onSelectionChanged?.invoke() }
     override fun onDraw(canvas: Canvas) {
-        canvas.drawBitmap(image, null, Rect(0, 0, width, height), paint.apply { color = Color.WHITE; style = Paint.Style.FILL })
+        canvas.drawBitmap(image, null, Rect(0, 0, width, height), paint.apply { color = AssistantNativeTheme.onMedia; style = Paint.Style.FILL })
         val b = selection.box
-        paint.color = 0x660E1B14
+        paint.color = AssistantNativeTheme.selectionScrim
         if (b == null) canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
         else {
             canvas.drawRect(0f, 0f, width.toFloat(), b.top, paint)
             canvas.drawRect(0f, b.top, b.left, b.bottom, paint)
             canvas.drawRect(b.right, b.top, width.toFloat(), b.bottom, paint)
             canvas.drawRect(0f, b.bottom, width.toFloat(), height.toFloat(), paint)
-            paint.color = 0xFF78AC8B.toInt()
+            paint.color = AssistantNativeTheme.selectionOutline
             paint.style = Paint.Style.STROKE
             paint.strokeWidth = 2 * density
             canvas.drawRect(RectF(b.left, b.top, b.right, b.bottom), paint)
@@ -172,7 +169,7 @@ internal class CaptureSelectionView(context: Context, private val image: Bitmap)
 
 /**
  * 顶部单行工具栏；窄屏 / 大字号可横向滚动，不挤压截图画布。
- * 画布保持黑色媒体画布，控制条使用暖白 + 森林绿语义 token。
+ * 选区绘制在原图上，控制条沿用悬浮面板的主题和操作尺寸。
  */
 internal class CaptureEditorView(
     context: Context,
@@ -184,18 +181,10 @@ internal class CaptureEditorView(
     private val canvas = CaptureSelectionView(context, image)
     init {
         addView(canvas, LayoutParams(-1, -1))
+        val p = AssistantNativeTheme.palette(context)
         val toolbar = LinearLayout(context).apply {
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(AssistantNativeTheme.spaceXs), dp(AssistantNativeTheme.spaceXs),
-                dp(AssistantNativeTheme.spaceXs), dp(AssistantNativeTheme.spaceXs))
-            background = AssistantNativeTheme.surface(
-                context,
-                AssistantNativeTheme.cardSurface,
-                AssistantNativeTheme.radiusLg,
-                AssistantNativeTheme.hairline,
-                1f,
-            )
-            elevation = dp(3).toFloat()
+            AssistantNativeTheme.styleOverlayPanel(this, p, toolbar = true)
         }
         val scroll = HorizontalScrollView(context).apply {
             isHorizontalScrollBarEnabled = false
@@ -216,77 +205,40 @@ internal class CaptureEditorView(
             scroll.layoutParams = barParams
             insets
         }
-        fun tool(label: String, action: () -> Unit): TextView {
-            return TextView(context).apply {
-                text = label
-                setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, AssistantNativeTheme.textBody)
-                setTextColor(actionColors())
-                gravity = Gravity.CENTER
-                minWidth = dp(AssistantNativeTheme.minTouchDp)
-                minimumHeight = dp(AssistantNativeTheme.minTouchDp)
-                setPadding(dp(AssistantNativeTheme.spaceMd), 0, dp(AssistantNativeTheme.spaceMd), 0)
-                isFocusable = true
-                contentDescription = label
-                background = RippleDrawable(
-                    ColorStateList.valueOf(AssistantNativeTheme.ripple),
-                    AssistantNativeTheme.surface(context, Color.TRANSPARENT, AssistantNativeTheme.radiusMd),
-                    null,
-                )
-                setOnClickListener { action() }
-                toolbar.addView(this, LinearLayout.LayoutParams(-2, -2))
-            }
+        val full = AssistantOverlayAction(context, p, "全屏") { canvas.selectFull() }
+        val done = AssistantOverlayAction(context, p, "完成", tint = p.onPrimary, fill = p.primary) {
+            canvas.crop()?.let(onConfirm)
         }
-        lateinit var full: TextView
-        fun syncToolbarState() {
-            val isFull = canvas.selection.isFull
-            full.isSelected = isFull
-            full.setTextColor(if (isFull) AssistantNativeTheme.primary else AssistantNativeTheme.textSecondary)
-            full.paint.isFakeBoldText = isFull
-            full.invalidate()
-        }
-        full = tool("全屏") {
-            canvas.selectFull()
-            syncToolbarState()
-        }
-        val done = tool("完成") { canvas.crop()?.let(onConfirm) }
-        tool("×") { onCancel() }.contentDescription = "取消截图"
+        toolbar.addView(full)
+        toolbar.addView(done)
+        toolbar.addView(AssistantNativeTheme.panelIcon(context, R.drawable.assistant_back,
+            "取消选区，返回截图工具栏", p, action = onCancel))
         val hint = TextView(context).apply {
-            text = "点完成即全屏 · 拖动可框选"
-            setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, AssistantNativeTheme.textMetadata)
+            AssistantNativeTheme.text(this, AssistantNativeTheme.overlayText, AssistantNativeTheme.onMedia)
             gravity = Gravity.CENTER
-            setTextColor(AssistantNativeTheme.onMedia)
-            setShadowLayer(dp(2).toFloat(), 0f, 0f, AssistantNativeTheme.shadow)
+            setShadowLayer(dp(2).toFloat(), 0f, 0f, p.shadow)
             importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
         }
         addView(hint, LayoutParams(-1, -2, Gravity.BOTTOM).apply { bottomMargin = dp(56) })
+        done.isEnabled = false
         canvas.onSelectionChanged = {
             done.isEnabled = canvas.crop() != null
-            done.setTextColor(if (done.isEnabled) AssistantNativeTheme.primary else AssistantNativeTheme.onDisabled)
-            done.alpha = 1f
-            syncToolbarState()
+            val isFull = canvas.selection.isFull
+            if (isFull != full.isSelected) {
+                full.isSelected = isFull
+                full.setAppearance(0, if (isFull) p.primary else p.textPrimary,
+                    if (isFull) p.primarySoft else p.cardSurface)
+            }
+            val help = when {
+                isFull -> "拖动框选，或直接完成全屏截图"
+                done.isEnabled -> "拖动选区移动，拖动四角调整大小"
+                else -> "拖动框选截图区域"
+            }
+            if (hint.text != help) hint.text = help
         }
-        done.isEnabled = false
-        done.setTextColor(AssistantNativeTheme.onDisabled)
-        syncToolbarState()
         isFocusableInTouchMode = true
         requestFocus()
     }
-
-    /** 截图工具动作的按压/焦点/禁用状态色。 */
-    private fun actionColors(): ColorStateList = ColorStateList(
-        arrayOf(
-            intArrayOf(android.R.attr.state_enabled, android.R.attr.state_pressed),
-            intArrayOf(android.R.attr.state_enabled, android.R.attr.state_focused),
-            intArrayOf(-android.R.attr.state_enabled),
-            intArrayOf(),
-        ),
-        intArrayOf(
-            AssistantNativeTheme.primaryPressed,
-            AssistantNativeTheme.primaryPressed,
-            AssistantNativeTheme.onDisabled,
-            AssistantNativeTheme.primary,
-        ),
-    )
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (event.action == KeyEvent.ACTION_UP && (event.keyCode == KeyEvent.KEYCODE_BACK || event.keyCode == KeyEvent.KEYCODE_ESCAPE)) {

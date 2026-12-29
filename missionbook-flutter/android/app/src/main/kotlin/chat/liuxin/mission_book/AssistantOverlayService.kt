@@ -1,6 +1,7 @@
 package chat.liuxin.mission_book
 
 import android.app.Notification
+import chat.liuxin.mission_book.AssistantNativeTheme as Theme
 import android.view.animation.PathInterpolator
 import java.io.File
 import android.app.NotificationChannel
@@ -112,7 +113,13 @@ class AssistantOverlayService : Service() {
     private var pendingBadge: TextView? = null
     private var voiceStatus: OverlayVoiceStatus? = null
     private var callState: Map<*, *>? = null
+    private val callOngoing get() = isOngoingCall((callState?.get("phase") as? String)?.lowercase())
     private var menu: View? = null
+        set(value) {
+            if (field === value) return
+            field = value
+            syncVoiceHint()
+        }
     private var menuParams: WindowManager.LayoutParams? = null
     private var closingMenu: View? = null
     private var docked = false
@@ -135,6 +142,11 @@ class AssistantOverlayService : Service() {
     private var longActive = false
     private var voiceTicket: String? = null
     private var requestBubble: AssistantOverlayRequestBubble? = null
+        set(value) {
+            if (field === value) return
+            field = value
+            syncVoiceHint()
+        }
     private var requestBubbleParams: WindowManager.LayoutParams? = null
     private var presentedRequest: Map<*, *>? = null
     private var pendingPanelAction: (() -> Unit)? = null
@@ -155,6 +167,7 @@ class AssistantOverlayService : Service() {
                 removeCaptureHint()
                 openChat()
             },
+            onReturnToCall = { if (callOngoing) openCall(resume = true) },
         )
     }
 
@@ -223,7 +236,7 @@ class AssistantOverlayService : Service() {
         AssistantWorkspaceHost.onCallState = { state -> mainHandler.post { applyCallState(state) } }
         AssistantWorkspaceHost.onError = { (menu as? AssistantOverlayPanel)?.showError(it) }
         AssistantWorkspaceHost.onUnavailable = {
-            abandonCaptureSession()
+            endCapture(null)
             voiceTicket = null
             callState = null
             applyVoiceState(null)
@@ -257,15 +270,11 @@ class AssistantOverlayService : Service() {
                 return START_NOT_STICKY
             }
             ACTION_CAPTURE_CANCEL -> {
-                if (active === this) mainHandler.post { cancelCaptureBatch(restore = true) }
+                // 系统通知是悬浮窗不可见时的兜底，显式“放弃整批”不能再依赖工具条。
+                if (active === this) mainHandler.post { cancelCaptureBatch() }
                 return START_NOT_STICKY
             }
-            ACTION_REFRESH -> {
-                if (bubble != null) {
-                    removeBubble()
-                    showBubble()
-                }
-            }
+            ACTION_REFRESH -> refreshVisibleOverlays()
             ACTION_STOP -> {
                 closeOverlay()
                 return START_NOT_STICKY
@@ -289,10 +298,10 @@ class AssistantOverlayService : Service() {
 
     private fun showBubble() {
         if (bubble != null || captureActive || !Settings.canDrawOverlays(this)) return
-        val size = dp(56)
+        val size = dp(Theme.overlayAvatar)
         val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
         val name = prefs.getString("persona_name", "书祺") ?: "书祺"
-        val p = AssistantNativeTheme.palette(overlayContext)
+        val p = Theme.palette(overlayContext)
         val label = FrameLayout(overlayContext).apply {
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
@@ -327,16 +336,13 @@ class AssistantOverlayService : Service() {
         label.addView(avatar, FrameLayout.LayoutParams(-1, -1))
         val badge = TextView(overlayContext).apply {
             gravity = Gravity.CENTER
-            setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 10f)
-            typeface = android.graphics.Typeface.DEFAULT_BOLD
-            setTextColor(android.graphics.Color.WHITE)
-            includeFontPadding = false
+            Theme.text(this, Theme.textCaption, p.cardSurface, bold = true, maxLines = 1)
             minWidth = dp(16)
             minHeight = dp(16)
             setPadding(dp(3), 0, dp(3), 0)
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(AssistantNativeTheme.error)
+                setColor(p.error)
             }
             visibility = View.GONE
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
@@ -412,7 +418,7 @@ class AssistantOverlayService : Service() {
                 MotionEvent.ACTION_UP -> {
                     if (!moved) {
                         view.performClick()
-                    } else if (!docked) {
+                    } else if (!docked && !captureActive && menu == null) {
                         val bounds = safeFrame()
                         if (OverlayEdgeGeometry.nearEdge(layout.x - bounds.left, bounds.width(), size, dp(12))) {
                             dockLeft = layout.x + size / 2 < bounds.centerX()
@@ -426,8 +432,6 @@ class AssistantOverlayService : Service() {
                             positionAttachmentIndicator()
                             bubbleHint.position()
                         }
-                        positionX = layout.x
-                        positionY = layout.y
                     }
                     positionX = layout.x
                     positionY = layout.y
@@ -450,7 +454,15 @@ class AssistantOverlayService : Service() {
             }
         }
         label.setOnClickListener {
-            if (menu == null) showMenu(layout) else removeMenu(animate = true)
+            if (captureActive) {
+                // 截图批次仍在时，轻点只收放工具栏，不打开另一个菜单或丢弃图片。
+                val tools = captureCapsule ?: return@setOnClickListener
+                if (!captureBusy) {
+                    tools.dismissConfirmation()
+                    tools.visibility = if (tools.visibility == View.VISIBLE) View.INVISIBLE else View.VISIBLE
+                    label.contentDescription = captureBallDescription(tools)
+                }
+            } else if (menu == null) showMenu(layout) else removeMenu(animate = true)
         }
         renderDock(label)
         updateAttachmentIndicator(pendingAttachmentCount)
@@ -471,8 +483,15 @@ class AssistantOverlayService : Service() {
         }
     }
 
+    private fun revealDockedBall(layout: WindowManager.LayoutParams) {
+        if (!docked) return
+        val label = bubble ?: return
+        revealBall(label, layout, safeFrame())
+        windowManager?.updateViewLayout(label, layout)
+    }
+
     private fun revealBall(label: FrameLayout, layout: WindowManager.LayoutParams, bounds: Rect) {
-        val size = dp(56)
+        val size = dp(Theme.overlayAvatar)
         docked = false
         layout.x = bounds.left + OverlayEdgeGeometry.revealedX(dockLeft, bounds.width(), size, dp(16))
         layout.y += (layout.height - size) / 2
@@ -486,7 +505,7 @@ class AssistantOverlayService : Service() {
 
     private fun renderDock(label: FrameLayout) {
         label.getChildAt(0).visibility = if (docked) View.GONE else View.VISIBLE
-        val p = AssistantNativeTheme.palette(overlayContext)
+        val p = Theme.palette(overlayContext)
         val shape = GradientDrawable().apply {
             this.shape = GradientDrawable.OVAL
             setColor(p.cardSurface)
@@ -516,23 +535,32 @@ class AssistantOverlayService : Service() {
 
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
         super.onConfigurationChanged(newConfig)
+        refreshVisibleOverlays()
+    }
+
+    /** 改主题或旋转时保留当前模式，截图期间也保留取帧/编辑时的隐藏状态。 */
+    private fun refreshVisibleOverlays() {
+        val anchor = bubble ?: return
         if (captureActive) {
-            repositionCaptureCapsule()
+            val ball = bubbleLayout() ?: return
+            ball.width = dp(Theme.overlayAvatar)
+            ball.height = ball.width
+            clampBall(ball, safeFrame())
+            renderDock(anchor)
+            windowManager?.updateViewLayout(anchor, ball)
+            val visible = captureCapsule?.visibility == View.VISIBLE
+            removeCaptureCapsule()
+            showCaptureCapsule(visible)
             return
         }
-        val shown = bubble != null
-        val reopen = menu != null
-        val panel = menu as? AssistantOverlayPanel
-        val chatting = panel?.inConversation == true
+        val previous = menu
         removeBubble()
-        if (shown) showBubble()
-        if (shown && reopen) {
-            (bubble?.layoutParams as? WindowManager.LayoutParams)?.let {
-                when {
-                    chatting -> showPanel(it)
-                    else -> showMenu(it)
-                }
-            }
+        showBubble()
+        val layout = bubbleLayout() ?: return
+        when (previous) {
+            is AssistantOverlayCallPanel -> openCall(resume = true, expanded = previous.expanded)
+            is AssistantOverlayPanel -> showPanel(layout, pendingOnly = previous.showingPendingOnly)
+            is AssistantOverlayQuickMenu -> showMenu(layout)
         }
     }
 
@@ -621,11 +649,7 @@ class AssistantOverlayService : Service() {
         if (menu != null) return
         dismissPresentedRequest()
         flushClosingMenu()
-        if (docked) {
-            val label = bubble ?: return
-            revealBall(label, bubbleLayout, safeFrame())
-            windowManager?.updateViewLayout(label, bubbleLayout)
-        }
+        revealDockedBall(bubbleLayout)
         val ball = OverlayPanelPlacement.Box(
             bubbleLayout.x,
             bubbleLayout.y,
@@ -645,7 +669,7 @@ class AssistantOverlayService : Service() {
             placement,
             menuMotionDuration(),
             onText = ::openChat,
-            onCall = ::openCall,
+            onCall = { openCall() },
             onCapture = { beginCaptureSession(CaptureOrigin.QuickActions) },
             onOpen = { openAssistant() },
             onUsage = ::toggleUsage,
@@ -685,20 +709,8 @@ class AssistantOverlayService : Service() {
         dismissPresentedRequest()
         if (menu != null) removeMenu()
         flushClosingMenu()
-        if (docked) {
-            val label = bubble ?: return
-            revealBall(label, bubbleLayout, safeFrame())
-            windowManager?.updateViewLayout(label, bubbleLayout)
-        }
-        val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            windowType,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
-            PixelFormat.TRANSLUCENT,
-        ).apply {
-            useScreenCoordinates(this)
-        }
+        revealDockedBall(bubbleLayout)
+        val params = companionWindowParams()
         var panelRef: AssistantOverlayPanel? = null
         val panel = AssistantOverlayPanel(
             overlayContext,
@@ -849,6 +861,7 @@ class AssistantOverlayService : Service() {
     private fun applyCallState(state: Map<*, *>?) {
         val previous = callState
         callState = state
+        syncVoiceHint()
         if (state == null) return
         val phase = (state["phase"] as? String)?.lowercase()
         val previousPhase = (previous?.get("phase") as? String)?.lowercase()
@@ -861,9 +874,11 @@ class AssistantOverlayService : Service() {
         (menu as? AssistantOverlayCallPanel)?.render(state)
     }
 
-    private fun openCall() {
+    private fun openCall(resume: Boolean = false, expanded: Boolean = false) {
         val ball = bubble?.layoutParams as? WindowManager.LayoutParams ?: return
         removeMenu()
+        flushClosingMenu()
+        revealDockedBall(ball)
         val panel = AssistantOverlayCallPanel(
             overlayContext,
             onMute = { muted ->
@@ -878,37 +893,24 @@ class AssistantOverlayService : Service() {
                 AssistantWorkspaceHost.call("callStopReply", failure = { showCallError(it) })
             },
             onHangUp = {
+                val owner = menu
                 AssistantWorkspaceHost.call("callHangup", failure = { showCallError(it) }) {
-                    removeMenu()
+                    if (menu === owner) removeMenu()
                 }
             },
             onResize = { menu?.post { repositionCallPanel() } },
-            onDismiss = { removeMenu() },
+            onDismiss = { removeMenu(animate = true) },
         )
-        val frame = safeFrame().apply { inset(dp(8), dp(8)) }
-        val slot = OverlayPanelPlacement.choose(
-            OverlayPanelPlacement.Box(frame.left, frame.top, frame.right, frame.bottom),
-            OverlayPanelPlacement.Box(ball.x, ball.y, ball.x + ball.width, ball.y + ball.height),
-            dp(AssistantNativeTheme.overlayCallPanelWidth), dp(240), dp(10),
-        ) ?: return
-        panel.availableHeight = slot.height
-        val params = WindowManager.LayoutParams(
-            slot.width, WindowManager.LayoutParams.WRAP_CONTENT, windowType,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
-            PixelFormat.TRANSLUCENT,
-        ).apply {
-            useScreenCoordinates(this)
-            x = slot.x
-            y = slot.y(dp(180))
-        }
+        if (resume || callOngoing) callState?.let { panel.render(it) }
+        if (expanded) panel.showHistory(true)
+        val params = companionWindowParams()
         try {
+            if (!placePanel(panel, params, ball)) return
             windowManager?.addView(panel, params)
             menu = panel
             menuParams = params
-            callState?.let { panel.render(it) }
-            panel.post { repositionCallPanel() }
-            val phase = (callState?.get("phase") as? String)?.lowercase()
-            if (phase == null || phase in setOf("idle", "ended", "error", "failed")) {
+            animatePanelIn(panel)
+            if (!resume && !callOngoing) {
                 startActivity(Intent(this, AssistantVoiceCallStartActivity::class.java)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             }
@@ -918,26 +920,19 @@ class AssistantOverlayService : Service() {
     }
 
     private fun showCallError(message: String) {
-        applyCallState(mapOf("phase" to "error", "error" to message))
+        // 切换听筒、静音等操作失败不代表通话已结束，仍保留返回和挂断入口。
+        val current = callState
+        if (current != null && callOngoing) {
+            val panel = menu as? AssistantOverlayCallPanel
+            if (panel != null) panel.render(current, actionError = message)
+            else Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+        } else {
+            applyCallState(mapOf("phase" to "error", "error" to message))
+        }
     }
 
     private fun repositionCallPanel() {
-        val panel = menu as? AssistantOverlayCallPanel ?: return
-        val params = menuParams ?: return
-        val ball = bubble?.layoutParams as? WindowManager.LayoutParams ?: return
-        val frame = safeFrame().apply { inset(dp(8), dp(8)) }
-        val slot = OverlayPanelPlacement.choose(
-            OverlayPanelPlacement.Box(frame.left, frame.top, frame.right, frame.bottom),
-            OverlayPanelPlacement.Box(ball.x, ball.y, ball.x + ball.width, ball.y + ball.height),
-            dp(AssistantNativeTheme.overlayCallPanelWidth), dp(240), dp(10),
-        ) ?: return
-        panel.availableHeight = slot.height
-        panel.measure(View.MeasureSpec.makeMeasureSpec(slot.width, View.MeasureSpec.EXACTLY),
-            View.MeasureSpec.makeMeasureSpec(slot.height, View.MeasureSpec.AT_MOST))
-        params.width = slot.width
-        params.x = slot.x
-        params.y = slot.y(panel.measuredHeight)
-        runCatching { windowManager?.updateViewLayout(panel, params) }
+        if (menu is AssistantOverlayCallPanel) bubbleLayout()?.let(::repositionOpenPanel)
     }
 
     /**
@@ -1004,7 +999,7 @@ class AssistantOverlayService : Service() {
     /** 悬浮球旁的资源点代表当前草稿中仍未发送的附件数量。 */
     private fun updateAttachmentIndicator(count: Int) {
         pendingAttachmentCount = count.coerceAtLeast(0)
-        if (pendingAttachmentCount <= 0 || bubble == null) {
+        if (captureActive || pendingAttachmentCount <= 0 || bubble == null) {
             removeAttachmentIndicator()
             return
         }
@@ -1030,16 +1025,16 @@ class AssistantOverlayService : Service() {
     }
 
     private fun createAttachmentIndicator(): LinearLayout {
-        val p = AssistantNativeTheme.palette(overlayContext)
+        val p = Theme.palette(overlayContext)
         val indicator = LinearLayout(overlayContext).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
             isClickable = true
             isFocusable = true
-            background = AssistantNativeTheme.clickableSurface(
+            background = Theme.clickableSurface(
                 overlayContext,
                 p.primarySoft,
-                AssistantNativeTheme.radiusXxl,
+                Theme.radiusXxl,
             )
             elevation = dp(3).toFloat()
             setPadding(dp(5), 0, dp(5), 0)
@@ -1051,10 +1046,7 @@ class AssistantOverlayService : Service() {
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }, LinearLayout.LayoutParams(dp(15), dp(15)))
         indicator.addView(TextView(overlayContext).apply {
-            setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 11f)
-            setTextColor(p.primary)
-            typeface = android.graphics.Typeface.DEFAULT_BOLD
-            includeFontPadding = false
+            Theme.text(this, Theme.textCaption, p.primary, bold = true, maxLines = 1)
             gravity = Gravity.CENTER
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(2) })
@@ -1148,18 +1140,17 @@ class AssistantOverlayService : Service() {
             longReset()
             captureGeneration++
             captureBusy = false
-            removeBubble()
+            // 保留球及其窗口坐标。只收起聊天、快捷菜单和提示等与截图无关的表面。
+            clearCompanions()
+            scheduleFeedbackUpdate()
+            updatePendingBadge(pendingCount)
+            bubbleLayout()?.let(::revealDockedBall)
             showCaptureCapsule()
         }
     }
 
-    private fun showCaptureCapsule() {
-        if (captureTicket == null) return
-        val existing = captureCapsule
-        if (existing != null && existing.isAttachedToWindow) {
-            updateCaptureCapsule()
-            return
-        }
+    private fun showCaptureCapsule(visible: Boolean = true) {
+        if (!captureActive) return
         val view = AssistantCaptureCapsuleView(
             overlayContext,
             onCapture = { requestScreenshot(CaptureMode.Single) },
@@ -1168,88 +1159,36 @@ class AssistantOverlayService : Service() {
             onPreview = { openCapturePreview() },
             onUndo = { undoLastCapture() },
             onDone = { finishCaptureBatch() },
-            onCancel = { cancelCaptureBatch(restore = true) },
+            onCancel = { cancelCaptureBatch() },
             onJoinNext = { if (longActive && !captureBusy) requestScreenshot(CaptureMode.LongNext) },
             onLongUndo = { undoLongFrame() },
             onLongDone = { finishLongCapture() },
             onLongCancel = { cancelLongCapture() },
         )
-        val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            windowType,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-            PixelFormat.TRANSLUCENT,
-        ).apply { useScreenCoordinates(this) }
-        view.measure(
-            View.MeasureSpec.makeMeasureSpec(dp(360), View.MeasureSpec.AT_MOST),
-            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
-        )
-        val frame = safeFrame().apply { inset(dp(8), dp(8)) }
-        val width = view.measuredWidth.coerceAtLeast(dp(200))
-        val height = view.measuredHeight.coerceAtLeast(dp(76))
-        val startX = if (positionX >= 0) positionX else frame.right - width - dp(12)
-        val startY = if (positionY >= 0) positionY else frame.top + frame.height() / 3
-        params.x = startX.coerceIn(frame.left, maxOf(frame.left, frame.right - width))
-        params.y = startY.coerceIn(frame.top, maxOf(frame.top, frame.bottom - height))
-        var downX = 0f
-        var downY = 0f
-        var originX = 0
-        var originY = 0
-        view.setDragTouchListener { _, event ->
-            val layout = captureCapsuleParams ?: params
-            when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    downX = event.rawX
-                    downY = event.rawY
-                    originX = layout.x
-                    originY = layout.y
-                    true
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    val bounds = safeFrame().apply { inset(dp(8), dp(8)) }
-                    val capsule = captureCapsule ?: return@setDragTouchListener true
-                    val w = if (layout.width > 0) layout.width else capsule.width
-                    val h = if (layout.height > 0) layout.height else capsule.height
-                    layout.x = (originX + (event.rawX - downX).toInt())
-                        .coerceIn(bounds.left, maxOf(bounds.left, bounds.right - w))
-                    layout.y = (originY + (event.rawY - downY).toInt())
-                        .coerceIn(bounds.top, maxOf(bounds.top, bounds.bottom - h))
-                    runCatching { windowManager?.updateViewLayout(capsule, layout) }
-                    true
-                }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    // 可拖动、可贴边：靠近左右边界时吸附到安全边。
-                    val capsule = captureCapsule
-                    if (capsule != null) {
-                        val bounds = safeFrame().apply { inset(dp(8), dp(8)) }
-                        val w = if (layout.width > 0) layout.width else capsule.width
-                        val margin = dp(18)
-                        if (layout.x - bounds.left <= margin) {
-                            layout.x = bounds.left
-                        } else if (bounds.right - (layout.x + w) <= margin) {
-                            layout.x = bounds.right - w
-                        }
-                        runCatching { windowManager?.updateViewLayout(capsule, layout) }
-                    }
-                    true
-                }
-                else -> false
-            }
-        }
+        val params = companionWindowParams()
+        view.visibility = if (visible) View.VISIBLE else View.INVISIBLE
         try {
-            windowManager?.addView(view, params)
+            val ball = checkNotNull(bubbleLayout())
+            check(placePanel(view, params, ball)) { "没有可用的截图工具栏区域" }
+            requireNotNull(windowManager).addView(view, params)
             captureCapsule = view
             captureCapsuleParams = params
+            bubble?.contentDescription = captureBallDescription(view)
             updateCaptureCapsule()
+            view.addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
+                if (bottom - top != oldBottom - oldTop && captureCapsule === view) {
+                    bubbleLayout()?.let(::repositionOpenPanel)
+                }
+            }
         } catch (error: Exception) {
             Log.e(TAG, "无法显示截图工具栏", error)
             Toast.makeText(this, "无法显示截图工具栏", Toast.LENGTH_SHORT).show()
-            cancelCaptureBatch(restore = true)
+            endCapture(CaptureOutcome.Failed)
         }
     }
+
+    private fun captureBallDescription(toolbar: View) =
+        if (toolbar.visibility == View.VISIBLE) "收起截图工具栏，拖动可移动" else "展开截图工具栏，拖动可移动"
 
     private fun updateCaptureCapsule() {
         val view = captureCapsule ?: return
@@ -1269,20 +1208,13 @@ class AssistantOverlayService : Service() {
         }
     }
 
-    private fun setCapsuleVisible(visible: Boolean) {
-        captureCapsule?.visibility = if (visible) View.VISIBLE else View.INVISIBLE
-    }
-
-    private fun repositionCaptureCapsule() {
-        val view = captureCapsule ?: return
-        val params = captureCapsuleParams ?: return
-        if (!view.isAttachedToWindow) return
-        val frame = safeFrame().apply { inset(dp(8), dp(8)) }
-        val w = if (params.width > 0) params.width else view.width
-        val h = if (params.height > 0) params.height else view.height
-        params.x = params.x.coerceIn(frame.left, maxOf(frame.left, frame.right - w))
-        params.y = params.y.coerceIn(frame.top, maxOf(frame.top, frame.bottom - h))
-        runCatching { windowManager?.updateViewLayout(view, params) }
+    /** 取帧、选区及预览时一起隐去球和工具栏；普通等待、计数、撤销都保留球。 */
+    private fun setCaptureOverlaysVisible(visible: Boolean) {
+        if (!captureActive) return
+        val visibility = if (visible) View.VISIBLE else View.INVISIBLE
+        captureCapsule?.visibility = visibility
+        bubble?.visibility = visibility
+        if (visible) captureCapsule?.let { bubble?.contentDescription = captureBallDescription(it) }
     }
 
     private fun removeCaptureCapsule() {
@@ -1313,7 +1245,7 @@ class AssistantOverlayService : Service() {
             captureBusy = true
             updateCaptureCapsule()
             // 截图瞬间隐藏自身胶囊与悬浮界面，等待新画面生成后再取图。
-            setCapsuleVisible(false)
+            setCaptureOverlaysVisible(false)
             mainHandler.postDelayed({
                 if (generation != captureGeneration || captureTicket == null) return@postDelayed
                 AssistantScreenCaptureService.captureFrame { bitmap ->
@@ -1324,10 +1256,10 @@ class AssistantOverlayService : Service() {
                     if (mode == CaptureMode.Selection) {
                         // 选区编辑进入全屏 Activity，胶囊在返回后恢复。
                     } else {
-                        setCapsuleVisible(true)
+                        setCaptureOverlaysVisible(true)
                     }
                     if (bitmap == null) {
-                        setCapsuleVisible(true)
+                        setCaptureOverlaysVisible(true)
                         captureBusy = false
                         updateCaptureCapsule()
                         Toast.makeText(this, "暂未获取到可截取的画面，请重试", Toast.LENGTH_SHORT).show()
@@ -1363,7 +1295,7 @@ class AssistantOverlayService : Service() {
                 pendingProjectionAction = null
                 if (active === this) {
                     updateCaptureCapsule()
-                    setCapsuleVisible(true)
+                    setCaptureOverlaysVisible(true)
                     Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
                 }
             },
@@ -1389,7 +1321,7 @@ class AssistantOverlayService : Service() {
                     }
                     if (cropped == null) {
                         captureBusy = false
-                        setCapsuleVisible(true)
+                        setCaptureOverlaysVisible(true)
                         updateCaptureCapsule()
                     } else {
                         saveCapturedBitmap(cropped, generation)
@@ -1403,7 +1335,7 @@ class AssistantOverlayService : Service() {
                 longFrames.add(scaled)
                 longActive = true
                 captureBusy = false
-                setCapsuleVisible(true)
+                setCaptureOverlaysVisible(true)
                 updateCaptureCapsule()
                 Toast.makeText(this, "已截取首屏，滑动页面后点“接下一屏”", Toast.LENGTH_SHORT).show()
             }
@@ -1446,7 +1378,7 @@ class AssistantOverlayService : Service() {
                             scaled.recycle()
                             return@post
                         }
-                        setCapsuleVisible(true)
+                        setCaptureOverlaysVisible(true)
                         captureBusy = false
                         if (error != null || join == null) {
                             scaled.recycle()
@@ -1476,7 +1408,7 @@ class AssistantOverlayService : Service() {
         if (captureFiles.size >= captureRemaining) {
             bitmap.recycle()
             captureBusy = false
-            setCapsuleVisible(true)
+            setCaptureOverlaysVisible(true)
             updateCaptureCapsule()
             Toast.makeText(this, "每条消息最多添加 12 个附件", Toast.LENGTH_SHORT).show()
             return
@@ -1510,7 +1442,7 @@ class AssistantOverlayService : Service() {
                     return@post
                 }
                 captureBusy = false
-                setCapsuleVisible(true)
+                setCaptureOverlaysVisible(true)
                 if (file == null) {
                     updateCaptureCapsule()
                     Toast.makeText(this, error ?: "截图保存失败，请重试", Toast.LENGTH_SHORT).show()
@@ -1563,7 +1495,7 @@ class AssistantOverlayService : Service() {
     private fun showPreview(files: List<File>, temporary: Boolean = false) {
         val generation = captureGeneration
         captureBusy = true
-        setCapsuleVisible(false)
+        setCaptureOverlaysVisible(false)
         AssistantCapturePreviewActivity.present(this, files, temporary) { updated ->
             if (temporary) files.forEach { it.delete() }
             if (generation != captureGeneration || captureTicket == null) return@present
@@ -1572,7 +1504,7 @@ class AssistantOverlayService : Service() {
                 captureFiles.addAll(updated)
             }
             captureBusy = false
-            setCapsuleVisible(true)
+            setCaptureOverlaysVisible(true)
             updateCaptureCapsule()
         }
     }
@@ -1622,7 +1554,7 @@ class AssistantOverlayService : Service() {
                     if (generation != captureGeneration || captureTicket != ticket) return@call
                     val result = value as? Map<*, *>
                     if (result?.get("ok") == true) {
-                        completeCaptureSession(delivered = true)
+                        endCapture(CaptureOutcome.Delivered)
                     } else {
                         captureBusy = false
                         updateCaptureCapsule()
@@ -1637,8 +1569,12 @@ class AssistantOverlayService : Service() {
         }
     }
 
-    private fun cancelCaptureBatch(restore: Boolean) {
-        if (captureBusy) return
+    private fun cancelCaptureBatch() {
+        if (!captureBusy) endCapture(CaptureOutcome.Cancelled)
+    }
+
+    /** null 表示宿主已离开，只释放批次。所有退出路径都恢复头像，迟到回调仍由代次隔离。 */
+    private fun endCapture(outcome: CaptureOutcome?) {
         val ticket = captureTicket ?: return
         val origin = captureOrigin
         captureGeneration++
@@ -1651,54 +1587,25 @@ class AssistantOverlayService : Service() {
         File(File(cacheDir, MainActivity.ASSISTANT_CAPTURE_DIR), ticket).deleteRecursively()
         captureTicket = null
         captureOrigin = null
-        AssistantWorkspaceHost.call("cancelCapture", mapOf("ticket" to ticket), failure = {})
-        AssistantScreenCaptureService.stop(this)
-        if (restore) restoreAfterCapture(origin, CaptureOutcome.Cancelled)
-    }
-
-    private fun completeCaptureSession(delivered: Boolean) {
-        val origin = captureOrigin
-        val ticket = captureTicket
-        captureGeneration++
-        captureBusy = false
-        pendingProjectionAction = null
-        pendingAuthorization = false
-        longReset()
-        removeCaptureCapsule()
-        captureFiles.clear()
-        if (ticket != null) {
-            File(File(cacheDir, MainActivity.ASSISTANT_CAPTURE_DIR), ticket).deleteRecursively()
-        }
-        captureTicket = null
-        captureOrigin = null
-        AssistantScreenCaptureService.stop(this)
-        restoreAfterCapture(origin, if (delivered) CaptureOutcome.Delivered else CaptureOutcome.Cancelled)
-    }
-
-    private fun abandonCaptureSession() {
-        val ticket = captureTicket
-        captureGeneration++
-        captureBusy = false
-        pendingProjectionAction = null
-        pendingAuthorization = false
-        longReset()
-        removeCaptureCapsule()
-        captureFiles.clear()
-        if (ticket != null) {
-            File(File(cacheDir, MainActivity.ASSISTANT_CAPTURE_DIR), ticket).deleteRecursively()
-        }
-        captureTicket = null
-        captureOrigin = null
-        if (ticket != null) {
+        if (outcome != CaptureOutcome.Delivered) {
             AssistantWorkspaceHost.call("cancelCapture", mapOf("ticket" to ticket), failure = {})
         }
         AssistantScreenCaptureService.stop(this)
+        bubble?.let {
+            it.visibility = View.VISIBLE
+            renderDock(it)
+        }
+        scheduleFeedbackUpdate()
+        if (outcome != null) restoreAfterCapture(origin, outcome)
     }
 
     private fun restoreAfterCapture(origin: CaptureOrigin?, outcome: CaptureOutcome) {
         if (active !== this) return
         removeMenu()
         showBubble()
+        updateAttachmentIndicator(pendingAttachmentCount)
+        updatePendingBadge(pendingCount)
+        syncVoiceHint()
         when (val plan = CaptureRestoreRules.plan(origin, outcome)) {
             OverlayRestorePlan.Bubble -> {
                 if (origin === CaptureOrigin.QuickActions && outcome == CaptureOutcome.Delivered) {
@@ -1748,7 +1655,7 @@ class AssistantOverlayService : Service() {
         val generation = captureGeneration
         captureBusy = true
         updateCaptureCapsule()
-        setCapsuleVisible(false)
+        setCaptureOverlaysVisible(false)
         fileReader.execute {
             var file: File? = null
             var error: String? = null
@@ -1780,7 +1687,7 @@ class AssistantOverlayService : Service() {
                     return@post
                 }
                 captureBusy = false
-                setCapsuleVisible(true)
+                setCaptureOverlaysVisible(true)
                 val created = file
                 if (created == null) {
                     updateCaptureCapsule()
@@ -1990,13 +1897,14 @@ class AssistantOverlayService : Service() {
     }
 
     private fun repositionOpenPanel(ball: WindowManager.LayoutParams) {
-        val panel = menu as? AssistantOverlayPanel ?: return
-        val params = menuParams ?: return
-        if (!panel.isAttachedToWindow) return
+        val panel = captureCapsule ?: menu ?: return
+        if (panel is AssistantOverlayQuickMenu || !panel.isAttachedToWindow) return
+        val params = captureCapsuleParams ?: menuParams ?: return
         if (placePanel(panel, params, ball)) {
             try {
                 windowManager?.updateViewLayout(panel, params)
-            } catch (_: Exception) {
+            } catch (error: IllegalArgumentException) {
+                Log.w(TAG, "悬浮面板已移除", error)
             }
         }
     }
@@ -2006,9 +1914,15 @@ class AssistantOverlayService : Service() {
         bubbleHint.hideCapture()
     }
 
-    /** 把缓存的语音阶段投影到提示条；气泡不存在时不建立窗口，等重建后重新同步。 */
+    /** 通话收起后保留一键返回，面板与截图优先占用球旁的位置。 */
     private fun syncVoiceHint() {
-        bubbleHint.setVoice(if (bubble != null) voiceStatus else null)
+        val available = bubble != null && !captureActive
+        val occupied = menu != null || requestBubble != null
+        if (occupied) removeCaptureHint()
+        bubbleHint.setStatus(
+            if (available) voiceStatus else null,
+            returnToCall = available && !occupied && callOngoing,
+        )
     }
 
     // 同一轮消息中刷新主题或旋转屏幕会重建气泡，合并拆卸与挂载通知。
@@ -2023,7 +1937,7 @@ class AssistantOverlayService : Service() {
         if (active !== this) return
         AssistantWorkspaceHost.call(
             "voiceFeedback",
-            mapOf("visible" to (bubble?.isAttachedToWindow == true)),
+            mapOf("visible" to (bubble?.isShown == true && !captureActive)),
             failure = {},
         )
     }
@@ -2052,23 +1966,26 @@ class AssistantOverlayService : Service() {
         }
     }
 
-    private fun placePanel(panel: AssistantOverlayPanel, params: WindowManager.LayoutParams,
-                           ball: WindowManager.LayoutParams): Boolean {
-        val frame = safeFrame(withIme = true).apply { inset(dp(8), dp(8)) }
-        val location = intArrayOf(ball.x, ball.y)
-        // 刚从把手展开时，旧 View 仍在边缘；这帧先用新头像窗口的布局参数。
-        bubble?.takeIf { it.isLaidOut && it.width == ball.width && it.height == ball.height }
-            ?.getLocationOnScreen(location)
-        val (x, y) = location
-        val preferredWidthDp = if (panel.inConversation) 328 else 304
-        val minWidthDp = if (panel.inConversation) 256 else 240
+    private fun companionWindowParams() = WindowManager.LayoutParams(
+        WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
+        windowType, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL, PixelFormat.TRANSLUCENT,
+    ).apply { useScreenCoordinates(this) }
+
+    /** 三种面板共同以球为锚。拖动时直接读新布局坐标，避免读取上一帧的屏幕位置。 */
+    private fun placePanel(panel: View, params: WindowManager.LayoutParams, ball: WindowManager.LayoutParams): Boolean {
+        val inset = dp(Theme.overlayPanelGap)
+        val frame = safeFrame(withIme = panel is AssistantOverlayPanel).apply { inset(inset, inset) }
+        val preferred = (panel as? AssistantCaptureCapsuleView)?.preferredWidth ?: dp(Theme.overlayPanelWidth)
         val slot = OverlayPanelPlacement.choose(
             OverlayPanelPlacement.Box(frame.left, frame.top, frame.right, frame.bottom),
-            OverlayPanelPlacement.Box(x, y, x + ball.width, y + ball.height),
-            dp(preferredWidthDp), dp(minWidthDp), dp(10),
+            OverlayPanelPlacement.Box(ball.x, ball.y, ball.x + ball.width, ball.y + ball.height),
+            preferred, dp(Theme.overlayMinWidth), inset,
         ) ?: return false
-        val heightLimit = if (panel.inConversation) 384 else 360
-        panel.limitHeight(minOf(slot.height, dp(heightLimit)))
+        when (panel) {
+            is AssistantOverlayCallPanel -> panel.availableHeight = slot.height
+            is AssistantOverlayPanel -> panel.limitHeight(minOf(slot.height, dp(if (panel.inConversation) 384 else 360)))
+        }
         panel.measure(View.MeasureSpec.makeMeasureSpec(slot.width, View.MeasureSpec.EXACTLY),
             View.MeasureSpec.makeMeasureSpec(slot.height, View.MeasureSpec.AT_MOST))
         params.x = slot.x
@@ -2126,7 +2043,7 @@ class AssistantOverlayService : Service() {
             view.dismiss { detachView(view) }
             return
         }
-        if (duration > 0L && view is AssistantOverlayPanel) {
+        if (duration > 0L && (view is AssistantOverlayPanel || view is AssistantOverlayCallPanel)) {
             animatePanelOut(view, duration)
             return
         }
@@ -2134,14 +2051,14 @@ class AssistantOverlayService : Service() {
     }
 
     // 动效时长只有 AssistantNativeTheme 一个来源：与 Flutter 页面动效偏好、系统动画开关同源。
-    private fun menuMotionDuration(): Long = AssistantNativeTheme.motionDuration(this)
+    private fun menuMotionDuration(): Long = Theme.motionDuration(this)
 
     /** 悬浮球角标随待处理数量变化；0 时隐藏，避免遮挡头像。 */
     private fun updatePendingBadge(count: Int) {
         pendingCount = count.coerceAtLeast(0)
         val badge = pendingBadge ?: return
         val label = AssistantOverlayPendingRules.badgeLabel(pendingCount)
-        if (label == null) {
+        if (label == null || captureActive) {
             badge.visibility = View.GONE
         } else {
             badge.text = label
@@ -2149,13 +2066,17 @@ class AssistantOverlayService : Service() {
         }
     }
 
-    private fun removeBubble() {
+    private fun clearCompanions() {
         dismissPresentedRequest()
         removeCaptureHint()
-        bubbleHint.remove()
         removeAttachmentIndicator()
         flushClosingMenu()
         removeMenu()
+        bubbleHint.remove()
+    }
+
+    private fun removeBubble() {
+        clearCompanions()
         bubble?.let { view ->
             try { windowManager?.removeView(view) } catch (_: Exception) { }
         }
@@ -2174,7 +2095,7 @@ class AssistantOverlayService : Service() {
 
     @Suppress("DEPRECATION")
     override fun onDestroy() {
-        abandonCaptureSession()
+        endCapture(null)
         voiceTicket = null
         dismissPresentedRequest()
         removeBubble()
@@ -2221,7 +2142,7 @@ class AssistantOverlayService : Service() {
                 service.pendingAuthorization = false
                 service.pendingProjectionAction = null
                 service.updateCaptureCapsule()
-                service.setCapsuleVisible(true)
+                service.setCaptureOverlaysVisible(true)
                 Toast.makeText(service, message, Toast.LENGTH_SHORT).show()
             }
         }
@@ -2236,7 +2157,7 @@ class AssistantOverlayService : Service() {
                 if (service.captureActive) {
                     // 授权撤销或屏幕变化时安全中止本次取图，保留已经成功采集的批次。
                     service.updateCaptureCapsule()
-                    service.setCapsuleVisible(true)
+                    service.setCaptureOverlaysVisible(true)
                     Toast.makeText(service, "屏幕捕获已中断，已保留当前截图", Toast.LENGTH_SHORT).show()
                 }
             }

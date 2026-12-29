@@ -11,7 +11,11 @@ import android.graphics.drawable.RippleDrawable
 import android.graphics.drawable.StateListDrawable
 import android.os.Build
 import android.util.TypedValue
+import android.view.Gravity
+import android.view.View
 import android.view.animation.PathInterpolator
+import android.widget.ImageButton
+import android.widget.LinearLayout
 import android.widget.ImageView
 import android.widget.TextView
 import org.json.JSONObject
@@ -26,39 +30,39 @@ import kotlin.math.roundToLong
  * 原生取不到全局主题，因此集中复制一份并只在这一个文件里维护。
  */
 internal object AssistantNativeTheme {
-    // 颜色：与 lib/core/theme/colors.dart 的浅色语义角色一一对应（保留供已有只读调用点兼容）。
-    const val pageBackground = 0xFFF7F8F5.toInt()
-    const val cardSurface = 0xFFFFFFFF.toInt()
-    const val surfaceMuted = 0xFFF0F2EE.toInt()
-    const val primary = 0xFF244D3D.toInt()
-    const val primarySoft = 0xFFEEF2EC.toInt()
-    const val primaryPressed = 0xFF1B3B2F.toInt()
-    const val accent = 0xFFD9F28B.toInt()
-    const val accentSoft = 0xFFF1F6E6.toInt()
-    const val onPrimary = 0xFFFFFFFF.toInt()
-    const val textPrimary = 0xFF282E2A.toInt()
-    const val textSecondary = 0xFF626A64.toInt()
-    const val hairline = 0xFFE0E5DD.toInt()
-    const val outline = 0xFF626A64.toInt()
-    const val disabled = 0xFFE4E7DF.toInt()
-    const val onDisabled = 0xFF5E675F.toInt()
-    const val error = 0xFFA35448.toInt()
-    const val errorSoft = 0xFFF8EAE6.toInt()
-    const val warning = 0xFF805D28.toInt()
-    const val warningSoft = 0xFFF4EBDD.toInt()
-    const val shadow = 0x33000000
-    // 截图预览的媒体画布保持黑色，不随主题改白；其上控制条用暖白与森林绿。
+    // 颜色：与 lib/core/theme/colors.dart 的浅色语义角色一一对应（仅在这里组装色板）。
+    private const val pageBackground = 0xFFF7F8F5.toInt()
+    private const val cardSurface = 0xFFFFFFFF.toInt()
+    private const val surfaceMuted = 0xFFF0F2EE.toInt()
+    private const val primary = 0xFF244D3D.toInt()
+    private const val primarySoft = 0xFFEEF2EC.toInt()
+    private const val primaryPressed = 0xFF1B3B2F.toInt()
+    private const val accent = 0xFFD9F28B.toInt()
+    private const val accentSoft = 0xFFF1F6E6.toInt()
+    private const val onPrimary = 0xFFFFFFFF.toInt()
+    private const val textPrimary = 0xFF282E2A.toInt()
+    private const val textSecondary = 0xFF626A64.toInt()
+    private const val hairline = 0xFFE0E5DD.toInt()
+    private const val outline = 0xFF626A64.toInt()
+    private const val disabled = 0xFFE4E7DF.toInt()
+    private const val onDisabled = 0xFF5E675F.toInt()
+    private const val error = 0xFFA35448.toInt()
+    private const val errorSoft = 0xFFF8EAE6.toInt()
+    private const val warning = 0xFF805D28.toInt()
+    private const val warningSoft = 0xFFF4EBDD.toInt()
+    private const val shadow = 0x33000000
+    // 媒体画布与选区叠在截图上，控制条随应用主题切换。
     const val mediaBackground = 0xFF000000.toInt()
     const val onMedia = 0xFFFFFFFF.toInt()
+    const val selectionScrim = 0x660E1B14
+    const val selectionOutline = 0xFF78AC8B.toInt()
     /** 轻按压/焦点反馈的默认水波纹，与快捷动作原有效果一致。 */
-    const val ripple = 0x33244D3D
+    private const val ripple = 0x33244D3D
 
-    // 字号（sp）：对应 AppTypography 的 itemTitle/metadata/readingBody/dialogTitle/pageTitle。
+    // 字号（sp）：对应 AppTypography 的 calendarLabel/metadata/readingBody。
     const val textCaption = 11f
     const val textMetadata = 12f
     const val textBody = 14f
-    const val textTitle = 16f
-    const val textSection = 20f
 
     // 间距（dp）：对应 AppLayout 的 spaceXs..spaceXl。
     const val spaceXs = 4
@@ -77,14 +81,21 @@ internal object AssistantNativeTheme {
     /** 普通触控下限；外观令牌不另立更小的点击标准。 */
     const val minTouchDp = 48
 
-    // 小窗使用紧凑图形，点击区仍按 minTouchDp 度量。
-    const val overlayIcon = 18
+    // 与 Flutter AppMetrics 对齐。图形、反馈面和实际命中范围分别度量。
+    const val overlayIcon = 20
+    const val overlayMenuIcon = 18
     const val overlayStatusIcon = 16
-    private const val overlayIconDiameter = 30
-    const val overlaySendDiameter = 32
+    private const val overlayIconDiameter = 32
     const val overlayMenuWidth = 160
-    const val overlayCallPanelWidth = 296
-    const val overlayText = 13f
+    const val overlayPanelWidth = 280
+    const val overlayMinWidth = 240
+    const val overlayPanelInset = spaceMd / 2
+    const val overlayPanelGap = spaceSm
+    const val overlayText = textMetadata
+    const val overlayTitle = textBody
+    const val overlayAvatar = 52
+    const val overlayActionHeight = 36
+    const val onMediaScrim = 0xB316241D.toInt()
 
     data class Palette(
         val pageBackground: Int,
@@ -108,16 +119,6 @@ internal object AssistantNativeTheme {
         val warningSoft: Int,
         val shadow: Int,
         val ripple: Int,
-    )
-
-    data class CallPalette(
-        val cardSurface: Int,
-        val surfaceMuted: Int,
-        val primary: Int,
-        val primarySoft: Int,
-        val textPrimary: Int,
-        val textSecondary: Int,
-        val hairline: Int,
     )
 
     private val lightPalette = Palette(
@@ -200,20 +201,6 @@ internal object AssistantNativeTheme {
 
     fun palette(context: Context): Palette = if (isDark(context)) darkPalette else lightPalette
 
-    /** Native call surfaces follow the same theme preference as Flutter. */
-    fun callPalette(context: Context): CallPalette {
-        val p = palette(context)
-        return CallPalette(
-            cardSurface = p.cardSurface,
-            surfaceMuted = p.surfaceMuted,
-            primary = p.primary,
-            primarySoft = p.primarySoft,
-            textPrimary = p.textPrimary,
-            textSecondary = p.textSecondary,
-            hairline = p.hairline,
-        )
-    }
-
     fun dp(context: Context, value: Int): Int =
         (value * context.resources.displayMetrics.density + .5f).toInt()
 
@@ -248,7 +235,8 @@ internal object AssistantNativeTheme {
     ): RippleDrawable = RippleDrawable(
         ColorStateList.valueOf(rippleColor),
         surface(context, color, radiusDp),
-        null,
+        // 透明底也按控件轮廓裁剪悬停和按压反馈。
+        surface(context, android.graphics.Color.WHITE, radiusDp),
     )
 
     fun iconSurface(context: Context, fill: Int, diameter: Int = overlayIconDiameter) = InsetDrawable(
@@ -262,6 +250,49 @@ internal object AssistantNativeTheme {
         view.scaleType = ImageView.ScaleType.FIT_CENTER
         val inset = dp(view.context, (minTouchDp - overlayIcon) / 2)
         view.setPadding(inset, inset, inset, inset)
+    }
+
+    /** 同一块卡片承载标题和内容。上下两排按钮的透明命中边缘已提供行间距。 */
+    fun styleOverlayPanel(view: View, colors: Palette, toolbar: Boolean = false) {
+        val context = view.context
+        view.background = surface(context, colors.cardSurface, radiusLg, colors.hairline, 1f)
+        view.elevation = dp(context, spaceXs).toFloat()
+        val inset = dp(context, overlayPanelInset)
+        view.setPadding(inset, 0, inset, if (toolbar) 0 else inset)
+    }
+
+    fun panelTitle(context: Context, label: String, colors: Palette) = TextView(context).apply {
+        text = label
+        AssistantNativeTheme.text(this, overlayTitle, colors.textPrimary, bold = true, maxLines = 1)
+        ellipsize = android.text.TextUtils.TruncateAt.END
+        setPaddingRelative(dp(context, overlayPanelInset), 0, 0, 0)
+    }
+
+    fun panelIcon(context: Context, icon: Int, label: String, colors: Palette,
+                  fill: Int = colors.cardSurface, action: () -> Unit) = ImageButton(context).apply {
+        val touch = dp(context, minTouchDp)
+        layoutParams = LinearLayout.LayoutParams(touch, touch)
+        setImageResource(icon)
+        imageTintList = ColorStateList.valueOf(colors.textSecondary)
+        contentDescription = label
+        if (Build.VERSION.SDK_INT >= 26) tooltipText = label
+        styleOverlayIcon(this, fill)
+        setOnClickListener { action() }
+    }
+
+    fun minimizeButton(context: Context, label: String, colors: Palette, action: () -> Unit) =
+        panelIcon(context, R.drawable.assistant_minimize, label, colors, action = action)
+
+    /** 一行内的状态色只占 36dp，触控和文字缩放仍由外层的实际高度决定。 */
+    fun actionSurface(context: Context, fill: Int, colors: Palette): InsetDrawable {
+        val x = dp(context, spaceXs / 2)
+        val y = dp(context, (minTouchDp - overlayActionHeight) / 2)
+        val states = StateListDrawable().apply {
+            addState(intArrayOf(-android.R.attr.state_enabled),
+                android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT))
+            addState(intArrayOf(), clickableSurface(context, fill, radiusMd, colors.ripple))
+        }
+        return InsetDrawable(states, x, y, x, y)
     }
 
     fun inputSurface(context: Context): StateListDrawable {
@@ -302,10 +333,9 @@ internal object AssistantNativeTheme {
         view.minHeight = dp(view.context, minTouchDp)
         view.minWidth = dp(view.context, minTouchDp)
         view.isEnabled = enabled
-        val x = dp(view.context, spaceSm)
-        val y = dp(view.context, spaceXs)
-        view.background = InsetDrawable(clickableSurface(view.context, fill, radiusMd), 0, y, 0, y)
-        view.setPadding(x, y * 2, x, y * 2)
+        val inset = dp(view.context, spaceSm)
+        view.background = actionSurface(view.context, fill, p)
+        view.setPadding(inset, inset, inset, inset)
     }
 
     /** 统一设置 TextView 的字号（叠加界面比例）与颜色，避免各面板各自换算。 */

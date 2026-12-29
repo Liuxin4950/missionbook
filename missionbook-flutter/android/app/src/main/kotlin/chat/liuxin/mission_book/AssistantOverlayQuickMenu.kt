@@ -2,7 +2,6 @@ package chat.liuxin.mission_book
 
 import android.content.Context
 import android.content.res.ColorStateList
-import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.view.Gravity
@@ -104,7 +103,9 @@ internal class AssistantOverlayQuickMenu(
     private fun showPrimary(animate: Boolean = true) {
         showingMore = false
         removeAllViews()
-        actionsForPrimary().forEach { action -> addItem(titleFor(action), iconFor(action), handlerFor(action), animate) }
+        actionsForPrimary().forEach { action ->
+            addItem(titleFor(action), iconFor(action), handlerFor(action), animate, descriptionFor(action))
+        }
     }
 
     /** 有未处理请求时，主层额外给出一个入口，点击直接展开摘要面板。 */
@@ -125,19 +126,12 @@ internal class AssistantOverlayQuickMenu(
     }
 
     private fun titleFor(action: QuickMenuAction): String = when (action) {
-        QuickMenuAction.Usage -> when (usageTitle()) {
-            "监督中" -> "感知·开"
-            "已暂停" -> "感知·停"
-            "待授权" -> "感知·权"
-            "未开启" -> "感知·关"
-            else -> "感知·启"
-        }
-        QuickMenuAction.Pending -> "待${pendingCount()}"
+        QuickMenuAction.Pending -> "待${AssistantOverlayPendingRules.badgeLabel(pendingCount()).orEmpty()}"
         else -> action.label
     }
 
     private fun descriptionFor(action: QuickMenuAction): String = when (action) {
-        QuickMenuAction.Usage -> usageTitle()
+        QuickMenuAction.Usage -> "感知，${usageTitle()}"
         QuickMenuAction.Pending -> "待处理 ${pendingCount()} 项"
         else -> action.label
     }
@@ -189,17 +183,16 @@ internal class AssistantOverlayQuickMenu(
         }
         item.addView(ImageView(context).apply {
             setImageResource(icon)
+            isDuplicateParentStateEnabled = true
             imageTintList = contentColors
             importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
-        }, LayoutParams(dp(20), dp(20)))
+        }, LayoutParams(dp(AssistantNativeTheme.overlayIcon), dp(AssistantNativeTheme.overlayIcon)))
         item.addView(TextView(context).apply {
             text = title
-            setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, AssistantNativeTheme.textCaption)
+            AssistantNativeTheme.text(this, AssistantNativeTheme.overlayText, p.textPrimary, maxLines = 1)
+            isDuplicateParentStateEnabled = true
             setTextColor(contentColors)
-            typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
-            maxLines = 1
-            includeFontPadding = false
             importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
         }, LayoutParams(-1, LayoutParams.WRAP_CONTENT))
         val window = placement.window
@@ -282,9 +275,10 @@ internal class AssistantOverlayQuickMenu(
             val opensLeft = anchorX >= (frame.left + frame.right) / 2f
             val edge = if (opensLeft) ball.left else ball.right
             val available = if (opensLeft) edge - frame.left else frame.right - edge
-            val size = dp(50)
+            val size = dp(AssistantNativeTheme.minTouchDp)
             val pad = dp(5)
-            val radius = minOf(dp(101).toFloat(), (available - size / 2f - pad) / .95f)
+            // 半径跟随动作球直径。过大的弧会使外侧两项先碰到最小纵向间距。
+            val radius = minOf(size * 2f, (available - size / 2f - pad) / .95f)
             if (radius <= size) return null
             if (count < 2) return null
             val direction = if (opensLeft) -1 else 1

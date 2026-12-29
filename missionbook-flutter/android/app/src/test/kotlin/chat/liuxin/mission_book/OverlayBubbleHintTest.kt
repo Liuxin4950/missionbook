@@ -8,6 +8,16 @@ import org.junit.Test
 
 class OverlayBubbleHintTest {
     @Test
+    fun `return to call is only available during an ongoing call`() {
+        for (phase in listOf("starting", "listening", "transcribing", "thinking", "speaking")) {
+            assertTrue(phase, isOngoingCall(phase))
+        }
+        for (phase in listOf(null, "idle", "ended", "error", "failed", "unknown")) {
+            assertFalse(phase, isOngoingCall(phase))
+        }
+    }
+
+    @Test
     fun `wire voice phases map to labels and ignore inactive states`() {
         val starting = OverlayVoiceStatus.fromWire(mapOf("phase" to "starting", "seconds" to 0))
         assertEquals("正在准备麦克风", starting?.label)

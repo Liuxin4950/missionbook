@@ -127,14 +127,14 @@ class _RecordDetailState extends State<RecordDetail> {
             onPressed: () => _editRecord(scope.service),
             icon: const Icon(Icons.edit_outlined),
           ),
-          PopupMenuButton<String>(
-            popUpAnimationStyle: AppMotion.overlayStyle(context),
+          AppMenuButton<String>(
             tooltip: '更多记录操作',
             onSelected: (_) => _setRecordOwnership(scope.service),
             itemBuilder: (context) => [
-              const PopupMenuItem(
+              const AppMenuItem(
                 value: 'ownership',
-                child: AppMenuLabel(label: '设置记录归属', icon: Icons.link_rounded),
+                label: '设置记录归属',
+                icon: Icons.link_rounded,
               ),
             ],
           ),

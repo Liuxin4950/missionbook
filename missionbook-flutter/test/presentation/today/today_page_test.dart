@@ -1233,7 +1233,14 @@ void main() {
     ]);
     await tester.pumpAndSettle();
     final dateChip = tester.getRect(find.byKey(const Key('today-date-picker')));
-    final create = tester.getRect(find.byTooltip('创建任务'));
+    // 内容边线按可点的整格对齐，浅色圆面在格内居中。
+    final create = tester.getRect(
+      find.byKey(const Key('today-create-mission')),
+    );
+    final surface = tester.getRect(find.byTooltip('创建任务'));
+    expect(create.size, const Size.square(AppMetrics.touchTargetMin));
+    expect(surface.size, const Size.square(AppMetrics.iconButtonSurface));
+    expect(create.center, surface.center);
     final schedule = tester.getRect(
       find.byKey(const Key('today-schedule-section')),
     );
@@ -1307,7 +1314,14 @@ void main() {
     final right = tester.getRect(
       find.byKey(const Key('today-flexible-section')),
     );
-    final create = tester.getRect(find.byTooltip('创建任务'));
+    // 内容边线按可点的整格对齐，浅色圆面在格内居中。
+    final create = tester.getRect(
+      find.byKey(const Key('today-create-mission')),
+    );
+    final surface = tester.getRect(find.byTooltip('创建任务'));
+    expect(create.size, const Size.square(AppMetrics.touchTargetMin));
+    expect(surface.size, const Size.square(AppMetrics.iconButtonSurface));
+    expect(create.center, surface.center);
     final dateChip = tester.getRect(find.byKey(const Key('today-date-picker')));
     // 左右区外沿与页头共用页面边距。
     expect(left.left, closeTo(dateChip.left, .5));

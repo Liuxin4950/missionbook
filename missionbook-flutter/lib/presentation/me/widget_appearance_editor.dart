@@ -399,7 +399,6 @@ abstract class _AppearanceState<
                     IconButton(
                       key: Key('$_keyPrefix-preview-toggle'),
                       tooltip: _previewCollapsed ? '展开预览' : '收起预览',
-                      visualDensity: VisualDensity.compact,
                       onPressed: () => setState(
                         () => _previewCollapsed = !_previewCollapsed,
                       ),

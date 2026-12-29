@@ -155,9 +155,6 @@ class _WindowsAssistantOverlayAppState
           };
           final factor = uiScalePreference.factor;
           final baseTheme = Theme.of(context);
-          final feedbackDuration = reduced
-              ? Duration.zero
-              : spec.scaleDuration(AppMotion.quick);
           return MediaQuery(
             data: media.copyWith(
               disableAnimations: reduced,
@@ -168,35 +165,7 @@ class _WindowsAssistantOverlayAppState
             child: UiScaleScope(
               factor: factor,
               child: Theme(
-                data: baseTheme.copyWith(
-                  extensions: [
-                    for (final extension in baseTheme.extensions.values)
-                      if (extension is! AppMotionSpec) extension,
-                    spec,
-                  ],
-                  filledButtonTheme: FilledButtonThemeData(
-                    style:
-                        (baseTheme.filledButtonTheme.style ??
-                                const ButtonStyle())
-                            .copyWith(animationDuration: feedbackDuration),
-                  ),
-                  outlinedButtonTheme: OutlinedButtonThemeData(
-                    style:
-                        (baseTheme.outlinedButtonTheme.style ??
-                                const ButtonStyle())
-                            .copyWith(animationDuration: feedbackDuration),
-                  ),
-                  textButtonTheme: TextButtonThemeData(
-                    style:
-                        (baseTheme.textButtonTheme.style ?? const ButtonStyle())
-                            .copyWith(animationDuration: feedbackDuration),
-                  ),
-                  iconButtonTheme: IconButtonThemeData(
-                    style:
-                        (baseTheme.iconButtonTheme.style ?? const ButtonStyle())
-                            .copyWith(animationDuration: feedbackDuration),
-                  ),
-                ),
+                data: AppTheme.withMotion(baseTheme, spec, reduced: reduced),
                 child: child ?? const SizedBox.shrink(),
               ),
             ),
@@ -849,6 +818,7 @@ class _WindowsOverlayState extends State<_WindowsOverlay>
   Widget _badge() => Material(
     color: context.appColors.primarySoft,
     borderRadius: BorderRadius.circular(AppMetrics.radiusPill),
+    clipBehavior: Clip.antiAlias,
     child: InkWell(
       onTap: () => _mode('chat', focus: true),
       child: Semantics(

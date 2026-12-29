@@ -197,10 +197,6 @@ class _MessageBubble extends StatelessWidget {
                               ? const Key('assistant-user-message-actions')
                               : const Key('assistant-message-actions'),
                           tooltip: '消息操作',
-                          constraints: const BoxConstraints.tightFor(
-                            width: AppMetrics.touchTargetMin,
-                            height: AppMetrics.touchTargetMin,
-                          ),
                           onPressed: () => onShowActions!(anchor),
                           icon: const Icon(
                             Icons.more_horiz,
@@ -214,10 +210,6 @@ class _MessageBubble extends StatelessWidget {
                         IconButton(
                           key: const Key('assistant-download-reply'),
                           tooltip: '下载回复',
-                          constraints: const BoxConstraints.tightFor(
-                            width: AppMetrics.touchTargetMin,
-                            height: AppMetrics.touchTargetMin,
-                          ),
                           icon: const Icon(
                             Icons.download_outlined,
                             size: AppMetrics.iconMd,
@@ -303,10 +295,6 @@ class _CopyReplyButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) => IconButton(
     tooltip: '复制回复',
-    constraints: const BoxConstraints.tightFor(
-      width: AppMetrics.touchTargetMin,
-      height: AppMetrics.touchTargetMin,
-    ),
     icon: const Icon(Icons.copy_rounded, size: AppMetrics.iconMd),
     onPressed: () async {
       var feedback = '已复制回复';
@@ -353,8 +341,8 @@ class _LibraryReferenceBubbleCard extends StatelessWidget {
 
     return Padding(
       padding: const EdgeInsets.only(top: AppMetrics.spaceXs),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(AppMetrics.radiusSm),
+      child: AppInteractiveSurface(
+        enabled: onOpen != null || onExport != null,
         onTap: onOpen != null ? () => onOpen!(fileId, name) : null,
         onLongPress: onExport != null ? () => onExport!(fileId) : null,
         child: Row(

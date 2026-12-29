@@ -1667,12 +1667,6 @@ class _DevelopmentComposerState extends State<DevelopmentComposer> {
           onPressed: _controller.runningCommand
               ? null
               : () => unawaited(_controller.togglePlanMode()),
-          style: TextButton.styleFrom(
-            visualDensity: VisualDensity.compact,
-            padding: const EdgeInsets.symmetric(horizontal: 8),
-            minimumSize: const Size(0, 28),
-            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-          ),
           child: const Text('退出'),
         ),
       ],

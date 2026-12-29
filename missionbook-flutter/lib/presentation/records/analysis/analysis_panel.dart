@@ -35,7 +35,7 @@ Future<void> showAnalysisSummary(
               IconButton(
                 tooltip: '关闭摘要',
                 onPressed: () => Navigator.pop(context),
-                icon: const Icon(Icons.close_rounded, size: AppMetrics.iconLg),
+                icon: const Icon(Icons.close_rounded),
               ),
             ],
           ),
@@ -391,11 +391,6 @@ class _SummaryContentState extends State<_SummaryContent> {
           ),
         TextButton(
           onPressed: () => setState(() => _expanded = !_expanded),
-          style: TextButton.styleFrom(
-            padding: EdgeInsets.zero,
-            minimumSize: const Size(0, 32),
-            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-          ),
           child: Text(_expanded ? '收起' : '展开全文'),
         ),
       ],

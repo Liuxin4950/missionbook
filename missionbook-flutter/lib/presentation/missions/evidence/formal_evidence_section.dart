@@ -373,13 +373,6 @@ class FormalEvidenceSectionState extends State<FormalEvidenceSection>
     tooltip: tooltip,
     onPressed: onPressed,
     icon: Icon(icon, size: AppMetrics.iconSm),
-    iconSize: AppMetrics.iconSm,
-    visualDensity: VisualDensity.compact,
-    padding: EdgeInsets.zero,
-    constraints: const BoxConstraints(
-      minWidth: AppMetrics.touchTargetMin,
-      minHeight: AppMetrics.touchTargetMin,
-    ),
   );
 
   Widget _item(BuildContext context, Evidence item) {

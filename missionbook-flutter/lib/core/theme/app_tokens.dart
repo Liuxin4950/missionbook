@@ -54,7 +54,7 @@ abstract final class AppMetrics {
   static const shadowBlur = 24.0;
   static const shadowOffsetY = 4.0;
 
-  // 图标 token：行内 18、常规 20、导航/操作 24、大图标 40。
+  // 行内图标 18，普通操作与返回 20，主导航与重点状态 24。
   // 品牌标识、头像等图形尺寸属于组件自身，不强行套用图标 token。
   static const iconXs = 14.0; // 与 12 号元信息文字同量级的行内图标。
   static const iconSm = 18.0;
@@ -62,6 +62,19 @@ abstract final class AppMetrics {
   static const iconLg = 24.0;
   static const iconXl = 40.0;
   static const iconDisplay = 32.0; // 空态/引导区的装饰图标。
+
+  /// 点击范围由按钮提供。以下尺寸只描述可见的反馈和底色。
+  static const iconButtonFeedback = 32.0;
+  static const controlSurfaceMinHeight = 36.0;
+  static const iconButtonSurface = controlSurfaceMinHeight;
+  static const inlineHelpSize = 28.0;
+  static const textButtonPadding = EdgeInsets.symmetric(
+    horizontal: rowHorizontalInset,
+    vertical: spaceSm,
+  );
+
+  /// 相邻菜单项各留半个间隔，按下和选中时轮廓也能分开。
+  static const menuItemMargin = EdgeInsets.symmetric(vertical: spaceXs / 2);
 }
 
 /// 全站统一的动画曲线与节奏规格；作为 ThemeExtension 随主题树传递。

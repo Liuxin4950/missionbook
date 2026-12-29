@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../core/theme/app_theme.dart';
 import '../../core/theme/app_tokens.dart';
 import '../../core/theme/colors.dart';
 
@@ -9,14 +10,12 @@ class AppInteractiveSurface extends StatefulWidget {
     super.key,
     required this.child,
     this.onTap,
+    this.onLongPress,
     this.selected = false,
     this.enabled = true,
     this.baseColor = Colors.transparent,
     this.selectedColor,
-    this.padding = const EdgeInsets.symmetric(
-      horizontal: AppMetrics.rowHorizontalInset,
-      vertical: AppMetrics.spaceSm,
-    ),
+    this.padding = AppMetrics.textButtonPadding,
     this.minHeight = AppMetrics.touchTargetMin,
     this.borderRadius = AppMetrics.radiusMd,
     this.shape,
@@ -25,6 +24,7 @@ class AppInteractiveSurface extends StatefulWidget {
 
   final Widget child;
   final VoidCallback? onTap;
+  final VoidCallback? onLongPress;
   final bool selected;
   final bool enabled;
   final Color baseColor;
@@ -55,18 +55,17 @@ class _AppInteractiveSurfaceState extends State<AppInteractiveSurface> {
     final background = widget.selected
         ? widget.selectedColor ?? context.appColors.primarySoft
         : widget.baseColor;
-    final border = _focused && widget.enabled
-        ? context.appColors.primary
-        : Colors.transparent;
     final baseShape =
         widget.shape ??
         RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(widget.borderRadius),
         );
-    final effectiveShape = baseShape.copyWith(side: BorderSide(color: border));
+    final effectiveShape = _focused && widget.enabled
+        ? baseShape.copyWith(side: BorderSide(color: context.appColors.primary))
+        : baseShape;
 
     return Semantics(
-      button: widget.onTap != null,
+      button: widget.onTap != null || widget.onLongPress != null,
       enabled: widget.enabled,
       selected: widget.selected,
       child: Material(
@@ -75,6 +74,7 @@ class _AppInteractiveSurfaceState extends State<AppInteractiveSurface> {
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: widget.enabled ? widget.onTap : null,
+          onLongPress: widget.enabled ? widget.onLongPress : null,
           onFocusChange: _setFocused,
           hoverColor: widget.selected && !widget.showHoverWhenSelected
               ? Colors.transparent
@@ -145,29 +145,15 @@ class AppPillButton extends StatelessWidget {
             foregroundColor: foregroundStates,
             iconColor: foregroundStates,
             foregroundBuilder: (context, states, content) {
-              final focused = states.contains(WidgetState.focused);
-              final alpha = states.contains(WidgetState.pressed)
-                  ? .16
-                  : focused || states.contains(WidgetState.hovered)
-                  ? .09
-                  : .0;
               return AnimatedContainer(
                 key: surfaceKey,
                 duration: AppMotion.resolve(context, AppMotion.quick),
                 curve: AppMotion.curveOf(context),
-                decoration: ShapeDecoration(
-                  color: highlight == null
-                      ? Color.alphaBlend(
-                          palette.primary.withValues(alpha: alpha),
-                          background,
-                        )
-                      : background,
-                  shape: StadiumBorder(
-                    side: BorderSide(
-                      color: focused ? palette.primary : Colors.transparent,
-                      strokeAlign: BorderSide.strokeAlignInside,
-                    ),
-                  ),
+                decoration: AppTheme.compactFeedbackDecoration(
+                  states,
+                  tint: palette.primary,
+                  background: background,
+                  highlightBackground: highlight == null,
                 ),
                 child: content,
               );

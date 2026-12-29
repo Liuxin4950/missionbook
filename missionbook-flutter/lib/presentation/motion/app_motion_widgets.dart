@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../application/settings/appearance_settings.dart';
+import '../../core/theme/app_theme.dart';
 import '../../core/theme/app_tokens.dart';
 
 /// 将应用层曲线偏好映射为核心主题令牌 [AppMotionSpec]。
@@ -31,49 +32,16 @@ class MotionSettingsHost extends StatelessWidget {
       final reduced = settings.reduceMotion(systemMedia.disableAnimations);
       final theme = Theme.of(context);
       final spec = settings.curveStyle.spec;
-      final feedbackDuration = reduced
-          ? Duration.zero
-          : spec.scaleDuration(AppMotion.quick);
       return MotionSettingsScope(
         settings: settings,
         systemReducedMotion: systemMedia.disableAnimations,
         child: MediaQuery(
           data: systemMedia.copyWith(disableAnimations: reduced),
           child: Theme(
-            data: theme.copyWith(
-              extensions: [
-                for (final extension in theme.extensions.values)
-                  if (extension is! AppMotionSpec) extension,
-                spec,
-              ],
-              filledButtonTheme: FilledButtonThemeData(
-                style: (theme.filledButtonTheme.style ?? const ButtonStyle())
-                    .copyWith(animationDuration: feedbackDuration),
-              ),
-              outlinedButtonTheme: OutlinedButtonThemeData(
-                style: (theme.outlinedButtonTheme.style ?? const ButtonStyle())
-                    .copyWith(animationDuration: feedbackDuration),
-              ),
-              textButtonTheme: TextButtonThemeData(
-                style: (theme.textButtonTheme.style ?? const ButtonStyle())
-                    .copyWith(animationDuration: feedbackDuration),
-              ),
-              iconButtonTheme: IconButtonThemeData(
-                style: (theme.iconButtonTheme.style ?? const ButtonStyle())
-                    .copyWith(animationDuration: feedbackDuration),
-              ),
-              expansionTileTheme: theme.expansionTileTheme.copyWith(
-                expansionAnimationStyle: AnimationStyle(
-                  duration: reduced
-                      ? Duration.zero
-                      : spec.scaleDuration(AppMotion.standard),
-                  reverseDuration: reduced
-                      ? Duration.zero
-                      : spec.scaleDuration(AppMotion.exit),
-                  curve: spec.curve,
-                  reverseCurve: spec.exitCurve,
-                ),
-              ),
+            data: AppTheme.withMotion(
+              theme,
+              spec,
+              reduced: reduced,
               pageTransitionsTheme: PageTransitionsTheme(
                 builders: {
                   for (final platform in TargetPlatform.values)

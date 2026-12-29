@@ -116,7 +116,6 @@ class _PlanningBackupCardState extends State<PlanningBackupCard> {
           Text('个人资料库备份', style: Theme.of(context).textTheme.titleMedium),
           const Text('独立 ZIP，默认包含目录、阅读进度和引用。'),
           CheckboxListTile(
-            contentPadding: EdgeInsets.zero,
             title: const Text('带上原件'),
             value: _originals,
             onChanged: _token != null
@@ -124,7 +123,6 @@ class _PlanningBackupCardState extends State<PlanningBackupCard> {
                 : (value) => setState(() => _originals = value!),
           ),
           CheckboxListTile(
-            contentPadding: EdgeInsets.zero,
             title: const Text('带上解析结果'),
             subtitle: const Text('可能包含教材全文'),
             value: _results,

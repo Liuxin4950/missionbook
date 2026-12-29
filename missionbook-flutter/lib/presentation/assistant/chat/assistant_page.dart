@@ -415,19 +415,18 @@ class _AssistantPageState extends State<AssistantPage> {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       if (wide)
-                        AnimatedContainer(
+                        AppAnimatedSize(
                           key: const Key('assistant-sidebar-pane'),
-                          duration: AppMotion.resolve(
-                            context,
-                            AppMotion.navigation,
+                          duration: AppMotion.navigation,
+                          alignment: Alignment.centerLeft,
+                          child: SizedBox(
+                            width: sidebarVisible
+                                ? _sidebarWidth(box.maxWidth)
+                                : AppMetrics.touchTargetMin,
+                            child: sidebarVisible
+                                ? _buildSidebar(controller)
+                                : _buildCollapsedSidebar(),
                           ),
-                          curve: AppMotion.curveOf(context),
-                          width: sidebarVisible
-                              ? _sidebarWidth(box.maxWidth)
-                              : AppMetrics.touchTargetMin,
-                          child: sidebarVisible
-                              ? _buildSidebar(controller)
-                              : _buildCollapsedSidebar(),
                         ),
                       Expanded(
                         child: Column(
@@ -545,16 +544,8 @@ class _AssistantPageState extends State<AssistantPage> {
           : Row(
               children: [
                 _buildSidebarDrawerButton(),
-                // 标题区只是模式菜单的文字入口，不铺整块悬停/按压底色。
-                Expanded(
-                  child: Theme(
-                    data: Theme.of(context).copyWith(
-                      hoverColor: Colors.transparent,
-                      highlightColor: Colors.transparent,
-                    ),
-                    child: _buildCompactModeMenu(title: title),
-                  ),
-                ),
+                // 文字入口只包住标题和模式，长标题仍可在剩余宽度内省略。
+                Flexible(child: _buildCompactModeMenu(title: title)),
               ],
             ),
       showBackButton: widget.showBack && !wide,
@@ -851,7 +842,7 @@ class _AssistantPageState extends State<AssistantPage> {
         child: Padding(
           padding: const EdgeInsets.fromLTRB(
             AppMetrics.spaceMd,
-            12,
+            AppMetrics.spaceSm,
             AppMetrics.spaceMd,
             AppMetrics.spaceXl,
           ),
@@ -874,7 +865,7 @@ class _AssistantPageState extends State<AssistantPage> {
         child: Padding(
           padding: const EdgeInsets.fromLTRB(
             AppMetrics.spaceMd,
-            12,
+            AppMetrics.spaceSm,
             AppMetrics.spaceMd,
             AppMetrics.spaceXl,
           ),
@@ -888,7 +879,6 @@ class _AssistantPageState extends State<AssistantPage> {
     AssistantController controller, {
     required bool inDrawer,
   }) {
-    final appColors = context.appColors;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -897,7 +887,7 @@ class _AssistantPageState extends State<AssistantPage> {
           child: Row(
             children: [
               if (!inDrawer && widget.showBack)
-                _buildSidebarBackButton(appColors),
+                AppBackButton(onPressed: _handleBack),
               if (inDrawer)
                 Padding(
                   padding: const EdgeInsets.only(left: AppMetrics.spaceXs),
@@ -919,15 +909,7 @@ class _AssistantPageState extends State<AssistantPage> {
                 onPressed: inDrawer
                     ? _closeSidebarDrawer
                     : () => setState(() => _sidebarCollapsed = true),
-                style: IconButton.styleFrom(
-                  fixedSize: const Size.square(AppMetrics.touchTargetMin),
-                  padding: EdgeInsets.zero,
-                  foregroundColor: appColors.textSecondary,
-                ),
-                icon: const Icon(
-                  Icons.keyboard_double_arrow_left_rounded,
-                  size: AppMetrics.iconMd,
-                ),
+                icon: const Icon(Icons.keyboard_double_arrow_left_rounded),
               ),
             ],
           ),
@@ -1011,106 +993,63 @@ class _AssistantPageState extends State<AssistantPage> {
     );
   }
 
-  Widget _buildCompactModeMenu({
-    Key? key,
-    ButtonStyle? style,
-    double? iconSize,
-    String? title,
-  }) {
+  Widget _buildCompactModeMenu({Key? key, ButtonStyle? style, String? title}) {
     final selected = _developmentModeSelected;
     final label = _modeLabels[selected]!;
     final theme = Theme.of(context);
-    return PopupMenuButton<bool>(
+    return AppMenuButton<bool>(
       key: key ?? const Key('assistant-mode-switch-compact'),
       tooltip: '当前模式：$label',
-      popUpAnimationStyle: AppMotion.overlayStyle(context),
       onSelected: _selectMode,
       itemBuilder: (context) => [
         for (final entry in _modeLabels.entries)
-          PopupMenuItem<bool>(
+          AppMenuItem<bool>(
             value: entry.key,
-            padding: const EdgeInsets.symmetric(horizontal: AppMetrics.spaceXs),
-            child: Semantics(
-              selected: selected == entry.key,
-              inMutuallyExclusiveGroup: true,
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  color: selected == entry.key
-                      ? context.appColors.primarySoft
-                      : null,
-                  borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
-                ),
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(
-                    minHeight: AppMetrics.touchTargetMin,
-                  ),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: AppMetrics.rowHorizontalInset,
-                    ),
-                    child: AppMenuLabel(
-                      label: entry.value,
-                      icon: _modeIcons[entry.key],
-                      selected: selected == entry.key,
-                    ),
-                  ),
-                ),
-              ),
-            ),
+            selected: selected == entry.key,
+            label: entry.value,
+            icon: _modeIcons[entry.key],
           ),
       ],
-      style:
-          style ??
-          IconButton.styleFrom(
-            minimumSize: const Size.square(AppMetrics.touchTargetMin),
-          ),
-      icon: title == null ? Icon(_modeIcons[selected], size: iconSize) : null,
-      borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
+      style: style,
+      icon: title == null ? Icon(_modeIcons[selected]) : null,
       child: title == null
           ? null
-          : SizedBox(
-              height: AppMetrics.topBarHeight,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: AppMetrics.spaceXs,
+          : Column(
+              mainAxisSize: MainAxisSize.min,
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Flexible(
+                  child: Text(
+                    title,
+                    style: theme.textTheme.titleMedium,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
                 ),
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Flexible(
-                      child: Text(
-                        title,
-                        style: theme.textTheme.titleMedium,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                    Flexible(
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Flexible(
-                            child: Text(
-                              label,
-                              style: theme.textTheme.labelMedium?.copyWith(
-                                color: context.appColors.primary,
-                              ),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                          Icon(
-                            Icons.expand_more_rounded,
-                            size: AppMetrics.iconSm,
+                Flexible(
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Flexible(
+                        child: Text(
+                          label,
+                          style: theme.textTheme.labelMedium?.copyWith(
                             color: context.appColors.primary,
                           ),
-                        ],
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
                       ),
-                    ),
-                  ],
+                      Icon(
+                        Icons.expand_more_rounded,
+                        size: AppMetrics.iconSm,
+                        color: context.appColors.primary,
+                      ),
+                    ],
+                  ),
                 ),
-              ),
+              ],
             ),
     );
   }
@@ -1118,44 +1057,35 @@ class _AssistantPageState extends State<AssistantPage> {
   Widget _buildLibrarySpaceNavItem({required bool closeDrawer}) {
     final appColors = context.appColors;
     final selected = _librarySpaceSelected;
-    return Material(
-      color: selected ? appColors.primarySoft : Colors.transparent,
-      borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        key: const Key('assistant-sidebar-library'),
-        onTap: () {
-          if (closeDrawer) _closeSidebarDrawer();
-          _inputFocus.unfocus();
-          setState(() => _librarySpaceSelected = true);
-        },
-        child: Padding(
-          padding: const EdgeInsets.symmetric(
-            horizontal: AppMetrics.spaceSm,
-            vertical: AppMetrics.spaceSm,
+    return AppInteractiveSurface(
+      key: const Key('assistant-sidebar-library'),
+      selected: selected,
+      showHoverWhenSelected: false,
+      onTap: () {
+        if (closeDrawer) _closeSidebarDrawer();
+        _inputFocus.unfocus();
+        setState(() => _librarySpaceSelected = true);
+      },
+      child: Row(
+        children: [
+          Icon(
+            Icons.folder_copy_outlined,
+            size: AppMetrics.iconSm,
+            color: selected ? appColors.primary : appColors.textSecondary,
           ),
-          child: Row(
-            children: [
-              Icon(
-                Icons.folder_copy_outlined,
-                size: AppMetrics.iconSm,
-                color: selected ? appColors.primary : appColors.textSecondary,
+          const SizedBox(width: AppMetrics.spaceSm),
+          Expanded(
+            child: Text(
+              '资料空间',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                color: selected ? appColors.primary : appColors.textPrimary,
+                fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
               ),
-              const SizedBox(width: AppMetrics.spaceSm),
-              Expanded(
-                child: Text(
-                  '资料空间',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                    color: selected ? appColors.primary : appColors.textPrimary,
-                    fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                  ),
-                ),
-              ),
-            ],
+            ),
           ),
-        ),
+        ],
       ),
     );
   }
@@ -1353,17 +1283,6 @@ class _AssistantPageState extends State<AssistantPage> {
     return width >= AppLayout.assistantSidebarBreakpoint * textScale;
   }
 
-  Widget _buildSidebarBackButton(AppColors appColors) => IconButton(
-    tooltip: '返回',
-    onPressed: _handleBack,
-    style: IconButton.styleFrom(
-      fixedSize: const Size.square(AppMetrics.touchTargetMin),
-      padding: EdgeInsets.zero,
-      foregroundColor: appColors.textSecondary,
-    ),
-    icon: const Icon(Icons.arrow_back_rounded, size: AppMetrics.iconMd),
-  );
-
   Widget _buildCollapsedSidebar() {
     final appColors = context.appColors;
     return DecoratedBox(
@@ -1383,30 +1302,19 @@ class _AssistantPageState extends State<AssistantPage> {
           padding: const EdgeInsets.symmetric(vertical: AppMetrics.spaceSm),
           child: Column(
             children: [
-              if (widget.showBack) _buildSidebarBackButton(appColors),
+              if (widget.showBack) AppBackButton(onPressed: _handleBack),
               const SizedBox(height: AppMetrics.spaceXs),
               IconButton(
                 key: const Key('assistant-sidebar-expand'),
                 tooltip: '展开会话侧栏',
                 onPressed: () => setState(() => _sidebarCollapsed = false),
-                style: IconButton.styleFrom(
-                  fixedSize: const Size.square(AppMetrics.touchTargetMin),
-                  padding: EdgeInsets.zero,
-                  foregroundColor: appColors.textSecondary,
-                ),
-                icon: const Icon(
-                  Icons.keyboard_double_arrow_right_rounded,
-                  size: AppMetrics.iconMd,
-                ),
+                icon: const Icon(Icons.keyboard_double_arrow_right_rounded),
               ),
               const Divider(height: AppMetrics.spaceLg),
               _buildCompactModeMenu(
                 key: const Key('assistant-sidebar-collapsed-mode'),
-                iconSize: AppMetrics.iconMd,
                 style: AppTheme.surfaceIconButtonStyle(
                   context,
-                  fixedSize: const Size.square(AppMetrics.touchTargetMin),
-                  padding: EdgeInsets.zero,
                   backgroundColor: _librarySpaceSelected
                       ? null
                       : appColors.primarySoft,
@@ -1428,8 +1336,6 @@ class _AssistantPageState extends State<AssistantPage> {
                   },
                   style: AppTheme.surfaceIconButtonStyle(
                     context,
-                    fixedSize: const Size.square(AppMetrics.touchTargetMin),
-                    padding: EdgeInsets.zero,
                     backgroundColor: _librarySpaceSelected
                         ? appColors.primarySoft
                         : null,
@@ -1831,9 +1737,11 @@ class _AssistantPageState extends State<AssistantPage> {
             key: const Key('assistant-voice-call-button'),
             tooltip: voiceCall.active ? '查看语音通话' : '语音通话',
             isSelected: voiceCall.active,
-            color: voiceCall.active ? context.appColors.primary : null,
             onPressed: () => unawaited(_openVoiceCallSheet(voiceCall)),
-            selectedIcon: const Icon(Icons.phone_in_talk_rounded),
+            selectedIcon: Icon(
+              Icons.phone_in_talk_rounded,
+              color: context.appColors.primary,
+            ),
             icon: const Icon(Icons.phone_in_talk_outlined),
           ),
         ),
@@ -1845,9 +1753,11 @@ class _AssistantPageState extends State<AssistantPage> {
             key: const Key('assistant-read-aloud'),
             tooltip: reader.enabled ? '关闭语音朗读' : '开启语音朗读',
             isSelected: reader.enabled,
-            color: reader.enabled ? context.appColors.primary : null,
             onPressed: () => unawaited(reader.setEnabled(!reader.enabled)),
-            selectedIcon: const Icon(Icons.volume_up_rounded),
+            selectedIcon: Icon(
+              Icons.volume_up_rounded,
+              color: context.appColors.primary,
+            ),
             icon: const Icon(Icons.volume_off_rounded),
           ),
         ),

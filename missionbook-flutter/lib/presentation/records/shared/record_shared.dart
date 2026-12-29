@@ -92,13 +92,6 @@ class _MaterialRecordSourceState extends State<MaterialRecordSource> {
                   tooltip: '来源读取失败，点击重试',
                   onPressed: _load,
                   icon: const Icon(Icons.refresh, size: AppMetrics.iconSm),
-                  iconSize: AppMetrics.iconSm,
-                  visualDensity: VisualDensity.compact,
-                  padding: EdgeInsets.zero,
-                  constraints: const BoxConstraints(
-                    minWidth: AppMetrics.touchTargetMin,
-                    minHeight: AppMetrics.touchTargetMin,
-                  ),
                 )
               : TextButton(onPressed: _load, child: const Text('来源读取失败，重试'));
         }
@@ -127,13 +120,6 @@ class _MaterialRecordSourceState extends State<MaterialRecordSource> {
                   if (mounted) _load();
                 },
                 icon: const Icon(Icons.link, size: AppMetrics.iconSm),
-                iconSize: AppMetrics.iconSm,
-                visualDensity: VisualDensity.compact,
-                padding: EdgeInsets.zero,
-                constraints: const BoxConstraints(
-                  minWidth: AppMetrics.touchTargetMin,
-                  minHeight: AppMetrics.touchTargetMin,
-                ),
               )
             : TextButton(
                 onPressed: () async {

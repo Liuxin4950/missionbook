@@ -208,8 +208,7 @@ class _GoalsPageState extends State<GoalsPage> with WidgetsBindingObserver {
                   action: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      PopupMenuButton<String>(
-                        popUpAnimationStyle: AppMotion.overlayStyle(context),
+                      AppMenuButton<String>(
                         key: const Key('goal-more-filters'),
                         tooltip: '更多目标操作',
                         onSelected: (value) {
@@ -223,27 +222,21 @@ class _GoalsPageState extends State<GoalsPage> with WidgetsBindingObserver {
                         },
                         itemBuilder: (_) => [
                           if (_selectedStatus == GoalStatus.active)
-                            const PopupMenuItem(
+                            const AppMenuItem(
                               key: Key('goal-import-menu'),
                               value: 'import',
-                              child: AppMenuLabel(
-                                label: '导入目标大纲',
-                                icon: Icons.upload_file_outlined,
-                              ),
+                              label: '导入目标大纲',
+                              icon: Icons.upload_file_outlined,
                             ),
-                          const PopupMenuItem(
+                          const AppMenuItem(
                             value: 'archived',
-                            child: AppMenuLabel(
-                              label: '已归档的目标',
-                              icon: Icons.archive_outlined,
-                            ),
+                            label: '已归档的目标',
+                            icon: Icons.archive_outlined,
                           ),
-                          const PopupMenuItem(
+                          const AppMenuItem(
                             value: 'dropped',
-                            child: AppMenuLabel(
-                              label: '已放弃的目标',
-                              icon: Icons.cancel_outlined,
-                            ),
+                            label: '已放弃的目标',
+                            icon: Icons.cancel_outlined,
                           ),
                         ],
                         icon: const Icon(Icons.more_horiz),
@@ -257,8 +250,6 @@ class _GoalsPageState extends State<GoalsPage> with WidgetsBindingObserver {
                           style: AppTheme.surfaceIconButtonStyle(
                             context,
                             overlayTint: context.appColors.onPrimary,
-                            fixedSize: const Size(48, 48),
-                            shape: const CircleBorder(),
                           ),
                           icon: Icon(
                             Icons.add_rounded,

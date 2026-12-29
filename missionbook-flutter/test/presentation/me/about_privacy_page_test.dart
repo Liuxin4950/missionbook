@@ -67,7 +67,10 @@ void main() {
     await tester.scrollUntilVisible(
       lastSection,
       300,
-      scrollable: find.byType(Scrollable).last,
+      scrollable: find.descendant(
+        of: find.byType(PrivacyPolicyPage),
+        matching: find.byType(Scrollable),
+      ),
     );
     expect(find.text('7. 联系方式和政策更新'), findsOneWidget);
   });
@@ -96,7 +99,10 @@ void main() {
     await tester.scrollUntilVisible(
       lastSection,
       300,
-      scrollable: find.byType(Scrollable).last,
+      scrollable: find.descendant(
+        of: find.byType(PrivacyPolicyPage),
+        matching: find.byType(Scrollable),
+      ),
     );
     expect(lastSection, findsOneWidget);
     expect(tester.takeException(), isNull);

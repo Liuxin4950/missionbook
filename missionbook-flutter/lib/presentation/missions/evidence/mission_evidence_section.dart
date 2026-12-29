@@ -639,13 +639,6 @@ class MissionEvidenceSectionState extends State<MissionEvidenceSection>
                         ? null
                         : () => setState(() => _expanded = false),
                     icon: const Icon(Icons.expand_less_rounded),
-                    iconSize: AppMetrics.iconMd,
-                    visualDensity: VisualDensity.compact,
-                    padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints(
-                      minWidth: AppMetrics.touchTargetMin,
-                      minHeight: AppMetrics.touchTargetMin,
-                    ),
                   ),
               ],
             ),
@@ -714,49 +707,51 @@ class MissionEvidenceSectionState extends State<MissionEvidenceSection>
                     spacing: AppMetrics.spaceMd,
                     runSpacing: AppMetrics.spaceSm,
                     children: [
-                    OutlinedButton.icon(
-                      key: const Key('evidence-add-text'),
-                      onPressed: _locked ? null : () => _addText(),
-                      icon: const Icon(Icons.notes_rounded),
-                      label: const Text('添加文本'),
-                    ),
-                    OutlinedButton.icon(
-                      key: const Key('evidence-add-code'),
-                      onPressed: _locked
-                          ? null
-                          : () => _addText(ContentType.code),
-                      icon: const Icon(Icons.code_rounded),
-                      label: const Text('添加代码'),
-                    ),
-                    OutlinedButton.icon(
-                      key: const Key('evidence-add-manual'),
-                      onPressed: _locked
-                          ? null
-                          : () => _addText(ContentType.manualRecord),
-                      icon: const Icon(Icons.edit_note_rounded),
-                      label: const Text('手动记录'),
-                    ),
-                    OutlinedButton.icon(
-                      key: const Key('evidence-add-image'),
-                      onPressed: _locked ? null : _addAttachment,
-                      icon: const Icon(Icons.add_photo_alternate_outlined),
-                      label: Text(_preparingImages ? '图片准备中' : '添加图片'),
-                    ),
-                    OutlinedButton.icon(
-                      key: const Key('evidence-add-file'),
-                      onPressed: _locked ? null : () => _addAttachment(file: true),
-                      icon: const Icon(Icons.attach_file_rounded),
-                      label: const Text('添加文件'),
-                    ),
-                    if (_cameraAvailable)
                       OutlinedButton.icon(
-                        key: const Key('evidence-add-camera'),
+                        key: const Key('evidence-add-text'),
+                        onPressed: _locked ? null : () => _addText(),
+                        icon: const Icon(Icons.notes_rounded),
+                        label: const Text('添加文本'),
+                      ),
+                      OutlinedButton.icon(
+                        key: const Key('evidence-add-code'),
                         onPressed: _locked
                             ? null
-                            : () => setState(() => _cameraOpen = true),
-                        icon: const Icon(Icons.camera_alt_outlined),
-                        label: const Text('拍照'),
+                            : () => _addText(ContentType.code),
+                        icon: const Icon(Icons.code_rounded),
+                        label: const Text('添加代码'),
                       ),
+                      OutlinedButton.icon(
+                        key: const Key('evidence-add-manual'),
+                        onPressed: _locked
+                            ? null
+                            : () => _addText(ContentType.manualRecord),
+                        icon: const Icon(Icons.edit_note_rounded),
+                        label: const Text('手动记录'),
+                      ),
+                      OutlinedButton.icon(
+                        key: const Key('evidence-add-image'),
+                        onPressed: _locked ? null : _addAttachment,
+                        icon: const Icon(Icons.add_photo_alternate_outlined),
+                        label: Text(_preparingImages ? '图片准备中' : '添加图片'),
+                      ),
+                      OutlinedButton.icon(
+                        key: const Key('evidence-add-file'),
+                        onPressed: _locked
+                            ? null
+                            : () => _addAttachment(file: true),
+                        icon: const Icon(Icons.attach_file_rounded),
+                        label: const Text('添加文件'),
+                      ),
+                      if (_cameraAvailable)
+                        OutlinedButton.icon(
+                          key: const Key('evidence-add-camera'),
+                          onPressed: _locked
+                              ? null
+                              : () => setState(() => _cameraOpen = true),
+                          icon: const Icon(Icons.camera_alt_outlined),
+                          label: const Text('拍照'),
+                        ),
                     ],
                   ),
                 ),

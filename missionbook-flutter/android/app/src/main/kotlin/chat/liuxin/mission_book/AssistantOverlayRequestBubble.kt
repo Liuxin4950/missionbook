@@ -56,18 +56,12 @@ internal class AssistantOverlayRequestBubble(
 
     init {
         orientation = VERTICAL
-        setPadding(dp(AssistantNativeTheme.spaceMd), 0,
-            dp(AssistantNativeTheme.spaceMd), dp(AssistantNativeTheme.spaceSm))
-        background = AssistantNativeTheme.surface(
-            context, p.cardSurface,
-            AssistantNativeTheme.radiusLg, p.hairline, 1f,
-        )
-        elevation = dp(6).toFloat()
+        AssistantNativeTheme.styleOverlayPanel(this, p)
         addView(header(AssistantOverlayPendingRules.kindLabel(request["kind"] as? String)), LayoutParams(-1, -2))
         val body = LinearLayout(context).apply { orientation = VERTICAL }
         addView(ScrollView(context).apply { addView(body) }, LayoutParams(-1, -2, 1f))
         val summary = (request["summary"] as? String).orEmpty().trim().ifBlank { "助手有新消息" }
-        body.addView(textView(summary, AssistantNativeTheme.textBody, p.textPrimary).apply {
+        body.addView(textView(summary, AssistantNativeTheme.overlayText, p.textPrimary).apply {
             setLineSpacing(0f, 1.15f)
             setTypeface(null, Typeface.BOLD)
             setOnClickListener { if (!busy) onOpen() }
@@ -104,9 +98,8 @@ internal class AssistantOverlayRequestBubble(
         if (textSpec != null) {
             val input = EditText(context).apply {
                 hint = "补充情况…"
-                textSize = AssistantNativeTheme.textMetadata
+                AssistantNativeTheme.text(this, AssistantNativeTheme.overlayText, p.textPrimary)
                 minHeight = dp(AssistantNativeTheme.minTouchDp)
-                includeFontPadding = false
                 maxLines = 3
                 inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
                 imeOptions = EditorInfo.IME_ACTION_SEND or EditorInfo.IME_FLAG_NO_EXTRACT_UI
@@ -115,7 +108,6 @@ internal class AssistantOverlayRequestBubble(
                 background = InsetDrawable(AssistantNativeTheme.inputSurface(context), 0, inset, 0, inset)
                 setPadding(dp(AssistantNativeTheme.spaceMd), dp(AssistantNativeTheme.spaceSm),
                     dp(AssistantNativeTheme.spaceMd), dp(AssistantNativeTheme.spaceSm))
-                setTextColor(p.textPrimary)
                 setHintTextColor(p.textSecondary)
                 setOnTouchListener { _, event ->
                     if (event.actionMasked == MotionEvent.ACTION_DOWN) {
@@ -161,24 +153,13 @@ internal class AssistantOverlayRequestBubble(
             imageTintList = ColorStateList.valueOf(p.primary)
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }, LayoutParams(dp(AssistantNativeTheme.overlayIcon), dp(AssistantNativeTheme.overlayIcon)))
-        addView(textView(assistantName, AssistantNativeTheme.textBody, p.textPrimary).apply {
-            setTypeface(null, Typeface.BOLD)
-            maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
-            setPadding(dp(AssistantNativeTheme.spaceXs), 0, 0, 0)
-        }, LayoutParams(0, -2, 1f))
+        addView(AssistantNativeTheme.panelTitle(context, assistantName, p), LayoutParams(0, -2, 1f))
         addView(textView(kind, AssistantNativeTheme.textCaption, p.primary).apply {
             background = AssistantNativeTheme.surface(context, p.primarySoft, AssistantNativeTheme.radiusXxl)
             setPadding(dp(AssistantNativeTheme.spaceSm), dp(AssistantNativeTheme.spaceXs),
                 dp(AssistantNativeTheme.spaceSm), dp(AssistantNativeTheme.spaceXs))
         }, LayoutParams(-2, -2))
-        addView(android.widget.ImageButton(context).apply {
-            setImageResource(R.drawable.assistant_close)
-            imageTintList = ColorStateList.valueOf(p.textSecondary)
-            contentDescription = "收起提醒"
-            AssistantNativeTheme.styleOverlayIcon(this, p.cardSurface)
-            setOnClickListener { if (!busy) onDismiss() }
-        }, LayoutParams(dp(AssistantNativeTheme.minTouchDp), dp(AssistantNativeTheme.minTouchDp)))
+        addView(AssistantNativeTheme.minimizeButton(context, "收起提醒", p) { if (!busy) onDismiss() })
     }
 
     private fun actionButton(label: String, action: String, enabled: Boolean = true, onClick: () -> Unit): TextView =
@@ -193,9 +174,7 @@ internal class AssistantOverlayRequestBubble(
     private fun textView(text: String, size: Float, color: Int): TextView =
         TextView(context).apply {
             this.text = text
-            setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, size)
-            setTextColor(color)
-            includeFontPadding = false
+            AssistantNativeTheme.text(this, size, color)
         }
 
     private fun submit(spec: Map<*, *>, text: String?) {

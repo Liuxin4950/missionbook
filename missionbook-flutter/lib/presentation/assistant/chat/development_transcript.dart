@@ -1092,10 +1092,6 @@ class _DevelopmentFinalAnswerState extends State<DevelopmentFinalAnswer> {
                   IconButton(
                     key: const Key('development-copy-answer'),
                     tooltip: '复制回复',
-                    constraints: const BoxConstraints.tightFor(
-                      width: AppMetrics.touchTargetMin,
-                      height: AppMetrics.touchTargetMin,
-                    ),
                     onPressed: _copy,
                     icon: const Icon(
                       Icons.copy_rounded,
@@ -1105,10 +1101,6 @@ class _DevelopmentFinalAnswerState extends State<DevelopmentFinalAnswer> {
                   IconButton(
                     key: const Key('development-select-answer'),
                     tooltip: '选择文字',
-                    constraints: const BoxConstraints.tightFor(
-                      width: AppMetrics.touchTargetMin,
-                      height: AppMetrics.touchTargetMin,
-                    ),
                     onPressed: _selectText,
                     icon: const Icon(
                       Icons.text_fields_rounded,

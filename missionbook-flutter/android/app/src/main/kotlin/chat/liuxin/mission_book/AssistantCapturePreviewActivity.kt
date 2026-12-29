@@ -5,10 +5,9 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.graphics.Color
 import android.os.Bundle
 import android.view.Gravity
-import android.view.View
+import android.view.WindowInsets
 import android.widget.HorizontalScrollView
 import android.widget.ScrollView
 import android.widget.ImageView
@@ -16,6 +15,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import java.io.File
+import chat.liuxin.mission_book.AssistantNativeTheme as Theme
 
 /** 截图批次预览：查看、删除、调整顺序；修改立即回传当前截图会话。 */
 internal class AssistantCapturePreviewActivity : Activity() {
@@ -23,6 +23,9 @@ internal class AssistantCapturePreviewActivity : Activity() {
     private var callback: ((List<File>) -> Unit)? = null
     private val readOnly get() = intent.getBooleanExtra("previewOnly", false)
     private var index = 0
+    private val colors by lazy { Theme.palette(this) }
+    private var earlier = emptyList<AssistantOverlayAction>()
+    private var later = emptyList<AssistantOverlayAction>()
     private var preview: ImageView? = null
     private var strip: LinearLayout? = null
     private var title: TextView? = null
@@ -68,42 +71,66 @@ internal class AssistantCapturePreviewActivity : Activity() {
     private fun build() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.BLACK)
-            setPadding(dp(12), dp(12), dp(12), dp(12))
+            setBackgroundColor(colors.cardSurface)
+            if (android.os.Build.VERSION.SDK_INT >= 30) {
+                setOnApplyWindowInsetsListener { view, insets ->
+                    val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+                    view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+                    insets
+                }
+            }
         }
         val top = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            val inset = dp(Theme.overlayPanelInset)
+            setPadding(inset, 0, inset, 0)
         }
-        top.addView(textButton("返回") { finish() })
-        title = TextView(this).apply {
-            setTextColor(Color.WHITE)
-            setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, AssistantNativeTheme.textBody)
+        top.addView(Theme.panelIcon(this, R.drawable.assistant_back, "返回截图工具栏", colors) { finish() })
+        title = Theme.panelTitle(this, "", colors).apply {
             gravity = Gravity.CENTER
+            setPadding(0, 0, 0, 0)
         }
-        top.addView(title, LinearLayout.LayoutParams(0, dp(44), 1f))
-        if (!readOnly) top.addView(textButton("删除") { deleteCurrent() })
+        top.addView(title, LinearLayout.LayoutParams(0, -2, 1f))
+        if (!readOnly) {
+            top.addView(AssistantOverlayAction(this, colors, "删除", tint = colors.error) { deleteCurrent() })
+        }
         root.addView(top)
         preview = ImageView(this).apply {
             scaleType = ImageView.ScaleType.FIT_CENTER
             adjustViewBounds = true
         }
-        val viewport = ScrollView(this).apply { addView(preview, -1, -2) }
-        root.addView(viewport, LinearLayout.LayoutParams(-1, 0, 1f))
-        val actions = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            setPadding(0, dp(8), 0, dp(4))
+        val viewport = ScrollView(this).apply {
+            setBackgroundColor(Theme.mediaBackground)
+            addView(preview, -1, -2)
         }
-        actions.addView(textButton("左移") { move(-1) })
-        actions.addView(textButton("上一张") { select(index - 1) })
-        actions.addView(textButton("下一张") { select(index + 1) })
-        actions.addView(textButton("右移") { move(1) })
-        if (!readOnly) root.addView(actions)
-        val scroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
-        strip = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        scroll.addView(strip)
-        if (!readOnly) root.addView(scroll, LinearLayout.LayoutParams(-1, dp(76)))
+        root.addView(viewport, LinearLayout.LayoutParams(-1, 0, 1f))
+        if (!readOnly) {
+            val actions = LinearLayout(this).apply {
+                gravity = Gravity.CENTER
+                val inset = dp(Theme.overlayPanelInset)
+                setPadding(inset, 0, inset, 0)
+            }
+            fun control(label: String, action: () -> Unit) =
+                AssistantOverlayAction(this, colors, label, action = action).also {
+                    actions.addView(it, LinearLayout.LayoutParams(0, -2, 1f))
+                }
+            val left = control("左移") { move(-1) }
+            val previous = control("上一张") { select(index - 1) }
+            val next = control("下一张") { select(index + 1) }
+            val right = control("右移") { move(1) }
+            earlier = listOf(left, previous)
+            later = listOf(next, right)
+            root.addView(actions)
+            strip = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            root.addView(HorizontalScrollView(this).apply {
+                isHorizontalScrollBarEnabled = false
+                addView(strip)
+            }, LinearLayout.LayoutParams(-1, -2))
+        } else {
+            strip = null
+            earlier = emptyList()
+            later = emptyList()
+        }
         setContentView(root)
         render()
     }
@@ -126,25 +153,28 @@ internal class AssistantCapturePreviewActivity : Activity() {
                 null
             }
         }
+        if (current != null && bitmap == null) {
+            Toast.makeText(this, "无法加载这张截图", Toast.LENGTH_SHORT).show()
+        }
         preview?.setImageBitmap(bitmap)
         preview?.scaleType = if (bitmap != null) ImageView.ScaleType.FIT_CENTER else ImageView.ScaleType.CENTER
         val container = strip ?: return
+        earlier.forEach { it.isEnabled = index > 0 }
+        later.forEach { it.isEnabled = index < files.lastIndex }
         container.removeAllViews()
-        files.forEachIndexed { position, file ->
-            val label = TextView(this).apply {
-                text = "${position + 1}"
-                setTextColor(if (position == index) AssistantNativeTheme.primary else Color.WHITE)
-                setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, AssistantNativeTheme.textBody)
-                gravity = Gravity.CENTER
-                minWidth = dp(48)
-                minHeight = dp(56)
-                setPadding(dp(8), 0, dp(8), 0)
-                setBackgroundColor(if (position == index) AssistantNativeTheme.accent else Color.parseColor("#33FFFFFF"))
-                setOnClickListener { select(position) }
+        container.visibility = if (files.size > 1) android.view.View.VISIBLE else android.view.View.GONE
+        for (position in files.indices) {
+            val selected = position == index
+            val label = AssistantOverlayAction(this, colors, (position + 1).toString(),
+                tint = if (selected) colors.primary else colors.textSecondary,
+                fill = if (selected) colors.primarySoft else colors.cardSurface,
+            ) { select(position) }
+            label.contentDescription = "第 ${position + 1} 张"
+            label.isSelected = selected
+            container.addView(label)
+            if (selected) label.post {
+                label.requestRectangleOnScreen(android.graphics.Rect(0, 0, label.width, label.height), true)
             }
-            container.addView(label, LinearLayout.LayoutParams(-2, dp(56)).apply {
-                marginEnd = dp(6)
-            })
         }
     }
 
@@ -182,20 +212,6 @@ internal class AssistantCapturePreviewActivity : Activity() {
         callback?.invoke(files.toList())
     }
 
-    private fun textButton(label: String, action: () -> Unit): TextView =
-        TextView(this).apply {
-            text = label
-            setTextColor(AssistantNativeTheme.accent)
-            setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, AssistantNativeTheme.textBody)
-            gravity = Gravity.CENTER
-            minWidth = dp(48)
-            minHeight = dp(44)
-            setPadding(dp(8), 0, dp(8), 0)
-            isClickable = true
-            contentDescription = label
-            setOnClickListener { action() }
-        }
-
     override fun onStop() {
         super.onStop()
         // 返回被截应用时即释放胶囊，避免预览退到后台后无法继续。
@@ -212,7 +228,7 @@ internal class AssistantCapturePreviewActivity : Activity() {
         super.onDestroy()
     }
 
-    private fun dp(value: Int): Int = (value * resources.displayMetrics.density + .5f).toInt()
+    private fun dp(value: Int): Int = Theme.dp(this, value)
 
     companion object {
         private val lock = Any()

@@ -232,12 +232,6 @@ class _ModelPickerDialog extends StatelessWidget {
                     ),
                     IconButton(
                       tooltip: '取消',
-                      visualDensity: VisualDensity.compact,
-                      padding: EdgeInsets.zero,
-                      constraints: const BoxConstraints.tightFor(
-                        width: 36,
-                        height: 36,
-                      ),
                       onPressed: () => Navigator.of(context).pop(),
                       icon: const Icon(
                         Icons.close_rounded,

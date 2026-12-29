@@ -47,7 +47,7 @@ internal data class OverlayVoiceStatus(val phase: String, val seconds: Int) {
 }
 
 /**
- * 悬浮球旁唯一的短时提示窗口：语音进度优先于截图提示，两者不会叠在一起。
+ * 悬浮球旁共用一个提示窗口。语音进度、截图回执、返回通话按优先级互斥。
  *
  * 只管理视图与定位；截图提示的超时、语音状态的生命周期由服务决定。
  * 气泡不存在或没有可显示内容时自动移除视图，但保留状态，等气泡重建后由服务重新同步。
@@ -61,14 +61,16 @@ internal class AssistantBubbleHint(
     private val dp: (Int) -> Int,
     private val configureParams: (WindowManager.LayoutParams) -> Unit,
     private val onCaptureClick: () -> Unit,
+    private val onReturnToCall: () -> Unit,
 ) {
-    private enum class Mode { NONE, CAPTURE, VOICE }
+    private enum class Mode { NONE, CAPTURE, VOICE, CALL }
 
     private var view: TextView? = null
     private var params: WindowManager.LayoutParams? = null
     private var renderedMode = Mode.NONE
     private var captureVisible = false
     private var voice: OverlayVoiceStatus? = null
+    private var callMinimized = false
 
     fun showCapture() {
         captureVisible = true
@@ -81,16 +83,18 @@ internal class AssistantBubbleHint(
         render()
     }
 
-    fun setVoice(status: OverlayVoiceStatus?) {
-        if (voice == status) return
+    fun setStatus(status: OverlayVoiceStatus?, returnToCall: Boolean) {
+        if (voice == status && callMinimized == returnToCall) return
         voice = status
+        callMinimized = returnToCall
         render()
     }
 
-    /** 气泡移除后清空视图与状态；服务仍持有语音缓存，重建气泡时会再次 setVoice。 */
+    /** 重建气泡后由服务重新投影通话与录音状态。 */
     fun remove() {
         captureVisible = false
         voice = null
+        callMinimized = false
         detach()
     }
 
@@ -108,6 +112,7 @@ internal class AssistantBubbleHint(
         val mode = when {
             status != null -> Mode.VOICE
             captureVisible -> Mode.CAPTURE
+            callMinimized -> Mode.CALL
             else -> Mode.NONE
         }
         val ball = bubbleParams()
@@ -115,49 +120,48 @@ internal class AssistantBubbleHint(
             detach()
             return
         }
-        val capture = mode == Mode.CAPTURE
-        val label = if (capture) CAPTURE_LABEL else status!!.label
+        val label = when (mode) {
+            Mode.CAPTURE -> CAPTURE_LABEL
+            Mode.CALL -> "通话中 · 返回"
+            Mode.VOICE -> requireNotNull(status).label
+            Mode.NONE -> return
+        }
+        val action = when (mode) {
+            Mode.CAPTURE -> onCaptureClick
+            Mode.CALL -> onReturnToCall
+            else -> null
+        }
+        val palette = AssistantNativeTheme.palette(context)
         val hint = view ?: TextView(context).apply {
             gravity = Gravity.CENTER
             elevation = dp(4).toFloat()
-            setPadding(
-                dp(AssistantNativeTheme.spaceMd),
-                0,
-                dp(AssistantNativeTheme.spaceMd),
-                0,
-            )
         }.also { view = it }
         AssistantNativeTheme.text(
             hint,
-            AssistantNativeTheme.textMetadata,
-            AssistantNativeTheme.textPrimary,
-            bold = true,
+            AssistantNativeTheme.overlayText,
+            if (action != null) palette.primary else palette.textPrimary,
             maxLines = 1,
         )
         hint.text = label
-        hint.contentDescription = if (capture) CAPTURE_DESCRIPTION else label
+        hint.contentDescription = if (mode == Mode.CAPTURE) CAPTURE_DESCRIPTION else label
         if (renderedMode != mode) {
             renderedMode = mode
-            hint.isClickable = capture
-            hint.isFocusable = capture
-            hint.setOnClickListener(
-                if (capture) View.OnClickListener { onCaptureClick() } else null,
-            )
-            hint.background = if (capture) {
-                AssistantNativeTheme.clickableSurface(
-                    context,
-                    AssistantNativeTheme.cardSurface,
-                    AssistantNativeTheme.radiusXxl,
-                )
+            hint.setOnClickListener(action?.let { callback -> View.OnClickListener { callback() } })
+            hint.isClickable = action != null
+            hint.isFocusable = action != null
+            hint.background = if (action != null) {
+                AssistantNativeTheme.actionSurface(context, palette.cardSurface, palette)
             } else {
                 AssistantNativeTheme.surface(
                     context,
-                    AssistantNativeTheme.cardSurface,
+                    palette.cardSurface,
                     AssistantNativeTheme.radiusXxl,
                 )
             }
+            val inset = dp(AssistantNativeTheme.spaceMd)
+            hint.setPadding(inset, 0, inset, 0)
         }
-        val height = dp(HINT_HEIGHT_DP)
+        val height = dp(if (action != null) AssistantNativeTheme.minTouchDp else AssistantNativeTheme.overlayActionHeight)
         hint.measure(
             View.MeasureSpec.makeMeasureSpec(dp(MAX_WIDTH_DP), View.MeasureSpec.AT_MOST),
             View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY),
@@ -175,7 +179,7 @@ internal class AssistantBubbleHint(
         }
         layout.flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
             WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-            (if (capture) 0 else WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE)
+            (if (action != null) 0 else WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE)
         layout.width = width
         layout.height = height
         place(layout, ball, width, height)
@@ -209,7 +213,7 @@ internal class AssistantBubbleHint(
             ballHeight = ball.height,
             hintWidth = width,
             hintHeight = height,
-            gap = dp(HINT_GAP_DP),
+            gap = dp(AssistantNativeTheme.overlayPanelGap),
         )
         layout.x = x
         layout.y = y
@@ -226,10 +230,8 @@ internal class AssistantBubbleHint(
 
     private companion object {
         const val TAG = "AssistantBubbleHint"
-        const val HINT_HEIGHT_DP = 40
         const val MAX_WIDTH_DP = 220
         const val MIN_WIDTH_DP = 112
-        const val HINT_GAP_DP = 8
         const val CAPTURE_LABEL = "已截图 · 查看"
         const val CAPTURE_DESCRIPTION = "已截图，点按查看"
     }

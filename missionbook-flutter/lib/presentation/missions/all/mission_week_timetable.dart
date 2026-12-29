@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
 import '../../../domain/entities/mission_entities.dart';
@@ -148,7 +149,7 @@ class _MissionWeekTimetableState
                 size: AppMetrics.iconSm,
               ),
               label: const Text('查看时间冲突'),
-              style: TextButton.styleFrom(
+              style: AppTheme.textActionStyle(
                 foregroundColor: context.appColors.error,
               ),
               onPressed: () => showTimetableConflicts(
@@ -299,6 +300,9 @@ class _MissionWeekTimetableState
                         onTap: day.supported ? () => _showDay(day) : null,
                         child: InkWell(
                           key: Key('week-day-${calendarDate(day.date)}'),
+                          borderRadius: BorderRadius.circular(
+                            AppMetrics.radiusSm,
+                          ),
                           onTap: day.supported ? () => _showDay(day) : null,
                           child: ConstrainedBox(
                             constraints: const BoxConstraints(

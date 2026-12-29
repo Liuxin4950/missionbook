@@ -11,6 +11,111 @@ bool get usesDesktopMenus => switch (defaultTargetPlatform) {
   _ => false,
 };
 
+/// PopupMenuButton 会把图标颜色转换成额外的悬停层。显式传入应用按钮样式，
+/// 让图标菜单与相邻按钮共用一个反馈面，文字菜单按内容裁剪。
+class AppMenuButton<T> extends StatelessWidget {
+  const AppMenuButton({
+    super.key,
+    required this.tooltip,
+    required this.itemBuilder,
+    required this.onSelected,
+    this.enabled = true,
+    this.icon,
+    this.child,
+    this.style,
+  }) : assert(icon == null || child == null);
+
+  final String tooltip;
+  final PopupMenuItemBuilder<T> itemBuilder;
+  final ValueChanged<T> onSelected;
+  final bool enabled;
+  final Widget? icon;
+  final Widget? child;
+  final ButtonStyle? style;
+
+  @override
+  Widget build(BuildContext context) => PopupMenuButton<T>(
+    tooltip: tooltip,
+    enabled: enabled,
+    onSelected: onSelected,
+    itemBuilder: itemBuilder,
+    popUpAnimationStyle: AppMotion.overlayStyle(context),
+    style: style ?? IconButtonTheme.of(context).style,
+    borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
+    icon: child == null ? icon ?? const Icon(Icons.more_horiz) : null,
+    child: child == null
+        ? null
+        : ConstrainedBox(
+            constraints: const BoxConstraints(
+              minHeight: AppMetrics.touchTargetMin,
+            ),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppMetrics.spaceSm,
+                vertical: AppMetrics.spaceXs,
+              ),
+              child: child,
+            ),
+          ),
+  );
+}
+
+/// 保留 Material 菜单的焦点、键盘选择和返回值，反馈裁在每一行的圆角内。
+class AppMenuItem<T> extends PopupMenuItem<T> {
+  const AppMenuItem({
+    super.key,
+    required super.value,
+    required this.label,
+    this.icon,
+    this.subtitle,
+    this.destructive = false,
+    super.enabled,
+    this.selected,
+  }) : super(
+         height: AppMetrics.touchTargetMin,
+         padding: AppMetrics.textButtonPadding,
+         child: null, // 由 buildChild 按菜单项本身的选中和禁用状态构建。
+       );
+
+  final String label;
+  final IconData? icon;
+  final String? subtitle;
+  final bool destructive;
+  final bool? selected;
+
+  @override
+  PopupMenuItemState<T, AppMenuItem<T>> createState() => _AppMenuItemState<T>();
+}
+
+class _AppMenuItemState<T> extends PopupMenuItemState<T, AppMenuItem<T>> {
+  @override
+  Widget buildChild() => AppMenuLabel(
+    label: widget.label,
+    icon: widget.icon,
+    subtitle: widget.subtitle,
+    destructive: widget.destructive,
+    selected: widget.selected,
+    enabled: widget.enabled,
+  );
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    selected: widget.selected,
+    inMutuallyExclusiveGroup: widget.selected != null,
+    child: Padding(
+      padding: AppMetrics.menuItemMargin,
+      child: Material(
+        color: widget.selected == true
+            ? context.appColors.primarySoft
+            : Colors.transparent,
+        borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
+        clipBehavior: Clip.antiAlias,
+        child: super.build(context),
+      ),
+    ),
+  );
+}
+
 /// 多项操作共用一份内容。桌面按按钮的实际位置弹出，手机在底部展示。
 class AppMenuAction<T> {
   const AppMenuAction(
@@ -64,13 +169,16 @@ Future<T?> showAppActions<T>(
             mainAxisSize: MainAxisSize.min,
             children: [
               for (final action in actions)
-                ListTile(
-                  key: action.key,
-                  enabled: action.enabled,
-                  title: action.content,
-                  onTap: action.enabled
-                      ? () => Navigator.pop(context, action.value)
-                      : null,
+                Padding(
+                  padding: AppMetrics.menuItemMargin,
+                  child: ListTile(
+                    key: action.key,
+                    enabled: action.enabled,
+                    title: action.content,
+                    onTap: action.enabled
+                        ? () => Navigator.pop(context, action.value)
+                        : null,
+                  ),
                 ),
             ],
           ),
@@ -99,11 +207,14 @@ Future<T?> showAppActions<T>(
     popUpAnimationStyle: AppMotion.overlayStyle(anchor),
     items: [
       for (final action in actions)
-        PopupMenuItem<T>(
+        AppMenuItem<T>(
           key: action.key,
           value: action.value,
           enabled: action.enabled,
-          child: action.content,
+          label: action.label,
+          icon: action.icon,
+          subtitle: action.subtitle,
+          destructive: action.destructive,
         ),
     ],
   );

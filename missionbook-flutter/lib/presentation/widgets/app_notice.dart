@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../core/theme/app_theme.dart';
 import '../../core/theme/app_tokens.dart';
 import '../../core/theme/colors.dart';
 
@@ -110,9 +111,12 @@ class _NoticeBannerState extends State<_NoticeBanner> {
     final action = widget.action;
     final close = IconButton(
       tooltip: '关闭提示',
-      color: colors.onInverseSurface,
       onPressed: widget.dismiss,
-      icon: const Icon(Icons.close_rounded, size: AppMetrics.iconSm),
+      icon: Icon(
+        Icons.close_rounded,
+        color: colors.onInverseSurface,
+        size: AppMetrics.iconSm,
+      ),
     );
     return SafeArea(
       bottom: false,
@@ -176,7 +180,7 @@ class _NoticeBannerState extends State<_NoticeBanner> {
                             widget.dismiss();
                             action.onPressed();
                           },
-                          style: TextButton.styleFrom(
+                          style: AppTheme.textActionStyle(
                             foregroundColor: colors.onInverseSurface,
                           ),
                           child: Text(action.label),

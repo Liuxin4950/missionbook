@@ -351,18 +351,7 @@ class AppPageHeader extends StatelessWidget {
             ),
             if (action != null) ...[
               const SizedBox(width: AppMetrics.spaceMd),
-              IconButtonTheme(
-                data: IconButtonThemeData(
-                  style: IconButton.styleFrom(
-                    fixedSize: const Size(
-                      AppMetrics.touchTargetMin,
-                      AppMetrics.touchTargetMin,
-                    ),
-                    shape: const CircleBorder(),
-                  ),
-                ),
-                child: action!,
-              ),
+              action!,
             ],
           ],
         ),

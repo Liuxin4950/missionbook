@@ -300,18 +300,12 @@ class _RecordEditorState extends State<RecordEditor> {
               onPressed: _busy
                   ? null
                   : (image ? _photo : () => _pick(file: true)),
-              style: TextButton.styleFrom(
-                minimumSize: const Size(0, AppMetrics.touchTargetMin),
-              ),
               icon: const Icon(Icons.refresh, size: AppMetrics.iconSm),
               label: Text(image ? '更换照片' : '更换文件'),
             ),
             const Spacer(),
             TextButton.icon(
               onPressed: _busy ? null : () => unawaited(_removeAttachment()),
-              style: TextButton.styleFrom(
-                minimumSize: const Size(0, AppMetrics.touchTargetMin),
-              ),
               icon: const Icon(Icons.delete_outline, size: AppMetrics.iconSm),
               label: const Text('移除'),
             ),

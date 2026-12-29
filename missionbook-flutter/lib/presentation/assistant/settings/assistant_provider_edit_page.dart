@@ -15,6 +15,7 @@ import '../../widgets/app_settings_widgets.dart';
 import '../../widgets/app_common_widgets.dart';
 import '../../widgets/app_expansion.dart';
 import '../../widgets/app_inputs.dart';
+import '../../widgets/app_menu.dart';
 import '../../widgets/app_sheets.dart';
 import 'assistant_model_edit_page.dart';
 import 'assistant_model_presentation.dart';
@@ -172,8 +173,7 @@ class _AssistantProviderEditPageState extends State<AssistantProviderEditPage> {
       actions: _isNew
           ? null
           : [
-              PopupMenuButton<bool>(
-                popUpAnimationStyle: AppMotion.overlayStyle(context),
+              AppMenuButton<bool>(
                 key: const Key('assistant-provider-archive-menu'),
                 enabled: !_busy,
                 tooltip: '服务操作',
@@ -184,11 +184,13 @@ class _AssistantProviderEditPageState extends State<AssistantProviderEditPage> {
                 ),
                 onSelected: (value) => setState(() => _archived = value),
                 itemBuilder: (_) => [
-                  CheckedPopupMenuItem<bool>(
+                  AppMenuItem<bool>(
                     key: const Key('assistant-provider-archive-toggle'),
                     value: !_archived,
-                    checked: _archived,
-                    child: Text(_archived ? '恢复服务' : '停用服务'),
+                    label: _archived ? '恢复服务' : '停用服务',
+                    icon: _archived
+                        ? Icons.play_circle_outline
+                        : Icons.pause_circle_outline,
                   ),
                 ],
               ),
@@ -420,12 +422,6 @@ class _AssistantProviderEditPageState extends State<AssistantProviderEditPage> {
                         ),
                         TextButton.icon(
                           key: const Key('assistant-provider-fetch-models'),
-                          style: TextButton.styleFrom(
-                            minimumSize: const Size(
-                              0,
-                              AppMetrics.touchTargetMin,
-                            ),
-                          ),
                           onPressed: _fetching
                               ? () => _modelFetch?.cancel()
                               : _busy

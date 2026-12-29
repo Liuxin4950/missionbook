@@ -24,6 +24,24 @@ abstract final class AppTheme {
         return null;
       });
 
+  /// TextButton.styleFrom 会按前景色额外推导 Material 默认反馈色。
+  /// 自定义文字颜色时也沿用本应用的悬停、按下和键盘焦点强度。
+  static ButtonStyle textActionStyle({
+    required Color foregroundColor,
+    Color? backgroundColor,
+    Color? disabledForegroundColor,
+    Color? disabledBackgroundColor,
+    TextStyle? textStyle,
+    EdgeInsetsGeometry? padding,
+  }) => TextButton.styleFrom(
+    foregroundColor: foregroundColor,
+    backgroundColor: backgroundColor,
+    disabledForegroundColor: disabledForegroundColor,
+    disabledBackgroundColor: disabledBackgroundColor,
+    textStyle: textStyle,
+    padding: padding,
+  ).copyWith(overlayColor: _feedback(foregroundColor));
+
   /// 让同行的实心、描边和文字按钮共用高度、字号与图标基线，保留各自的语义色。
   static ButtonStyle actionGroupStyle(BuildContext context) => ButtonStyle(
     minimumSize: const WidgetStatePropertyAll(
@@ -46,8 +64,7 @@ abstract final class AppTheme {
     ),
   );
 
-  /// 带自身底色或描边的 IconButton（filled / filledTonal / outlined）共用样式，
-  /// 跳过全局 32dp 内嵌底色圆并恢复统一轻反馈。
+  /// 带底色或描边的按钮在自身圆面内反馈。由 Material 的 padded 热区补足触控尺寸。
   static ButtonStyle surfaceIconButtonStyle(
     BuildContext context, {
     Color? overlayTint,
@@ -55,41 +72,48 @@ abstract final class AppTheme {
     Color? disabledBackgroundColor,
     Color? foregroundColor,
     Color? disabledForegroundColor,
-    EdgeInsetsGeometry? padding,
-    BorderSide? side,
-    Size? minimumSize,
-    Size? fixedSize,
-    double? iconSize,
-    OutlinedBorder? shape,
+    double diameter = AppMetrics.iconButtonSurface,
+  }) =>
+      IconButton.styleFrom(
+        backgroundColor: backgroundColor,
+        disabledBackgroundColor: disabledBackgroundColor ?? backgroundColor,
+        foregroundColor: foregroundColor,
+        disabledForegroundColor: disabledForegroundColor ?? foregroundColor,
+        padding: EdgeInsets.zero,
+        minimumSize: Size.square(diameter),
+        shape: const CircleBorder(),
+      ).copyWith(
+        overlayColor: _feedback(overlayTint ?? context.appColors.primary),
+        // 已有圆面，跳过普通图标按钮的内嵌反馈。
+        foregroundBuilder: (_, _, child) => child ?? const SizedBox.shrink(),
+      );
+
+  /// 图标与胶囊共用一层反馈。分段控件已用前景色表达悬停，仅保留焦点描边。
+  static ShapeDecoration compactFeedbackDecoration(
+    Set<WidgetState> states, {
+    required Color tint,
+    Color background = Colors.transparent,
+    bool highlightBackground = true,
   }) {
-    final tint = overlayTint ?? context.appColors.primary;
-    return ButtonStyle(
-      backgroundColor: backgroundColor == null && disabledBackgroundColor == null
-          ? null
-          : WidgetStateProperty.resolveWith((states) {
-              if (states.contains(WidgetState.disabled)) {
-                return disabledBackgroundColor ?? backgroundColor;
-              }
-              return backgroundColor;
-            }),
-      foregroundColor: foregroundColor == null && disabledForegroundColor == null
-          ? null
-          : WidgetStateProperty.resolveWith((states) {
-              if (states.contains(WidgetState.disabled)) {
-                return disabledForegroundColor ?? foregroundColor;
-              }
-              return foregroundColor;
-            }),
-      padding: padding == null ? null : WidgetStatePropertyAll(padding),
-      side: side == null ? null : WidgetStatePropertyAll(side),
-      minimumSize: minimumSize == null
-          ? null
-          : WidgetStatePropertyAll(minimumSize),
-      fixedSize: fixedSize == null ? null : WidgetStatePropertyAll(fixedSize),
-      iconSize: iconSize == null ? null : WidgetStatePropertyAll(iconSize),
-      shape: shape == null ? null : WidgetStatePropertyAll(shape),
-      overlayColor: _feedback(tint),
-      foregroundBuilder: (_, _, child) => child ?? const SizedBox.shrink(),
+    final disabled = states.contains(WidgetState.disabled);
+    final focused = !disabled && states.contains(WidgetState.focused);
+    final opacity = disabled
+        ? .0
+        : states.contains(WidgetState.pressed)
+        ? .16
+        : focused || states.contains(WidgetState.hovered)
+        ? .09
+        : .0;
+    return ShapeDecoration(
+      color: highlightBackground && opacity > 0
+          ? Color.alphaBlend(tint.withValues(alpha: opacity), background)
+          : background,
+      shape: StadiumBorder(
+        side: BorderSide(
+          color: focused ? tint : Colors.transparent,
+          strokeAlign: BorderSide.strokeAlignInside,
+        ),
+      ),
     );
   }
 
@@ -98,37 +122,62 @@ abstract final class AppTheme {
     Set<WidgetState> states,
     Widget? child, {
     required Color tint,
-    double diameter = 32.0,
+    double diameter = AppMetrics.iconButtonFeedback,
     double horizontalPadding = 0,
     Color? baseColor,
   }) {
-    final focused = states.contains(WidgetState.focused);
-    final opacity = states.contains(WidgetState.pressed)
-        ? .16
-        : focused || states.contains(WidgetState.hovered)
-        ? .09
-        : .0;
-    final bg = opacity == 0
-        ? (baseColor ?? Colors.transparent)
-        : Color.alphaBlend(
-            tint.withValues(alpha: opacity),
-            baseColor ?? Colors.transparent,
-          );
     return AnimatedContainer(
       duration: AppMotion.resolve(context, AppMotion.quick),
       curve: AppMotion.curveOf(context),
       constraints: BoxConstraints(minWidth: diameter, minHeight: diameter),
       padding: EdgeInsets.symmetric(horizontal: horizontalPadding),
-      decoration: ShapeDecoration(
-        color: bg,
-        shape: StadiumBorder(
-          side: BorderSide(
-            color: focused ? tint : Colors.transparent,
-            strokeAlign: BorderSide.strokeAlignInside,
-          ),
-        ),
+      decoration: compactFeedbackDecoration(
+        states,
+        tint: tint,
+        background: baseColor ?? Colors.transparent,
       ),
       child: Center(widthFactor: 1, heightFactor: 1, child: child),
+    );
+  }
+
+  /// 主窗口与桌面小窗只替换动效，保留当前主题的命中范围、形状和状态样式。
+  static ThemeData withMotion(
+    ThemeData theme,
+    AppMotionSpec spec, {
+    required bool reduced,
+    PageTransitionsTheme? pageTransitionsTheme,
+  }) {
+    Duration duration(Duration value) =>
+        reduced ? Duration.zero : spec.scaleDuration(value);
+    ButtonStyle feedback(ButtonStyle? style) => (style ?? const ButtonStyle())
+        .copyWith(animationDuration: duration(AppMotion.quick));
+    return theme.copyWith(
+      extensions: [
+        for (final extension in theme.extensions.values)
+          if (extension is! AppMotionSpec) extension,
+        spec,
+      ],
+      filledButtonTheme: FilledButtonThemeData(
+        style: feedback(theme.filledButtonTheme.style),
+      ),
+      outlinedButtonTheme: OutlinedButtonThemeData(
+        style: feedback(theme.outlinedButtonTheme.style),
+      ),
+      textButtonTheme: TextButtonThemeData(
+        style: feedback(theme.textButtonTheme.style),
+      ),
+      iconButtonTheme: IconButtonThemeData(
+        style: feedback(theme.iconButtonTheme.style),
+      ),
+      expansionTileTheme: theme.expansionTileTheme.copyWith(
+        expansionAnimationStyle: AnimationStyle(
+          duration: duration(AppMotion.standard),
+          reverseDuration: duration(AppMotion.exit),
+          curve: spec.curve,
+          reverseCurve: spec.exitCurve,
+        ),
+      ),
+      pageTransitionsTheme: pageTransitionsTheme,
     );
   }
 
@@ -151,7 +200,10 @@ abstract final class AppTheme {
       focusColor: palette.primary.withValues(alpha: _focusOpacity),
       scaffoldBackgroundColor: palette.background, // 页面背景
       textTheme: textTheme,
-      iconTheme: IconThemeData(color: palette.textSecondary),
+      iconTheme: IconThemeData(
+        color: palette.textSecondary,
+        size: AppMetrics.iconMd,
+      ),
       expansionTileTheme: ExpansionTileThemeData(
         shape: const Border(),
         collapsedShape: const Border(),
@@ -478,7 +530,10 @@ abstract final class AppTheme {
         surfaceTintColor: Colors.transparent,
         elevation: 2,
         shadowColor: palette.shadow,
-        menuPadding: const EdgeInsets.symmetric(vertical: AppMetrics.spaceXs),
+        menuPadding: const EdgeInsets.symmetric(
+          horizontal: AppMetrics.spaceXs,
+          vertical: AppMetrics.spaceXs / 2,
+        ),
         position: PopupMenuPosition.under,
         textStyle: textTheme.bodyMedium,
         // Material 3 实际读取 labelTextStyle；仅设置 textStyle 会回退到较粗的 labelLarge。
@@ -529,13 +584,30 @@ abstract final class AppTheme {
             ),
       ),
       textButtonTheme: TextButtonThemeData(
-        style: TextButton.styleFrom(textStyle: textTheme.labelMedium).copyWith(
-          splashFactory: NoSplash.splashFactory,
-          overlayColor: _feedback(palette.primary),
-        ),
+        style:
+            TextButton.styleFrom(
+              textStyle: textTheme.labelMedium,
+              padding: AppMetrics.textButtonPadding,
+              minimumSize: const Size(
+                AppMetrics.touchTargetMin,
+                AppMetrics.controlSurfaceMinHeight,
+              ),
+              tapTargetSize: MaterialTapTargetSize.padded,
+              visualDensity: VisualDensity.standard,
+              shape: const RoundedRectangleBorder(
+                borderRadius: BorderRadius.all(
+                  Radius.circular(AppMetrics.radiusMd),
+                ),
+              ),
+            ).copyWith(
+              splashFactory: NoSplash.splashFactory,
+              overlayColor: _feedback(palette.primary),
+            ),
       ),
       iconButtonTheme: IconButtonThemeData(
         style: ButtonStyle(
+          iconSize: const WidgetStatePropertyAll(AppMetrics.iconMd),
+          tapTargetSize: MaterialTapTargetSize.padded,
           splashFactory: NoSplash.splashFactory,
           overlayColor: const WidgetStatePropertyAll(Colors.transparent),
           // 保留 48dp 点击命中区，标准图标按钮的悬停/聚焦/按下反馈统一收紧为 32dp 圆；
@@ -546,7 +618,6 @@ abstract final class AppTheme {
                 states,
                 child,
                 tint: palette.primary,
-                diameter: 32,
               ),
         ),
       ),
@@ -554,6 +625,10 @@ abstract final class AppTheme {
         // 顶部导航栏主题
         backgroundColor: palette.background, // 顶栏背景
         foregroundColor: palette.textPrimary, // 顶栏文字和图标
+        iconTheme: IconThemeData(
+          color: palette.textPrimary,
+          size: AppMetrics.iconMd,
+        ),
         titleTextStyle: textTheme.titleMedium,
         elevation: 0, // 移除阴影
         scrolledUnderElevation: 0, // 滚动时不增加阴影

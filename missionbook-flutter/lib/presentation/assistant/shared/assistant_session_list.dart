@@ -41,11 +41,6 @@ class AssistantSessionToolbar extends StatelessWidget {
         key: const Key('assistant-sidebar-new'),
         tooltip: '开启新会话',
         onPressed: onNew,
-        style: IconButton.styleFrom(
-          iconSize: AppMetrics.iconSm,
-          padding: EdgeInsets.zero,
-          foregroundColor: context.appColors.textSecondary,
-        ),
         icon: const Icon(Icons.add_rounded),
       ),
     ],
@@ -286,16 +281,9 @@ class _AssistantSessionListState extends State<AssistantSessionList> {
                 ),
               ),
             if (hasMenu)
-              PopupMenuButton<String>(
+              AppMenuButton<String>(
                 key: ValueKey('${widget.itemKeyPrefix}-menu-${entry.id}'),
-                popUpAnimationStyle: AppMotion.overlayStyle(context),
                 tooltip: '会话操作',
-                padding: EdgeInsets.zero,
-                iconSize: AppMetrics.iconSm,
-                style: IconButton.styleFrom(
-                  minimumSize: const Size.square(AppMetrics.touchTargetMin),
-                  padding: EdgeInsets.zero,
-                ),
                 enabled: entry.enabled,
                 onSelected: (value) {
                   if (value == 'move') {
@@ -310,29 +298,23 @@ class _AssistantSessionListState extends State<AssistantSessionList> {
                 },
                 itemBuilder: (_) => [
                   if (entry.onMove != null)
-                    const PopupMenuItem(
+                    const AppMenuItem(
                       value: 'move',
-                      child: AppMenuLabel(
-                        label: '移动到文件夹',
-                        icon: Icons.drive_file_move_outline,
-                      ),
+                      label: '移动到文件夹',
+                      icon: Icons.drive_file_move_outline,
                     ),
                   if (entry.onRename != null)
-                    const PopupMenuItem(
+                    const AppMenuItem(
                       value: 'rename',
-                      child: AppMenuLabel(
-                        label: '重命名',
-                        icon: Icons.edit_outlined,
-                      ),
+                      label: '重命名',
+                      icon: Icons.edit_outlined,
                     ),
                   if (entry.onDelete != null)
-                    const PopupMenuItem(
+                    const AppMenuItem(
                       value: 'delete',
-                      child: AppMenuLabel(
-                        label: '删除',
-                        icon: Icons.delete_outline_rounded,
-                        destructive: true,
-                      ),
+                      label: '删除',
+                      icon: Icons.delete_outline_rounded,
+                      destructive: true,
                     ),
                 ],
               ),

@@ -517,50 +517,39 @@ class _MissionDetailPageState extends State<MissionDetailPage>
           maxContentWidth: AppLayout.formMaxWidth,
           canGoBack: !_busy,
           actions: [
-            PopupMenuButton<String>(
-              popUpAnimationStyle: AppMotion.overlayStyle(context),
+            AppMenuButton<String>(
               tooltip: '任务更多操作',
-              icon: const Icon(Icons.more_horiz, size: AppMetrics.iconLg),
+              icon: const Icon(Icons.more_horiz),
               enabled: !_busy && _loading == null && _action?.pending == null,
               itemBuilder: (_) => [
-                const PopupMenuItem(
+                const AppMenuItem(
                   value: 'refresh',
-                  child: AppMenuLabel(
-                    label: '刷新任务',
-                    icon: Icons.refresh_rounded,
-                  ),
+                  label: '刷新任务',
+                  icon: Icons.refresh_rounded,
                 ),
-                const PopupMenuItem(
+                const AppMenuItem(
                   value: 'archives',
-                  child: AppMenuLabel(
-                    label: '查看撤销历史',
-                    icon: Icons.history_rounded,
-                  ),
+                  label: '查看撤销历史',
+                  icon: Icons.history_rounded,
                 ),
                 if (_action?.detail.endEvent != null) ...[
-                  const PopupMenuItem(
+                  const AppMenuItem(
                     value: 'reset',
-                    child: AppMenuLabel(
-                      label: '撤销执行结果并重新安排',
-                      icon: Icons.restore_rounded,
-                    ),
+                    label: '撤销执行结果并重新安排',
+                    icon: Icons.restore_rounded,
                   ),
-                  const PopupMenuItem(
+                  const AppMenuItem(
                     value: 'time',
-                    child: AppMenuLabel(
-                      label: '更正实际日期 / 时段',
-                      icon: Icons.edit_calendar_outlined,
-                    ),
+                    label: '更正实际日期 / 时段',
+                    icon: Icons.edit_calendar_outlined,
                   ),
                 ],
                 const PopupMenuDivider(),
-                const PopupMenuItem(
+                const AppMenuItem(
                   value: 'delete',
-                  child: AppMenuLabel(
-                    label: '永久删除任务',
-                    icon: Icons.delete_forever_outlined,
-                    destructive: true,
-                  ),
+                  label: '永久删除任务',
+                  icon: Icons.delete_forever_outlined,
+                  destructive: true,
                 ),
               ],
               onSelected: (action) {

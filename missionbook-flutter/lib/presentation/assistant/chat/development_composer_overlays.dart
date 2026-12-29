@@ -624,7 +624,6 @@ class _DevelopmentMentionPickerState extends State<DevelopmentMentionPicker> {
                         trailing: files[i].isDirectory
                             ? IconButton(
                                 tooltip: '进入目录',
-                                visualDensity: VisualDensity.compact,
                                 onPressed: () =>
                                     widget.onDrillDirectory(files[i]),
                                 icon: Icon(

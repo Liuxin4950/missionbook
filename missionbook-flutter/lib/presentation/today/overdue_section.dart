@@ -89,7 +89,6 @@ class OverdueMissionsSection extends StatelessWidget {
                 onPressed: onToggle,
                 style: TextButton.styleFrom(
                   textStyle: theme.textTheme.labelSmall,
-                  minimumSize: const Size(0, AppMetrics.touchTargetMin),
                 ),
                 icon: Icon(
                   expanded ? Icons.expand_less : Icons.expand_more,
@@ -234,7 +233,6 @@ class _OverdueMissionRow extends StatelessWidget {
                     onPressed: onAssistant,
                     style: TextButton.styleFrom(
                       textStyle: theme.textTheme.labelSmall,
-                      minimumSize: const Size(0, AppMetrics.touchTargetMin),
                     ),
                     child: const Text('重排'),
                   ),

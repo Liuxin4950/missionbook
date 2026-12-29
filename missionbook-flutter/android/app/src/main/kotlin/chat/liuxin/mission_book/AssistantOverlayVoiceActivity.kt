@@ -606,22 +606,13 @@ class AssistantOverlayVoiceActivity : Activity() {
 
     /** 颜色、字号、圆角全部取 [AssistantNativeTheme]，资源文件里不再放第二套色值。 */
     private fun applyTheme() {
-        // 面板沿用 App 页面的暖白基调（pageBackground），主行动作用森林绿；
-        // 白色 cardSurface 留给悬浮聊天等其他表面，避免同屏两套底色。
         val p = AssistantNativeTheme.palette(this)
-        card.background = AssistantNativeTheme.surface(
-            this,
-            p.pageBackground,
-            AssistantNativeTheme.radiusXl,
-            p.hairline,
-            1f,
-        )
-        card.elevation = AssistantNativeTheme.dpFloat(this, AssistantNativeTheme.spaceSm)
-        AssistantNativeTheme.text(title, AssistantNativeTheme.textTitle, p.textPrimary, bold = true)
-        AssistantNativeTheme.text(status, AssistantNativeTheme.textBody, p.textPrimary, bold = true)
-        AssistantNativeTheme.text(elapsed, AssistantNativeTheme.textTitle, p.primary, bold = true)
-        AssistantNativeTheme.text(mode, AssistantNativeTheme.textMetadata, p.textSecondary)
-        AssistantNativeTheme.text(detail, AssistantNativeTheme.textBody, p.textSecondary)
+        AssistantNativeTheme.styleOverlayPanel(card, p)
+        AssistantNativeTheme.text(title, AssistantNativeTheme.overlayTitle, p.textPrimary, bold = true)
+        AssistantNativeTheme.text(status, AssistantNativeTheme.overlayText, p.textPrimary, bold = true)
+        AssistantNativeTheme.text(elapsed, AssistantNativeTheme.overlayTitle, p.primary, bold = true)
+        AssistantNativeTheme.text(mode, AssistantNativeTheme.overlayText, p.textSecondary)
+        AssistantNativeTheme.text(detail, AssistantNativeTheme.overlayText, p.textSecondary)
         status.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         // 不确定进度与计时条只是视觉反馈，语义由状态文字与计时的 contentDescription 承担。
         spinner.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
@@ -637,10 +628,9 @@ class AssistantOverlayVoiceActivity : Activity() {
     /** 间距、触控尺寸、进度条粗细也由 token 换算，避免 XML 与主题各写一套。 */
     private fun applySpacing() {
         card.setPadding(
-            AssistantNativeTheme.dp(this, AssistantNativeTheme.spaceXl),
-            AssistantNativeTheme.dp(this, AssistantNativeTheme.spaceLg),
-            AssistantNativeTheme.dp(this, AssistantNativeTheme.spaceXl),
-            AssistantNativeTheme.dp(this, AssistantNativeTheme.spaceLg),
+            AssistantNativeTheme.dp(this, AssistantNativeTheme.spaceMd), 0,
+            AssistantNativeTheme.dp(this, AssistantNativeTheme.spaceMd),
+            AssistantNativeTheme.dp(this, AssistantNativeTheme.overlayPanelInset),
         )
         shell.setPadding(
             AssistantNativeTheme.dp(this, AssistantNativeTheme.spaceLg),
@@ -648,31 +638,27 @@ class AssistantOverlayVoiceActivity : Activity() {
             AssistantNativeTheme.dp(this, AssistantNativeTheme.spaceLg),
             AssistantNativeTheme.dp(this, AssistantNativeTheme.spaceLg),
         )
-        marginStart(title, AssistantNativeTheme.spaceSm)
-        marginTop(statusRow, AssistantNativeTheme.spaceMd)
+        marginTop(statusRow, AssistantNativeTheme.spaceXs)
         marginEnd(spinner, AssistantNativeTheme.spaceSm)
         marginTop(elapsed, AssistantNativeTheme.spaceSm)
         marginTop(progress, AssistantNativeTheme.spaceSm)
         marginTop(mode, AssistantNativeTheme.spaceXs)
         marginTop(detail, AssistantNativeTheme.spaceSm)
-        marginTop(actions, AssistantNativeTheme.spaceMd)
+        marginTop(actions, AssistantNativeTheme.spaceXs)
         progress.layoutParams = progress.layoutParams.also {
             it.height = AssistantNativeTheme.dp(this, AssistantNativeTheme.spaceSm)
         }
         spinner.layoutParams = spinner.layoutParams.also {
-            it.width = AssistantNativeTheme.dp(this, AssistantNativeTheme.spaceXl)
-            it.height = AssistantNativeTheme.dp(this, AssistantNativeTheme.spaceXl)
+            it.width = AssistantNativeTheme.dp(this, AssistantNativeTheme.overlayIcon)
+            it.height = it.width
         }
         close.minimumHeight = AssistantNativeTheme.dp(this, AssistantNativeTheme.minTouchDp)
         close.minimumWidth = AssistantNativeTheme.dp(this, AssistantNativeTheme.minTouchDp)
         val p = AssistantNativeTheme.palette(this)
-        AssistantNativeTheme.text(close, AssistantNativeTheme.textBody, p.textSecondary, bold = true)
-        close.background = AssistantNativeTheme.clickableSurface(
-            this,
-            Color.TRANSPARENT,
-            AssistantNativeTheme.radiusSm,
-            p.ripple,
-        )
+        AssistantNativeTheme.text(close, AssistantNativeTheme.overlayText, p.textSecondary)
+        close.background = AssistantNativeTheme.actionSurface(this, p.cardSurface, p)
+        val padding = AssistantNativeTheme.dp(this, AssistantNativeTheme.spaceSm)
+        close.setPadding(padding, padding, padding, padding)
     }
 
     /**
@@ -737,12 +723,6 @@ class AssistantOverlayVoiceActivity : Activity() {
     private fun marginTop(view: View, dp: Int) {
         val params = view.layoutParams as? ViewGroup.MarginLayoutParams ?: return
         params.topMargin = AssistantNativeTheme.dp(this, dp)
-        view.layoutParams = params
-    }
-
-    private fun marginStart(view: View, dp: Int) {
-        val params = view.layoutParams as? ViewGroup.MarginLayoutParams ?: return
-        params.marginStart = AssistantNativeTheme.dp(this, dp)
         view.layoutParams = params
     }
 
@@ -916,23 +896,16 @@ class AssistantOverlayVoiceActivity : Activity() {
         button.minimumHeight = AssistantNativeTheme.dp(this, AssistantNativeTheme.minTouchDp)
         button.minimumWidth = AssistantNativeTheme.dp(this, AssistantNativeTheme.minTouchDp)
         val p = AssistantNativeTheme.palette(this)
-        button.background = AssistantNativeTheme.clickableSurface(
-            this,
-            if (primary) p.primary else p.primarySoft,
-            AssistantNativeTheme.radiusMd,
-        )
-        AssistantNativeTheme.text(
-            button,
-            AssistantNativeTheme.textBody,
-            if (primary) p.onPrimary else p.primary,
-            bold = true,
-        )
+        button.background = AssistantNativeTheme.actionSurface(this, if (primary) p.primary else p.primarySoft, p)
+        val padding = AssistantNativeTheme.dp(this, AssistantNativeTheme.spaceSm)
+        button.setPadding(padding, padding, padding, padding)
+        AssistantNativeTheme.text(button, AssistantNativeTheme.overlayText,
+            if (primary) p.onPrimary else p.primary, maxLines = 3)
         button.setOnClickListener { onAction(action) }
         val params = LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.WRAP_CONTENT,
         )
-        params.topMargin = AssistantNativeTheme.dp(this, AssistantNativeTheme.spaceSm)
         button.layoutParams = params
         return button
     }

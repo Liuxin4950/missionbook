@@ -266,9 +266,11 @@ class _AttachmentImagePreviewState extends State<AttachmentImagePreview> {
                         ),
                         IconButton(
                           tooltip: '关闭图片',
-                          color: colors.textPrimary,
                           onPressed: () => Navigator.of(context).pop(),
-                          icon: const Icon(Icons.close_rounded),
+                          icon: Icon(
+                            Icons.close_rounded,
+                            color: colors.textPrimary,
+                          ),
                         ),
                       ],
                     ),

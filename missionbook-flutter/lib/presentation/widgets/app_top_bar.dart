@@ -3,7 +3,6 @@ import 'package:flutter/material.dart';
 import '../../core/layout/app_layout.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/app_tokens.dart';
-import '../../core/theme/colors.dart';
 import 'detail_pane.dart';
 import 'app_chrome.dart';
 
@@ -74,32 +73,22 @@ class AppTopBar extends StatelessWidget implements PreferredSizeWidget {
               Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
           titleTextStyle: theme.textTheme.titleMedium,
           actions: [
-            // M3 AppBar 会用 IconButton.styleFrom 给操作按钮补 48dp 悬停圆，
-            // 与全局 32dp 反馈叠成双环；这里只撤掉该叠加层，保留顶栏前景色。
-            Builder(
-              builder: (context) => IconButtonTheme(
-                data: IconButtonThemeData(
-                  style:
-                      (IconButtonTheme.of(context).style ?? const ButtonStyle())
-                          .copyWith(
-                            overlayColor: const WidgetStatePropertyAll(
-                              Colors.transparent,
-                            ),
-                          ),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (restorePane)
-                      IconButton(
-                        key: const Key('pane-restore-split'),
-                        tooltip: '还原并排分页',
-                        onPressed: pane!.restorePaneSplit,
-                        icon: const Icon(Icons.splitscreen_rounded),
-                      ),
-                    ...?actions,
-                  ],
-                ),
+            // AppBar 会根据前景色重建悬停层。复用进入顶栏前的按钮主题，
+            // 让普通按钮只绘制一层紧凑反馈，图标仍继承顶栏的 IconTheme。
+            IconButtonTheme(
+              data: IconButtonTheme.of(context),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (restorePane)
+                    IconButton(
+                      key: const Key('pane-restore-split'),
+                      tooltip: '还原并排分页',
+                      onPressed: pane!.restorePaneSplit,
+                      icon: const Icon(Icons.splitscreen_rounded),
+                    ),
+                  ...?actions,
+                ],
               ),
             ),
           ],
@@ -148,19 +137,10 @@ class AppBackButton extends StatelessWidget {
       tooltip: '返回',
       style: AppTheme.surfaceIconButtonStyle(
         context,
-        overlayTint: context.appColors.primary,
-        fixedSize: const Size(
-          AppMetrics.touchTargetMin,
-          AppMetrics.touchTargetMin,
-        ),
-        padding: EdgeInsets.zero,
-        shape: const CircleBorder(),
         backgroundColor: colors.primaryContainer,
-        disabledBackgroundColor: colors.primaryContainer,
       ),
       icon: Icon(
         Icons.arrow_back,
-        size: AppMetrics.iconLg,
         color: canGoBack ? colors.primary : colors.onSurfaceVariant,
       ),
     );

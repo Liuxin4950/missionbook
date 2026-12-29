@@ -12,6 +12,7 @@ import '../../missions/detail/mission_detail_page.dart';
 import '../../missions/record/mission_record_workspace.dart';
 import '../../missions/execution/mission_execution_page.dart';
 import '../../missions/shared/mission_display_widgets.dart';
+import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/app_tokens.dart';
 
 class GoalMissionsSection extends StatefulWidget {
@@ -155,10 +156,7 @@ class GoalMissionsSectionState extends State<GoalMissionsSection> {
               'node-create-mission-${widget.node?.id ?? widget.goal.id}',
             ),
             onPressed: _opening ? null : () => _open(),
-            style: TextButton.styleFrom(
-              textStyle: theme.textTheme.labelSmall,
-              minimumSize: const Size(0, AppMetrics.touchTargetMin),
-            ),
+            style: TextButton.styleFrom(textStyle: theme.textTheme.labelSmall),
             icon: const Icon(Icons.add_rounded, size: AppMetrics.iconSm),
             label: Text(widget.node == null ? '为目标建任务' : '新建任务'),
           )
@@ -256,7 +254,12 @@ class GoalMissionsSectionState extends State<GoalMissionsSection> {
                                 borderRadius: BorderRadius.circular(
                                   AppMetrics.radiusSm,
                                 ),
-                                child: titleContent,
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: AppMetrics.spaceSm,
+                                  ),
+                                  child: titleContent,
+                                ),
                               )
                             : titleContent,
                       ),
@@ -277,13 +280,10 @@ class GoalMissionsSectionState extends State<GoalMissionsSection> {
                               'node-tasks-${widget.node?.id ?? widget.goal.id}',
                             ),
                             onPressed: toggleTasks,
-                            style: TextButton.styleFrom(
-                              minimumSize: const Size(
-                                0,
-                                AppMetrics.touchTargetMin,
-                              ),
+                            style: AppTheme.textActionStyle(
                               padding: const EdgeInsets.symmetric(
                                 horizontal: AppMetrics.spaceXs,
+                                vertical: AppMetrics.spaceSm,
                               ),
                               foregroundColor: context.appColors.textSecondary,
                               textStyle: theme.textTheme.bodySmall,

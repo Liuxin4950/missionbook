@@ -529,18 +529,10 @@ class _OnboardingPageState extends State<OnboardingPage>
                         selected: i == _page,
                         label:
                             '第 ${i + 1} 步，共 ${_steps.length} 步，${_steps[i].label}',
-                        child: TextButton(
+                        child: IconButton(
                           key: Key('onboarding-indicator-$i'),
                           onPressed: _saving ? null : () => _goTo(i),
-                          style: TextButton.styleFrom(
-                            minimumSize: const Size(
-                              AppMetrics.touchTargetMin,
-                              24,
-                            ),
-                            padding: EdgeInsets.zero,
-                            tapTargetSize: MaterialTapTargetSize.padded,
-                          ),
-                          child: AnimatedContainer(
+                          icon: AnimatedContainer(
                             duration: AppMotion.resolve(
                               context,
                               AppMotion.quick,
@@ -572,7 +564,7 @@ class _OnboardingPageState extends State<OnboardingPage>
                           child: TextButton(
                             key: Key('onboarding-indicator-$i'),
                             onPressed: _saving ? null : () => _goTo(i),
-                            style: TextButton.styleFrom(
+                            style: AppTheme.textActionStyle(
                               foregroundColor: i == _page
                                   ? context.appColors.primary
                                   : context.appColors.textSecondary,

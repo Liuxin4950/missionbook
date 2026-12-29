@@ -145,9 +145,6 @@ class _BackupScopePageState extends State<BackupScopePage> {
           key: const Key('backup-scope-assistant'),
           action: TextButton(
             key: const Key('backup-scope-assistant-refine'),
-            style: TextButton.styleFrom(
-              minimumSize: const Size(0, AppMetrics.touchTargetMin),
-            ),
             onPressed: _refineAssistant,
             child: const Text('细化'),
           ),

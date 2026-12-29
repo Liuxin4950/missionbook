@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../../../application/missions/mission_service.dart';
 import '../../../domain/entities/mission_entities.dart';
 import '../../../core/theme/colors.dart';
+import '../../widgets/app_common_widgets.dart';
 import '../../widgets/app_inputs.dart';
 import '../../widgets/app_sheets.dart';
 import '../../../core/theme/app_tokens.dart';
@@ -89,71 +90,61 @@ class _MissionOwnershipFieldState extends State<MissionOwnershipField> {
           children: [
             Text('任务归属（可选）', style: Theme.of(context).textTheme.titleSmall),
             const SizedBox(height: AppMetrics.spaceSm),
-            Material(
-              color: Colors.transparent,
-              child: InkWell(
-                key: const Key('mission-ownership'),
-                borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
-                onTap: widget.enabled && !_opening ? _choose : null,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    vertical: AppMetrics.spaceSm,
-                  ),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Wrap(
-                          spacing: AppMetrics.spaceSm,
-                          runSpacing: AppMetrics.spaceSm,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          children: [
-                            for (var i = 0; i < names.length; i++) ...[
-                              if (i > 0)
-                                Icon(
-                                  Icons.chevron_right,
-                                  size: AppMetrics.iconSm,
-                                  color: context.appColors.textSecondary,
+            AppInteractiveSurface(
+              key: const Key('mission-ownership'),
+              enabled: widget.enabled && !_opening,
+              onTap: _choose,
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Wrap(
+                      spacing: AppMetrics.spaceSm,
+                      runSpacing: AppMetrics.spaceSm,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        for (var i = 0; i < names.length; i++) ...[
+                          if (i > 0)
+                            Icon(
+                              Icons.chevron_right,
+                              size: AppMetrics.iconSm,
+                              color: context.appColors.textSecondary,
+                            ),
+                          if (info != null && i == names.length - 1)
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: AppMetrics.spaceMd,
+                                vertical: 5,
+                              ),
+                              decoration: BoxDecoration(
+                                color: context.appColors.accent,
+                                borderRadius: BorderRadius.circular(
+                                  AppMetrics.radiusXl,
                                 ),
-                              if (info != null && i == names.length - 1)
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: AppMetrics.spaceMd,
-                                    vertical: 5,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: context.appColors.accent,
-                                    borderRadius: BorderRadius.circular(
-                                      AppMetrics.radiusXl,
+                              ),
+                              child: Text(
+                                names[i],
+                                style: Theme.of(context).textTheme.titleSmall
+                                    ?.copyWith(
+                                      color: context.appColors.onAccent,
                                     ),
-                                  ),
-                                  child: Text(
-                                    names[i],
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .titleSmall
-                                        ?.copyWith(
-                                          color: context.appColors.onAccent,
-                                        ),
-                                  ),
-                                )
-                              else
-                                Text(
-                                  names[i],
-                                  style: Theme.of(context).textTheme.bodyMedium,
-                                ),
-                            ],
-                          ],
-                        ),
-                      ),
-                      const SizedBox(width: AppMetrics.spaceSm),
-                      Icon(
-                        Icons.expand_more,
-                        size: AppMetrics.iconMd,
-                        color: context.appColors.primary,
-                      ),
-                    ],
+                              ),
+                            )
+                          else
+                            Text(
+                              names[i],
+                              style: Theme.of(context).textTheme.bodyMedium,
+                            ),
+                        ],
+                      ],
+                    ),
                   ),
-                ),
+                  const SizedBox(width: AppMetrics.spaceSm),
+                  Icon(
+                    Icons.expand_more,
+                    size: AppMetrics.iconMd,
+                    color: context.appColors.primary,
+                  ),
+                ],
               ),
             ),
             if (info?.available == false)

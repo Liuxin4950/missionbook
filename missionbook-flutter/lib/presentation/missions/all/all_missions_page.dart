@@ -219,8 +219,7 @@ class _AllMissionsPageState extends State<AllMissionsPage>
   }
 
   Widget _maintenanceMenu(BuildContext context) =>
-      PopupMenuButton<MissionMaintenanceAction>(
-        popUpAnimationStyle: AppMotion.overlayStyle(context),
+      AppMenuButton<MissionMaintenanceAction>(
         tooltip: '批量操作当前筛选结果',
         icon: const Icon(Icons.more_horiz),
         onSelected: (action) async {
@@ -235,20 +234,16 @@ class _AllMissionsPageState extends State<AllMissionsPage>
           await maintainMissions(context, widget.missions, action, ids);
         },
         itemBuilder: (_) => const [
-          PopupMenuItem(
+          AppMenuItem(
             value: MissionMaintenanceAction.cancel,
-            child: AppMenuLabel(
-              label: '批量取消未开始任务',
-              icon: Icons.cancel_outlined,
-            ),
+            label: '批量取消未开始任务',
+            icon: Icons.cancel_outlined,
           ),
-          PopupMenuItem(
+          AppMenuItem(
             value: MissionMaintenanceAction.delete,
-            child: AppMenuLabel(
-              label: '永久删除筛选结果',
-              icon: Icons.delete_forever_outlined,
-              destructive: true,
-            ),
+            label: '永久删除筛选结果',
+            icon: Icons.delete_forever_outlined,
+            destructive: true,
           ),
         ],
       );

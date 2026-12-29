@@ -36,7 +36,21 @@
 - 间距（4 的倍数）：`spaceXs 4` / `spaceSm 8` / `spaceMd 12` / `spaceLg 16` / `spaceXl 20` / `spaceXxl 24` / `space3Xl 32`；`sectionGap = spaceLg`。
 - 结构高度：`touchTargetMin 48`、`actionMinHeight 52`、`topBarHeight 64`、`searchFieldHeight 36`、`dashboardScheduleMinHeight 560`、`inlinePreviewHeight 400`（聊天内嵌预览）。
 - 描边/阴影：`strokeThin 1`、`strokeFocus 1.5`、`shadowBlur 24`、`shadowOffsetY 4`。
-- 图标：`iconXs 14` / `iconSm 18` / `iconMd 20` / `iconLg 24` / `iconXl 40` / `iconDisplay 32`。图标尺寸不代表触控区域，触控最小 48。
+- 行内元信息用 `iconXs 14`，行内操作与菜单用 `iconSm 18`，普通操作与返回用 `iconMd 20`，主导航与重点状态用 `iconLg 24`。空态与插画可用 `iconDisplay 32` 和 `iconXl 40`。
+
+### 按钮和菜单
+
+| 场景 | 可见尺寸和间距 | 交互规则 |
+|---|---|---|
+| 顶栏、卡片、助手工具 | 20dp 图标，悬停圆直径 32dp | 普通 `IconButton` 继承主题。图标外的透明区域可点，完整命中范围至少 48dp |
+| 返回、发送与描边按钮 | 20dp 图标，默认 36dp 圆面 | 返回共用 `AppBackButton`，有底色或描边的按钮用 `AppTheme.surfaceIconButtonStyle`，状态反馈只绘制在原圆面内 |
+| 文字操作 | 默认左右 12dp、上下 8dp，圆角 12dp，可见面最小高度 36dp | `TextButton` 保留 48dp 触控高度。改文字颜色用 `AppTheme.textActionStyle`，避免框架根据前景色恢复默认悬停色 |
+| 操作行与菜单 | 常规行最小高度 48dp，图文间距 8dp，菜单相邻项间隔 4dp | 用 `AppInteractiveSurface`、`AppMenuButton`、`AppMenuItem` 或 `showAppActions`。选中底色和勾标常驻，悬停与按下限制在各自圆角内 |
+| 行内帮助 | 18dp 图标，28dp 独立按钮 | `AppHelpLabel` 保留紧凑例外，避免占用父行的点击区 |
+
+主窗口与 Windows 助手小窗通过 `AppTheme.withMotion` 注入动效偏好。切换曲线或减少动效时保留按钮的形状、留白与状态颜色。相机快门、头像和装饰图形按各自用途定尺寸。
+
+尺寸和页面调用约束见 [design_token_contract_test.dart](../../../missionbook-flutter/test/core/design_token_contract_test.dart)。实际命中、鼠标悬停、键盘和禁用态见 [icon_button_theme_test.dart](../../../missionbook-flutter/test/core/icon_button_theme_test.dart) 与 [app_menu_test.dart](../../../missionbook-flutter/test/presentation/widgets/app_menu_test.dart)。
 
 ### 布局 AppLayout
 
@@ -73,7 +87,7 @@
 ### 跨端原生同步
 
 - **Windows**：主窗口通过 `syncAssistantOverlayTheme`、`syncAssistantOverlayUiScale`、`syncAssistantOverlayMotion`（含 `preference` 与 `curveStyle`）同步给 Win32 标题栏（`DWMWA_USE_IMMERSIVE_DARK_MODE`）及 `WindowsAssistantOverlayApp`（在 `MaterialApp.builder` 注入主题、`UiScaleScope`、`AppScaledTextScaler`、减少动效与 `AppMotionSpec`）。
-- **Android**：Flutter 保存偏好后用 `refreshAssistantOverlayAppearance` 通知悬浮窗刷新，原生侧不回写。 `AssistantNativeTheme.kt` 统一读取 `page_theme.txt`、`page_ui_scale.txt`、`page_motion.txt`（含 `preference` 与 `curveStyle`），为原生悬浮面板、输入框、按钮、文字与动效插值器提供与 Flutter 同源的深浅色、缩放比例与节奏。
+- **Android**：Flutter 保存偏好后用 `refreshAssistantOverlayAppearance` 通知悬浮窗刷新，原生侧不回写。 `AssistantNativeTheme.kt` 统一读取 `page_theme.txt`、`page_ui_scale.txt`、`page_motion.txt`（含 `preference` 与 `curveStyle`），为原生悬浮面板、输入框、按钮、文字与动效插值器提供与 Flutter 同源的深浅色、缩放比例与节奏。快捷入口与面板操作使用 20dp 图标、12sp 标签。标题 14sp，角标和辅助标注 11sp。图文行、单图标和收起动作分别复用 `AssistantOverlayAction`、`panelIcon` 和 `minimizeButton`。
 
 ## 100% 宽度与多列自适应
 
@@ -99,7 +113,9 @@
 | [appearance_preferences_sheets.dart](../../../missionbook-flutter/lib/presentation/me/appearance_preferences_sheets.dart) | 外观、界面比例、动效强度、动画曲线（含实时曲线图预览）与 12 种页面切换设置弹层 |
 | [app_inputs.dart](../../../missionbook-flutter/lib/presentation/widgets/app_inputs.dart) | `AppLabeledField` / `AppTextField` / `AppSearchField` / `AppDropdownFormField` / `AppSelectorField` / `AppSelectionTile` / `AppSegmentedControl` |
 | [app_sheets.dart](../../../missionbook-flutter/lib/presentation/widgets/app_sheets.dart) / [app_date_picker.dart](../../../missionbook-flutter/lib/presentation/widgets/app_date_picker.dart) | 统一 `showAppDialog` / `showAppBottomSheet` / `showAppTextInputDialog` / `showAdaptiveSheet` / `AppConfirmDialog` / `showAppDatePicker` / `showAppTimePicker` |
-| [app_menu.dart](../../../missionbook-flutter/lib/presentation/widgets/app_menu.dart) | `AppMenuLabel` 与 `showAppActions` 统一菜单呈现 |
+| [app_top_bar.dart](../../../missionbook-flutter/lib/presentation/widgets/app_top_bar.dart) | `AppTopBar` 和 `AppBackButton` 统一顶栏、返回入口与操作图标 |
+| [app_common_widgets.dart](../../../missionbook-flutter/lib/presentation/widgets/app_common_widgets.dart) | `AppInteractiveSurface` 交互行与 `AppPillButton` 胶囊按钮 |
+| [app_menu.dart](../../../missionbook-flutter/lib/presentation/widgets/app_menu.dart) | `AppMenuButton`、`AppMenuItem`、`AppMenuLabel` 与跨平台操作入口 `showAppActions` |
 | [adaptive_columns.dart](../../../missionbook-flutter/lib/presentation/widgets/adaptive_columns.dart) / [app_settings_widgets.dart](../../../missionbook-flutter/lib/presentation/widgets/app_settings_widgets.dart) | `AdaptiveColumns` / `AppSettingsGrid` 等响应式容器 |
 | [app_chrome.dart](../../../missionbook-flutter/lib/presentation/widgets/app_chrome.dart) | `pageContentMaxWidth`、`PageContentFrame`、`PageFooterBar`、`PageSurfaceScope`、`AppAnimatedSize` |
 

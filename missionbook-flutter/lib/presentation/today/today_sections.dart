@@ -143,7 +143,6 @@ class _FlexibleMissionSectionState extends State<_FlexibleMissionSection> {
                           }),
                           style: TextButton.styleFrom(
                             textStyle: theme.textTheme.labelSmall,
-                            minimumSize: const Size(48, 48),
                           ),
                           icon: Icon(
                             _expanded ? Icons.expand_less : Icons.expand_more,

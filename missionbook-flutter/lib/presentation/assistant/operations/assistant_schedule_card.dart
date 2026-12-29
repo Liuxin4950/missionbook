@@ -395,7 +395,6 @@ class AssistantScheduleCard extends StatelessWidget {
                       IconButton(
                         key: ValueKey('edit-plan-$id'),
                         tooltip: '修改第 ${index + 1} 项安排',
-                        visualDensity: VisualDensity.compact,
                         icon: const Icon(
                           Icons.edit_outlined,
                           size: AppMetrics.iconSm,
@@ -411,7 +410,6 @@ class AssistantScheduleCard extends StatelessWidget {
                               1
                           ? '移除这项安排'
                           : '最后一项可通过取消计划移除',
-                      visualDensity: VisualDensity.compact,
                       icon: const Icon(
                         Icons.close_rounded,
                         size: AppMetrics.iconSm,

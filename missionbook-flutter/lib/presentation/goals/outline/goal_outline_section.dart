@@ -21,6 +21,7 @@ import 'goal_node_editor.dart';
 import '../../../application/missions/mission_service.dart';
 import '../../../domain/entities/mission_entities.dart';
 import 'goal_missions_section.dart';
+import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/app_tokens.dart';
 
 const _nodeRowPadding = AppMetrics.spaceXs;
@@ -487,7 +488,7 @@ class GoalOutlineSectionState extends State<GoalOutlineSection>
                   label: Text(
                     showingArchive ? '返回当前路径' : '已归档节点 · ${archived.length}',
                   ),
-                  style: TextButton.styleFrom(
+                  style: AppTheme.textActionStyle(
                     foregroundColor: context.appColors.textSecondary,
                     textStyle: theme.textTheme.labelMedium,
                   ),
@@ -515,96 +516,73 @@ class GoalOutlineSectionState extends State<GoalOutlineSection>
       key: Key('node-menu-tooltip-${node.id}'),
       message: '节点操作',
       preferBelow: false,
-      child: PopupMenuButton<_NodeAction>(
-        popUpAnimationStyle: AppMotion.overlayStyle(context),
+      child: AppMenuButton<_NodeAction>(
         key: Key('node-menu-${node.id}'),
         tooltip: '',
         enabled: !_busy,
         icon: Icon(Icons.more_horiz, color: context.appColors.textSecondary),
         itemBuilder: (_) => archived
             ? [
-                PopupMenuItem(
+                AppMenuItem(
                   value: _NodeAction.restore,
                   enabled:
                       node.parentNodeId == null || parent?.archivedAt == null,
-                  child: AppMenuLabel(
-                    icon: Icons.unarchive_outlined,
-                    enabled:
-                        node.parentNodeId == null || parent?.archivedAt == null,
-                    label:
-                        node.parentNodeId != null && parent?.archivedAt != null
-                        ? '请先恢复父节点'
-                        : '恢复节点及子节点',
-                  ),
+                  icon: Icons.unarchive_outlined,
+
+                  label: node.parentNodeId != null && parent?.archivedAt != null
+                      ? '请先恢复父节点'
+                      : '恢复节点及子节点',
                 ),
               ]
             : [
                 if (widget.missionService != null &&
                     widget.goal.status == GoalStatus.active)
-                  PopupMenuItem(
+                  AppMenuItem(
                     key: Key('node-create-mission-menu-${node.id}'),
                     value: _NodeAction.createMission,
-                    child: AppMenuLabel(
-                      icon: Icons.add_task_outlined,
-                      label: '建任务',
-                    ),
+                    icon: Icons.add_task_outlined,
+                    label: '建任务',
                   ),
-                PopupMenuItem(
+                AppMenuItem(
                   value: _NodeAction.add,
-                  child: AppMenuLabel(
-                    icon: Icons.subdirectory_arrow_right,
-                    label: '添加子节点',
-                  ),
+                  icon: Icons.subdirectory_arrow_right,
+                  label: '添加子节点',
                 ),
-                PopupMenuItem(
+                AppMenuItem(
                   value: _NodeAction.edit,
-                  child: AppMenuLabel(
-                    icon: Icons.edit_outlined,
-                    label: '编辑名称与说明',
-                  ),
+                  icon: Icons.edit_outlined,
+                  label: '编辑名称与说明',
                 ),
                 if (RecordScope.maybeOf(context) != null)
-                  PopupMenuItem(
+                  AppMenuItem(
                     value: _NodeAction.summary,
-                    child: AppMenuLabel(
-                      icon: Icons.auto_awesome_outlined,
-                      label: '节点摘要',
-                    ),
+                    icon: Icons.auto_awesome_outlined,
+                    label: '节点摘要',
                   ),
-                PopupMenuItem(
+                AppMenuItem(
                   value: _NodeAction.up,
                   enabled: position > 0,
-                  child: AppMenuLabel(
-                    icon: Icons.arrow_upward,
-                    label: '上移',
-                    enabled: position > 0,
-                  ),
+                  icon: Icons.arrow_upward,
+                  label: '上移',
                 ),
-                PopupMenuItem(
+                AppMenuItem(
                   value: _NodeAction.down,
                   enabled: canMoveDown,
-                  child: AppMenuLabel(
-                    icon: Icons.arrow_downward,
-                    label: '下移',
-                    enabled: canMoveDown,
-                  ),
+                  icon: Icons.arrow_downward,
+                  label: '下移',
                 ),
                 const PopupMenuDivider(),
-                PopupMenuItem(
+                AppMenuItem(
                   value: _NodeAction.archive,
-                  child: AppMenuLabel(
-                    icon: Icons.archive_outlined,
-                    label: '归档节点及子节点',
-                    destructive: true,
-                  ),
+                  icon: Icons.archive_outlined,
+                  label: '归档节点及子节点',
+                  destructive: true,
                 ),
                 if (AssistantEntryScope.maybeOf(context) != null)
-                  PopupMenuItem(
+                  AppMenuItem(
                     value: _NodeAction.assistant,
-                    child: AppMenuLabel(
-                      icon: Icons.auto_awesome_outlined,
-                      label: '安排下一步',
-                    ),
+                    icon: Icons.auto_awesome_outlined,
+                    label: '安排下一步',
                   ),
               ],
         onSelected: (action) {

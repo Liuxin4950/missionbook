@@ -81,7 +81,7 @@ class AssistantScreenCaptureService : Service() {
         } else {
             Notification.Builder(this)
         }
-        fun captureAction(action: String, label: String, requestCode: Int): PendingIntent =
+        fun captureAction(action: String, requestCode: Int): PendingIntent =
             PendingIntent.getService(
                 this,
                 requestCode,
@@ -93,9 +93,9 @@ class AssistantScreenCaptureService : Service() {
             .setContentTitle("截图会话进行中")
             .setContentText("若悬浮工具栏被系统隐藏，可在这里继续、完成或取消")
             .setOngoing(true)
-            .addAction(0, "接下一屏", captureAction(AssistantOverlayService.ACTION_CAPTURE_JOIN, "接下一屏", 7411))
-            .addAction(0, "完成", captureAction(AssistantOverlayService.ACTION_CAPTURE_DONE, "完成", 7412))
-            .addAction(0, "取消", captureAction(AssistantOverlayService.ACTION_CAPTURE_CANCEL, "取消", 7413))
+            .addAction(0, "接下一屏", captureAction(AssistantOverlayService.ACTION_CAPTURE_JOIN, 7411))
+            .addAction(0, "完成", captureAction(AssistantOverlayService.ACTION_CAPTURE_DONE, 7412))
+            .addAction(0, "放弃整批", captureAction(AssistantOverlayService.ACTION_CAPTURE_CANCEL, 7413))
             .build()
         if (Build.VERSION.SDK_INT >= 29) {
             startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)

@@ -19,7 +19,7 @@ class AppExpansionTile extends StatefulWidget {
     this.headerVerticalPadding = AppMetrics.spaceSm,
     this.headerMinHeight,
     this.leadingSpacing = AppMetrics.spaceMd,
-    this.trailingIconSize = AppMetrics.iconLg,
+    this.trailingIconSize = AppMetrics.iconMd,
     this.childrenPadding = const EdgeInsets.fromLTRB(
       AppMetrics.spaceLg,
       AppMetrics.spaceSm,

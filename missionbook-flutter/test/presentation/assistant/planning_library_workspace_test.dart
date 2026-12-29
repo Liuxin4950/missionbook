@@ -507,7 +507,9 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('backup.zip'));
+    await tester.ensureVisible(find.text('backup.zip'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('backup.zip').hitTestable());
     await tester.pumpAndSettle();
     expect(find.textContaining('原件已安全保存在个人资料库工作空间'), findsOneWidget);
     expect(library.marked, isEmpty);

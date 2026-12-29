@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../core/theme/app_theme.dart';
 import '../../core/theme/app_tokens.dart';
 import '../../core/theme/colors.dart';
 import 'app_common_widgets.dart';
@@ -690,26 +691,16 @@ class AppSegmentedControl<T> extends StatelessWidget {
                         key: optionKey?.call(entry.key),
                         onPressed: () => onSelected(entry.key),
                         style:
-                            TextButton.styleFrom(
+                            AppTheme.textActionStyle(
                               foregroundColor: selected == entry.key
                                   ? theme.colorScheme.primary
                                   : theme.colorScheme.onSurfaceVariant,
-                              backgroundColor: Colors.transparent,
-                              minimumSize: const Size(
-                                0,
-                                AppMetrics.touchTargetMin,
-                              ),
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: AppMetrics.spaceSm,
-                                vertical: AppMetrics.spaceSm,
-                              ),
-                              textStyle: theme.textTheme.labelMedium,
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(
-                                  itemRadius,
-                                ),
-                              ),
+                              padding: const EdgeInsets.all(AppMetrics.spaceSm),
                             ).copyWith(
+                              // 普通分段按钮与后面的选中面等高。
+                              minimumSize: const WidgetStatePropertyAll(
+                                Size(0, AppMetrics.touchTargetMin),
+                              ),
                               animationDuration: AppMotion.resolve(
                                 context,
                                 AppMotion.quick,

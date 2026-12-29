@@ -4,9 +4,11 @@ import 'package:agent_core/agent_core.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../../../application/assistant/assistant_provider_catalog.dart' show ProviderCatalog;
+import '../../../application/assistant/assistant_provider_catalog.dart'
+    show ProviderCatalog;
 import '../../../core/layout/app_layout.dart';
 import '../../../core/layout/ui_scale_scope.dart';
+import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
 import '../shared/assistant_display_widgets.dart';
@@ -695,23 +697,31 @@ class _ChatModelPopoverState extends State<_ChatModelPopover> {
                                           widget.onClose();
                                           widget.onPickModel!();
                                         },
-                                  style: TextButton.styleFrom(
-                                    visualDensity: VisualDensity.compact,
-                                    minimumSize: const Size(0, 32),
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 6,
-                                    ),
-                                    tapTargetSize:
-                                        MaterialTapTargetSize.shrinkWrap,
-                                    backgroundColor: _showModels
-                                        ? appColors.primarySoft
-                                        : appColors.surfaceMuted,
-                                    foregroundColor: _showModels
-                                        ? appColors.primary
-                                        : colors.onSurfaceVariant,
-                                    textStyle: text.labelSmall,
-                                    shape: const StadiumBorder(),
-                                  ),
+                                  style:
+                                      AppTheme.textActionStyle(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: AppMetrics.spaceSm,
+                                          vertical: AppMetrics.spaceXs,
+                                        ),
+                                        backgroundColor: _showModels
+                                            ? appColors.primarySoft
+                                            : appColors.surfaceMuted,
+                                        foregroundColor: _showModels
+                                            ? appColors.primary
+                                            : colors.onSurfaceVariant,
+                                        textStyle: text.labelSmall,
+                                      ).copyWith(
+                                        minimumSize:
+                                            const WidgetStatePropertyAll(
+                                              Size(
+                                                0,
+                                                AppMetrics.iconButtonFeedback,
+                                              ),
+                                            ),
+                                        shape: const WidgetStatePropertyAll(
+                                          StadiumBorder(),
+                                        ),
+                                      ),
                                   child: Row(
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
@@ -723,13 +733,17 @@ class _ChatModelPopoverState extends State<_ChatModelPopover> {
                                         ),
                                       ),
                                       if (hasModelList ||
-                                          widget.onPickModel != null)
+                                          widget.onPickModel != null) ...[
+                                        const SizedBox(
+                                          width: AppMetrics.spaceXs,
+                                        ),
                                         Icon(
                                           _showModels
                                               ? Icons.expand_more
                                               : Icons.expand_less,
                                           size: AppMetrics.iconXs,
                                         ),
+                                      ],
                                     ],
                                   ),
                                 ),
@@ -876,7 +890,7 @@ class ChatSendButton extends StatelessWidget {
         children: [
           IgnorePointer(
             child: SizedBox.square(
-              dimension: 36,
+              dimension: AppMetrics.iconButtonSurface,
               child: DecoratedBox(
                 key: surfaceKey,
                 decoration: BoxDecoration(

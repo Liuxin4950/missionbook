@@ -256,8 +256,7 @@ class _GoalDetailPageState extends State<GoalDetailPage> {
                             ],
                           ),
                         ),
-                        PopupMenuButton<_GoalDetailAction>(
-                          popUpAnimationStyle: AppMotion.overlayStyle(context),
+                        AppMenuButton<_GoalDetailAction>(
                           key: const Key('goal-status-menu'),
                           tooltip: '目标操作',
                           enabled: !_busy,
@@ -293,89 +292,69 @@ class _GoalDetailPageState extends State<GoalDetailPage> {
                             }
                           },
                           itemBuilder: (_) => [
-                            const PopupMenuItem(
+                            const AppMenuItem(
                               key: Key('goal-edit'),
                               value: _GoalDetailAction.edit,
-                              child: AppMenuLabel(
-                                label: '编辑目标',
-                                icon: Icons.edit_outlined,
-                              ),
+                              label: '编辑目标',
+                              icon: Icons.edit_outlined,
                             ),
                             if (goal.status != GoalStatus.active &&
                                 goal.status != GoalStatus.archived)
-                              const PopupMenuItem(
+                              const AppMenuItem(
                                 value: _GoalDetailAction.active,
-                                child: AppMenuLabel(
-                                  label: '恢复推进',
-                                  icon: Icons.play_circle_outline,
-                                ),
+                                label: '恢复推进',
+                                icon: Icons.play_circle_outline,
                               ),
                             if (goal.status != GoalStatus.dropped &&
                                 goal.status != GoalStatus.archived) ...[
                               if (goal.status != GoalStatus.paused)
-                                const PopupMenuItem(
+                                const AppMenuItem(
                                   value: _GoalDetailAction.paused,
-                                  child: AppMenuLabel(
-                                    label: '暂时搁置',
-                                    icon: Icons.pause_circle_outline,
-                                  ),
+                                  label: '暂时搁置',
+                                  icon: Icons.pause_circle_outline,
                                 ),
                               if (goal.status != GoalStatus.achieved)
-                                const PopupMenuItem(
+                                const AppMenuItem(
                                   value: _GoalDetailAction.achieved,
-                                  child: AppMenuLabel(
-                                    label: '标为已达成',
-                                    icon: Icons.check_circle_outline,
-                                  ),
+                                  label: '标为已达成',
+                                  icon: Icons.check_circle_outline,
                                 ),
-                              const PopupMenuItem(
+                              const AppMenuItem(
                                 value: _GoalDetailAction.dropped,
-                                child: AppMenuLabel(
-                                  label: '放弃目标',
-                                  icon: Icons.cancel_outlined,
-                                ),
+                                label: '放弃目标',
+                                icon: Icons.cancel_outlined,
                               ),
                             ],
                             if (widget.missionService != null) ...[
                               if (goal.status == GoalStatus.archived)
-                                const PopupMenuItem(
+                                const AppMenuItem(
                                   value: _GoalDetailAction.restore,
-                                  child: AppMenuLabel(
-                                    label: '恢复归档',
-                                    icon: Icons.unarchive_outlined,
-                                  ),
+                                  label: '恢复归档',
+                                  icon: Icons.unarchive_outlined,
                                 )
                               else
-                                const PopupMenuItem(
+                                const AppMenuItem(
                                   value: _GoalDetailAction.archive,
-                                  child: AppMenuLabel(
-                                    label: '归档目标',
-                                    icon: Icons.archive_outlined,
-                                  ),
+                                  label: '归档目标',
+                                  icon: Icons.archive_outlined,
                                 ),
-                              const PopupMenuItem(
+                              const AppMenuItem(
                                 value: _GoalDetailAction.detach,
-                                child: AppMenuLabel(
-                                  label: '删除目标并解除关联',
-                                  icon: Icons.link_off_rounded,
-                                  destructive: true,
-                                ),
+                                label: '删除目标并解除关联',
+                                icon: Icons.link_off_rounded,
+                                destructive: true,
                               ),
-                              const PopupMenuItem(
+                              const AppMenuItem(
                                 value: _GoalDetailAction.deleteFuture,
-                                child: AppMenuLabel(
-                                  label: '删除目标及未来任务',
-                                  icon: Icons.delete_outline_rounded,
-                                  destructive: true,
-                                ),
+                                label: '删除目标及未来任务',
+                                icon: Icons.delete_outline_rounded,
+                                destructive: true,
                               ),
-                              const PopupMenuItem(
+                              const AppMenuItem(
                                 value: _GoalDetailAction.purge,
-                                child: AppMenuLabel(
-                                  label: '彻底清除目标数据',
-                                  icon: Icons.delete_forever_outlined,
-                                  destructive: true,
-                                ),
+                                label: '彻底清除目标数据',
+                                icon: Icons.delete_forever_outlined,
+                                destructive: true,
                               ),
                             ],
                           ],

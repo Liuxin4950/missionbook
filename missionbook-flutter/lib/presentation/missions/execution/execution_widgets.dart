@@ -101,9 +101,13 @@ class MissionActionPair extends StatelessWidget {
       ),
     );
     return FilledButtonTheme(
-      data: FilledButtonThemeData(style: style),
+      data: FilledButtonThemeData(
+        style: style.merge(FilledButtonTheme.of(context).style),
+      ),
       child: OutlinedButtonTheme(
-        data: OutlinedButtonThemeData(style: style),
+        data: OutlinedButtonThemeData(
+          style: style.merge(OutlinedButtonTheme.of(context).style),
+        ),
         child: LayoutBuilder(
           builder: (context, box) {
             final scale = MediaQuery.textScalerOf(context).scale(16) / 16;

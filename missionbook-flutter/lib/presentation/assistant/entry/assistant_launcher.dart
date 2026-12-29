@@ -1071,12 +1071,12 @@ class AssistantLauncherState extends State<AssistantLauncher>
               IconButton(
                 tooltip: '展开同一对话',
                 onPressed: _transitioning ? null : _expand,
-                icon: const Icon(Icons.open_in_full, size: AppMetrics.iconSm),
+                icon: const Icon(Icons.open_in_full),
               ),
               IconButton(
                 tooltip: '收起气泡',
                 onPressed: _closeBubble,
-                icon: const Icon(Icons.close_rounded, size: AppMetrics.iconMd),
+                icon: const Icon(Icons.close_rounded),
               ),
             ],
           ),

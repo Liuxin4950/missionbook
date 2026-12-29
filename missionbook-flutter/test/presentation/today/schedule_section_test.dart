@@ -215,8 +215,10 @@ void main() {
     repository.requests.single.complete(items);
     await tester.pumpAndSettle();
     final all = find.byKey(const Key('today-all-missions'));
-    await tester.tap(all);
-    await tester.tap(all);
+    // 第二次点击仍落在原坐标，此时新路由已经可以拦截指针。
+    final position = tester.getCenter(all);
+    await tester.tapAt(position);
+    await tester.tapAt(position);
     await tester.pump(const Duration(milliseconds: 400));
     expect(repository.requests, hasLength(2));
     expect(repository.dates.toSet(), {'2026-10-23'});

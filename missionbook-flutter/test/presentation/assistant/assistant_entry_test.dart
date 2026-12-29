@@ -373,6 +373,7 @@ void main() {
     PendingRequestService? pendingRequests,
     DeviceCapabilityService? deviceCapabilities,
     PlanningLibrary? library,
+    PlanningScheduleService? planningSchedules,
     bool readAloud = false,
   }) async {
     currentTextScale = textScale;
@@ -392,6 +393,7 @@ void main() {
       modelOverrides: {'deepseek-chat': model},
       modelCatalog: modelCatalog,
       library: library,
+      planningSchedules: planningSchedules,
     );
     if (initializeAssistant) await assistant.initialize();
     final reader = readAloud
@@ -529,6 +531,59 @@ void main() {
     }
     expect(condition(), isTrue);
   }
+
+  assistantTest('窄屏从助手设置进入执行策略与定时任务，返回、新建和取消各自响应', (tester) async {
+    final schedules = PlanningScheduleService(
+      store: MemoryPlanningScheduleStore(),
+      onDeliver: (_) async {},
+    );
+    addTearDown(schedules.dispose);
+    await schedules.start();
+    await mount(
+      tester,
+      ScriptedModel([]),
+      settingsPage: true,
+      width: 320,
+      planningSchedules: schedules,
+    );
+    for (final key in [
+      'assistant-execution-settings-entry',
+      'assistant-planning-schedules-entry',
+    ]) {
+      final entry = find.byKey(Key(key));
+      await tester.ensureVisible(entry);
+      await tester.pumpAndSettle();
+      await tester.tap(entry);
+      await tester.pumpAndSettle();
+      expect(
+        tester.getSize(find.byIcon(Icons.arrow_back)),
+        const Size.square(AppMetrics.iconMd),
+      );
+      if (key == 'assistant-execution-settings-entry') {
+        expect(
+          find.byKey(const Key('execution-preset-balanced')),
+          findsOneWidget,
+        );
+        expect(find.text('推荐预设'), findsOneWidget);
+      } else {
+        final add = find.byKey(const Key('planning-schedule-add-button'));
+        expect(
+          tester.getSize(add),
+          const Size.square(AppMetrics.touchTargetMin),
+        );
+        await tester.tap(add);
+        await tester.pumpAndSettle();
+        expect(find.text('保存'), findsOneWidget);
+        await tester.tap(find.text('取消'));
+        await tester.pumpAndSettle();
+        expect(schedules.tasks, isEmpty);
+      }
+      await tester.tap(find.byTooltip('返回'));
+      await tester.pumpAndSettle();
+      expect(entry, findsOneWidget);
+      expect(tester.takeException(), isNull);
+    }
+  });
 
   for (final width in [390.0, 768.0, 1578.0]) {
     assistantTest('应用设置进入同一助手设置并导出数据 $width', (tester) async {
@@ -754,6 +809,20 @@ void main() {
       lessThan(tester.getSize(find.byType(AssistantPage)).width),
     );
     expect(find.byKey(const Key('assistant-history-search')), findsNothing);
+    // 展开时应按完整侧栏宽度排版，避免长标题与搜索行在动画首帧被挤出。
+    final sidebarBack = find.descendant(
+      of: find.byKey(const Key('assistant-sidebar-pane')),
+      matching: find.byIcon(Icons.arrow_back),
+    );
+    expect(tester.getSize(sidebarBack), const Size.square(AppMetrics.iconMd));
+    await tester.tap(find.byKey(const Key('assistant-sidebar-collapse')));
+    await tester.pumpAndSettle();
+    expect(tester.getSize(sidebarBack), const Size.square(AppMetrics.iconMd));
+    await tester.tap(find.byKey(const Key('assistant-sidebar-expand')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 80));
+    expect(tester.takeException(), isNull);
+    await tester.pumpAndSettle();
     // 宽屏搜索直接过滤侧栏会话，不再跳到独立的会话记录页。
     final sidebarSearch = find.byKey(
       const Key('assistant-sidebar-search-input'),
@@ -817,6 +886,14 @@ void main() {
       expect(find.text('缩放保留的输入'), findsOneWidget);
       expect(tester.getSize(composer).width, width);
       if (width == 390) {
+        final trigger = find.byKey(const Key('assistant-mode-switch-compact'));
+        final settings = find.byKey(const Key('assistant-settings'));
+        expect(tester.getSize(trigger).height, AppMetrics.touchTargetMin);
+        expect(tester.getSize(trigger).width, lessThan(width / 3));
+        expect(
+          tester.getSize(settings),
+          const Size.square(AppMetrics.touchTargetMin),
+        );
         await tester.tap(find.byTooltip('当前模式：规划').hitTestable());
         await tester.pumpAndSettle();
         await tester.tap(find.text('开发').hitTestable());
@@ -1764,12 +1841,20 @@ void main() {
       await tester.tap(find.text('复制示例'));
       await tester.pump();
       expect(copied, isNotEmpty);
+      // 大字号下 ensureVisible 会把下一项贴到顶部，先关闭仍覆盖在上方的提示。
+      await tester.pumpAndSettle();
+      expect(find.text('已复制'), findsOneWidget);
+      await tester.tap(find.byTooltip('关闭提示'));
+      await tester.pumpAndSettle();
       await tester.ensureVisible(find.text('复制提示词'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('复制提示词'));
       await tester.pump();
       expect(copied, contains('MissionBook'));
       expect(copied, contains('【填写'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('关闭提示'));
+      await tester.pumpAndSettle();
       await tester.ensureVisible(find.text('知道了'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('知道了'));

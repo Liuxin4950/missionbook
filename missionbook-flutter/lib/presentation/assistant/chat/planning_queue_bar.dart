@@ -271,7 +271,6 @@ class _QueueRow extends StatelessWidget {
                 IconButton(
                   tooltip: '上移',
                   iconSize: AppMetrics.iconSm,
-                  visualDensity: VisualDensity.compact,
                   icon: const Icon(Icons.arrow_upward_rounded),
                   onPressed: onMoveUp,
                 ),
@@ -279,7 +278,6 @@ class _QueueRow extends StatelessWidget {
                 IconButton(
                   tooltip: '下移',
                   iconSize: AppMetrics.iconSm,
-                  visualDensity: VisualDensity.compact,
                   icon: const Icon(Icons.arrow_downward_rounded),
                   onPressed: onMoveDown,
                 ),
@@ -287,7 +285,6 @@ class _QueueRow extends StatelessWidget {
                 key: Key('planning-queue-edit-${item.id}'),
                 tooltip: '编辑',
                 iconSize: AppMetrics.iconSm,
-                visualDensity: VisualDensity.compact,
                 icon: const Icon(Icons.edit_outlined),
                 onPressed: onEdit,
               ),
@@ -295,7 +292,6 @@ class _QueueRow extends StatelessWidget {
                 key: Key('planning-queue-remove-${item.id}'),
                 tooltip: '撤回',
                 iconSize: AppMetrics.iconSm,
-                visualDensity: VisualDensity.compact,
                 icon: const Icon(Icons.close_rounded),
                 onPressed: onDelete,
               ),

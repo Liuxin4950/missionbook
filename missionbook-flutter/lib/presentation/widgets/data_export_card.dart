@@ -181,14 +181,6 @@ class _DataExportCardState extends State<DataExportCard> {
     final action = TextButton.icon(
       key: const Key('backup-export'),
       onPressed: _exporting || _choosing ? null : _export,
-      style: TextButton.styleFrom(
-        textStyle: text.labelMedium,
-        minimumSize: const Size(0, AppMetrics.touchTargetMin),
-        padding: const EdgeInsets.symmetric(
-          horizontal: AppMetrics.spaceMd,
-          vertical: AppMetrics.spaceSm,
-        ),
-      ),
       icon: _exporting
           ? const SizedBox(
               width: AppMetrics.iconSm,
@@ -235,14 +227,6 @@ class _DataExportCardState extends State<DataExportCard> {
                               tooltip: '备份说明',
                               icon: const Icon(Icons.info_outline_rounded),
                               iconSize: AppMetrics.iconSm,
-                              style: IconButton.styleFrom(
-                                foregroundColor:
-                                    context.appColors.textSecondary,
-                                minimumSize: const Size.square(
-                                  AppMetrics.touchTargetMin,
-                                ),
-                                padding: EdgeInsets.zero,
-                              ),
                             ),
                           ],
                         ),

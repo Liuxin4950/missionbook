@@ -136,8 +136,10 @@ void main() {
     );
     expect(find.text('无法打开该链接，可以复制后查看'), findsOneWidget);
 
-    final list = find.byWidgetPredicate(
-      (w) => w is SingleChildScrollView && w.scrollDirection == Axis.vertical,
+    // 顶部链接失败提示也可以滚动，这里只拖动承载正文的页面。
+    final list = find.ancestor(
+      of: find.byType(AssistantMarkdown),
+      matching: find.byType(SingleChildScrollView),
     );
     await tester.drag(list, const Offset(0, -10000));
     await tester.pumpAndSettle();

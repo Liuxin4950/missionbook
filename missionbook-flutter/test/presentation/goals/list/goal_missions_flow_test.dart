@@ -475,9 +475,13 @@ void main() {
     expect(find.byKey(Key('node-row-${node.id}')), findsNothing);
     await tap(tester, 'node-expand-${parent.id}');
     expect(find.byKey(Key('node-row-${node.id}')), findsOneWidget);
-    await tap(tester, 'node-title-${parent.id}');
+    // 点击标题所在位置，应由整行的 InkWell 响应，标题自身没有第二层点击面。
+    final title = find.byKey(Key('node-title-${parent.id}'));
+    await tester.tapAt(tester.getCenter(title));
+    await tester.pumpAndSettle();
     expect(find.byKey(Key('node-row-${node.id}')), findsNothing);
-    await tap(tester, 'node-title-${parent.id}');
+    await tester.tapAt(tester.getCenter(title));
+    await tester.pumpAndSettle();
     expect(find.byKey(Key('node-row-${node.id}')), findsOneWidget);
     await tap(tester, 'node-tasks-${parent.id}');
     expect(find.text('父节点任务'), findsOneWidget);
