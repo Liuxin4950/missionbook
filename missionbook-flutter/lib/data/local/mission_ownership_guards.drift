@@ -1,5 +1,5 @@
-import 'tables/missions.dart';
-import 'tables/goal_nodes.dart';
+import 'tables/mission_tables.dart';
+import 'tables/goal_tables.dart';
 
 -- 追加列不能增加复合外键，因此用触发器核对“任务节点属于任务目标”。
 -- 声明在 Drift 文件中，让新装建库和冻结的数据库结构快照都包含这两条约束。

@@ -243,8 +243,9 @@ class DriftGoalRepository implements GoalRepository {
     for (final sql in [
       'UPDATE missions SET goal_id=NULL, goal_node_id=NULL WHERE goal_id=?',
       'UPDATE records SET goal_id=NULL, goal_node_id=NULL WHERE goal_id=?',
-      'UPDATE memory_items SET goal_id=NULL WHERE goal_id=?',
-      'UPDATE memory_topics SET goal_id=NULL WHERE goal_id=?',
+      'DELETE FROM assistant_notes WHERE goal_id=?',
+      'DELETE FROM assistant_skills WHERE goal_id=?',
+      'UPDATE assistant_skill_applications SET goal_id=NULL WHERE goal_id=?',
       'UPDATE assistant_sessions SET goal_id=NULL, node_id=NULL WHERE goal_id=?',
       'DELETE FROM import_receipts WHERE goal_id=?',
       'DELETE FROM proactive_inbox WHERE goal_id=?',

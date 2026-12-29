@@ -438,10 +438,16 @@ class DriftSnapshotSyncStore
               await _deleteRow(spec, oldRow);
               changedRows++;
             } else if (newRow != null) {
-              if (oldRow != null) {
-                await _deleteRow(spec, oldRow);
+              if (oldRow != null && table == 'assistant_skills') {
+                // 删除再插入会级联删除仍然有效的采纳记录。
+                final columns = newRow.keys.where((c) => c != 'id');
+                final sets = columns.map((c) => '${_quoteIdentifier(c)}=?').join(',');
+                await database.customStatement('UPDATE assistant_skills SET $sets WHERE id=?',
+                  [for (final c in columns) newRow[c], newRow['id']]);
+              } else {
+                if (oldRow != null) await _deleteRow(spec, oldRow);
+                await _insertRow(spec, newRow);
               }
-              await _insertRow(spec, newRow);
               changedRows++;
             }
           }
@@ -469,10 +475,6 @@ class DriftSnapshotSyncStore
         await database.customStatement('DROP TRIGGER "$name"');
       }
       await apply();
-      // 记忆使用计数不参与同步；同步删除记忆条目时清理指向已删除条目的本机计数行。
-      await database.customStatement(
-        'DELETE FROM memory_usage WHERE item_id NOT IN (SELECT id FROM memory_items)',
-      );
       for (final trigger in triggers) {
         await database.customStatement(trigger.read<String>('sql'));
       }
@@ -526,7 +528,7 @@ class DriftSnapshotSyncStore
         await database.customStatement("DELETE FROM analysis_jobs WHERE scope='mission'");
       }
       if (selected.contains(DataCategory.goals)) {
-        await database.customStatement('UPDATE proactive_inbox SET goal_id=NULL');
+        await database.customStatement('DELETE FROM proactive_inbox WHERE goal_id IS NOT NULL');
         await database.customStatement("DELETE FROM analysis_jobs WHERE scope IN ('goal','node')");
       }
       if (selected.contains(DataCategory.analysis)) {
@@ -613,9 +615,6 @@ class DriftSnapshotSyncStore
           ]);
         }
       }
-      await database.customStatement(
-        'DELETE FROM memory_usage WHERE item_id NOT IN (SELECT id FROM memory_items)',
-      );
       for (final trigger in triggers) {
         await database.customStatement(trigger.read<String>('sql'));
       }

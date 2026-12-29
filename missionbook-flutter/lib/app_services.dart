@@ -125,12 +125,13 @@ class _AppServices {
       filePicker: goal_file_platform.createGoalFilePicker(),
       packages: packages,
     );
-    // 记录与记忆各自负责内容和长期上下文，所有仓储共享同一个数据库连接。
+    // 记录与个人笔记/技能各自负责内容与长期学习，所有仓储共享同一个数据库连接。
     final recordRepository = DriftRecordRepository(
       _database,
       materials: repository,
     );
-    _memory = DriftMemoryRepository(_database);
+    _knowledgeRepository = DriftAssistantKnowledgeRepository(_database);
+    _knowledge = AssistantKnowledgeService(_knowledgeRepository);
     final deviceState = AssistantDeviceState(_database);
     _usage = AppUsageService(
       createAppUsageRepository(),
@@ -146,6 +147,28 @@ class _AppServices {
     final unifiedReader = DriftUnifiedReader(_database);
     final proactiveInboxStore = DriftProactiveInboxStore(_database);
     _proactiveInboxStore = proactiveInboxStore;
+    final diagnostics = ProactiveDiagnostics();
+    _proactiveDiagnostics = diagnostics;
+    _proactiveDeviceOwnership = ProactiveDeviceOwnershipService(
+      store: DriftProactiveDeviceOwnershipStore(_database),
+      currentDeviceId: () => _cloudAccount?.currentDevice?.deviceId ?? 'local-device',
+      isSyncEnabled: () {
+        final sync = _snapshotSync;
+        return sync != null && (!sync.initialized ||
+            (sync.signedIn && sync.preferences.scope.isNotEmpty));
+      },
+      isSyncConfirmed: () {
+        final sync = _snapshotSync;
+        return sync != null &&
+            sync.initialized &&
+            sync.signedIn &&
+            sync.preferences.scope.contains(SyncScopeCategory.goals) &&
+            _cloudAccount?.currentDevice != null &&
+            !sync.hasPendingConflicts &&
+            sync.lastError == null;
+      },
+      confirmPrimary: (id) => _snapshotSync!.confirmsSetting(proactivePrimaryDeviceSettingKey, id),
+    );
     final proactivePreferences = _proactivePreferences;
     _proactivePolicy = proactivePreferences == null
         ? null
@@ -195,7 +218,7 @@ class _AppServices {
       executionOrchestrator: planningExecution,
       planningSchedules: _planningSchedules,
       records: _records,
-      memory: _memory,
+      knowledge: _knowledge,
       analysis: analysisStore,
       onAnalysisResumed: () => _analysis.resumeBlocked(),
       unifiedReader: unifiedReader,
@@ -207,6 +230,8 @@ class _AppServices {
       goals: _goalService,
       proactiveInboxStore: proactiveInboxStore,
       proactivePolicy: _proactivePolicy,
+      deviceOwnership: _proactiveDeviceOwnership,
+      diagnostics: diagnostics,
     );
     // 平台端口的具体实现只在装配点创建，页面经 PlatformPortsScope 读取。
     platformPorts = PlatformPorts(
@@ -237,13 +262,13 @@ class _AppServices {
     );
     _analysis = AnalysisService(
       preferencesStore: const SecureAnalysisPreferences(),
-      memorySettings: DriftMemorySettingsStore(_database),
       missions: _missionService,
       store: analysisStore,
       model: _assistant.analyze,
       mainBusy: () => _assistant.isRunning,
       missionChanges: _missionService.changes,
       goalChanges: _goalService.changes,
+      diagnostics: diagnostics,
       onPublished: (work) =>
           unawaited(_proactiveOrchestrator.onAnalysisPublished(work)),
     );
@@ -297,29 +322,48 @@ class _AppServices {
     }
     final planningProfile = UserPlanningProfileBuilder(
       missions: _missionService,
-      memory: MemoryContextAssembler(
-        memory: _memory,
-        missions: _missionService,
-      ),
+      knowledge: _knowledge,
     );
-    // 主动编排只读业务事实，生成结果进入持久化队列；主会话忙时自动让路。
+    // 主动编排只读业务事实，生成结果进入持久化队列；可选学习更新走唯一知识写入口。
     _proactiveOrchestrator = ProactiveOrchestrator(
       store: proactiveInboxStore,
       missions: _missionService,
       goals: _goalService,
+      knowledge: _knowledge,
+      deviceOwnership: _proactiveDeviceOwnership,
+      diagnostics: diagnostics,
+      proactiveContactEnabled: () =>
+          _proactivePreferences?.value.proactiveContactEnabled ?? true,
       planner: ProactivePlanner(
         missions: _missionService,
         goals: _goalService,
         unifiedReader: unifiedReader,
         model: _assistant.analyze,
+        diagnostics: diagnostics,
         loadPersona: () async {
           await _assistant.initialize();
           return _assistant.persona;
         },
-        planningProfile: (goalId, topic) =>
-            planningProfile.build(goalId: goalId, topic: topic),
+        planningProfile: (
+          goalId,
+          topic, {
+          int? targetPlannedMinutes,
+          bool includeGoalTelemetry = true,
+          Set<String> requestedSkillNames = const {},
+        }) => planningProfile.build(
+          goalId: goalId,
+          topic: topic,
+          targetPlannedMinutes: targetPlannedMinutes,
+          includeGoalTelemetry: includeGoalTelemetry,
+          includeSkillBodies: true,
+          requestedSkillNames: requestedSkillNames,
+        ),
       ),
-      tryAutoApply: _assistant.tryAutoApplyProactivePlan,
+      tryAutoApply: (item, draftJson) => _assistant.tryAutoApplyProactivePlan(
+        item,
+        draftJson,
+        authorityVerified: true,
+      ),
       mainBusy: () => _assistant.isRunning || _assistant.needsOutcomeResolution,
     );
     final speech = ConfiguredAssistantSpeech(
@@ -403,6 +447,9 @@ class _AppServices {
           ? WindowsPendingRequestNotificationPort()
           : const UnsupportedPendingRequestNotificationPort(),
       policy: _proactivePolicy,
+      deviceAuthority: _proactiveDeviceOwnership.evaluateAuthority,
+      proactiveContactEnabled: () =>
+          _proactivePreferences?.value.proactiveContactEnabled ?? true,
       presentOverlay: _overlay?.presentRequest,
       clearOverlay: _overlay?.clearPresentedRequest,
       loadDelivery: () => deviceState.load('request_delivery'),
@@ -417,6 +464,20 @@ class _AppServices {
     );
     _requestDelivery.setConversation(_conversationMatches);
     _assistant.addListener(_syncAssistantContext);
+    if (proactivePreferences != null) {
+      var lastProactiveContact =
+          proactivePreferences.value.proactiveContactEnabled;
+      _proactiveContactSubscription = proactivePreferences.changes.listen((_) {
+        final enabled = proactivePreferences.value.proactiveContactEnabled;
+        if (!lastProactiveContact && enabled) {
+          unawaited(_proactiveOrchestrator.onForegroundResumed());
+        }
+        lastProactiveContact = enabled;
+      });
+    }
+    if (_snapshotSync != null) {
+      _snapshotSync.addListener(_onSnapshotSyncChanged);
+    }
     unawaited(_startRequestDelivery());
     // 工作区就绪后启动主动编排：先恢复遗留 generating，再开始消费。
     unawaited(_proactiveOrchestrator.start());
@@ -457,7 +518,12 @@ class _AppServices {
   Future<T> _withAttachmentLock<T>(Future<T> Function() action) =>
       _attachments.synchronized(action);
   late final GoalService _goalService;
-  late final MemoryRepository _memory;
+  late final DriftAssistantKnowledgeRepository _knowledgeRepository;
+  late final ProactiveDeviceOwnershipService _proactiveDeviceOwnership;
+  late final ProactiveDiagnostics _proactiveDiagnostics;
+  ProactiveDiagnostics get proactiveDiagnostics => _proactiveDiagnostics;
+  StreamSubscription<void>? _proactiveContactSubscription;
+  late final AssistantKnowledgeService _knowledge;
   late final AppUsageService _usage;
   late final RecordService _records;
   late final WebService _web;
@@ -539,6 +605,21 @@ class _AppServices {
   bool _assistantChatVisible = false;
   bool _assistantInputBlocked = false;
   String _assistantContextKey = '';
+  String _lastSyncOwnershipKey = '';
+
+  void _onSnapshotSyncChanged() {
+    final sync = _snapshotSync;
+    if (sync == null || sync.busy || _deliveryClose != null) return;
+    final key =
+        '${sync.initialized}|${sync.signedIn}|'
+        '${sync.preferences.scope.contains(SyncScopeCategory.goals)}|'
+        '${sync.lastSuccessAt?.millisecondsSinceEpoch}|'
+        '${sync.hasPendingConflicts}|${sync.lastError}';
+    if (key == _lastSyncOwnershipKey) return;
+    _lastSyncOwnershipKey = key;
+    _proactiveDeviceOwnership.notifyChanged();
+    _requestDelivery.refresh();
+  }
 
   bool _conversationMatches(PendingRequestSummary summary) =>
       _assistantChatVisible &&
@@ -654,7 +735,18 @@ class _AppServices {
         ),
         (name: 'pending request open', close: _pendingRequestOpen.close),
         // 主动编排先停止写入，再释放它依赖的任务/目标订阅与数据库。
+        (
+          name: 'proactive contact listener',
+          close: () async {
+            await _proactiveContactSubscription?.cancel();
+            _snapshotSync?.removeListener(_onSnapshotSyncChanged);
+          },
+        ),
         (name: 'proactive orchestrator', close: _proactiveOrchestrator.dispose),
+        (
+          name: 'proactive device ownership',
+          close: _proactiveDeviceOwnership.close,
+        ),
         (name: 'proactive inbox', close: _proactiveInboxStore.close),
         // 聊天页与设置页共享这个控制器；只在这里停止本机 DSH 并释放订阅。
         (name: 'development', close: _development.dispose),
@@ -676,6 +768,7 @@ class _AppServices {
         (name: 'voice listeners', close: _assistantVoice.dispose),
         (name: 'call listeners', close: () => _voiceCall?.dispose()),
         (name: 'chat speech listeners', close: () => _readAloud?.dispose()),
+        (name: 'knowledge', close: _knowledgeRepository.close),
         (name: 'database', close: _database.close),
       ],
       onError: (name, error, stack) {

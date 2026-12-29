@@ -73,8 +73,6 @@ extension _AssistantToolPreparation on AssistantTools {
         if (input.containsKey('replyStylePreset') ||
             input.containsKey('replyStylePrompt'))
           '回答风格「${next.replyStyleLabel}」',
-        if (input.containsKey('skillsMarkdown'))
-          next.skillsMarkdown.trim().isEmpty ? '清除个人技能' : '个人技能',
       ];
       return PreparedToolCall(
         input,
@@ -217,82 +215,58 @@ extension _AssistantToolPreparation on AssistantTools {
         snapshot: {'detail': detail, 'targetTitle': detail.mission.title},
       );
     }
-    if (toolName == 'manageMemory' && _memory != null) {
-      if (sessionId == null) {
-        throw const ToolRejected('invalid_selection', '缺少当前会话');
+    if (toolName == 'writeNote' && _knowledge != null) {
+      final title = input['title'] as String? ?? '';
+      return PreparedToolCall(input, snapshot: {'targetTitle': '写入笔记「$title」'});
+    }
+    if (toolName == 'forgetNote' && _knowledge != null) {
+      final currentGoal = defaultGoalId?.call();
+      final goal =
+          input['goalId'] as String? ??
+          (input['scope'] == 'goal' ? currentGoal : null);
+      if ((input['scope'] == 'goal' && currentGoal == null) ||
+          (goal != null && goal != currentGoal)) {
+        throw const ToolRejected('goal_required', '请先打开对应目标再忘记该笔记');
       }
-      final Map<String, Object?> result;
-      try {
-        result = await _memory.previewForget(
-          sessionId: sessionId,
-          selectionId: input['selectionId'] as String,
-          itemIds: (input['items'] as List)
-              .map((item) => (item as Map)['itemId'] as String)
-              .toList(),
-        );
-      } on ArgumentError catch (error) {
-        throw ToolRejected(
-          'invalid_selection',
-          error.message?.toString() ?? '无效选择',
-        );
+      final scope = input['scope'] == 'goal' || goal != null
+          ? KnowledgeScopeKind.goal
+          : KnowledgeScopeKind.personal;
+      final note = input['id'] is String
+          ? await _knowledge.findNoteById(input['id'] as String)
+          : await _knowledge.findNote(
+              scopeKind: scope,
+              goalId: goal,
+              title: input['title'] as String,
+            );
+      if (note == null ||
+          note.forgotten ||
+          (note.goalId != null && note.goalId != currentGoal)) {
+        throw const ToolRejected('not_found', '当前范围内没有该笔记');
       }
-      if (result['status'] != 'ready') {
-        throw ToolRejected('invalid_selection', jsonEncode(result));
-      }
-      final items = result['items'] as List;
+      final label = note.goalId == null ? '个人笔记' : '当前目标笔记';
       return PreparedToolCall(
-        input,
+        {...input, 'title': note.title},
         snapshot: {
-          'targetTitle': items
-              .map((item) => '${item['itemId']}. ${item['content']}')
-              .join('\n'),
-          'memoryItems': items,
+          'targetTitle': '忘记$label「${note.title}」',
+          'forgetNoteId': note.id,
+          'revision': note.revision,
         },
       );
     }
-    if (toolName == 'saveMemory' && _memory != null) {
-      final entryId = input['id'] as String?;
-      final selectionId = input['selectionId'] as String?;
-      final itemId = input['itemId'] as String?;
-      if (entryId == null) {
-        if (selectionId != null || itemId != null) {
-          throw const ToolRejected(
-            'invalid_selection',
-            '新增记忆不能带更正清单；如需更正，必须提供 id、selectionId 和 itemId',
-          );
-        }
-      } else {
-        // 每次 AI 更正都绑定模型读取清单中的版本，不能重新读取最新版本后
-        // 静默覆盖用户在模型读取之后作出的更改。
-        if (sessionId == null || selectionId == null || itemId == null) {
-          throw const ToolRejected(
-            'stale_proposal',
-            '记忆更正必须引用当前会话 memory(method="get") 返回的 selectionId 和 itemId；请重新查询后再更正',
-          );
-        }
-        final pinned = await _memory.selectionItemVersion(
-          sessionId: sessionId,
-          selectionId: selectionId,
-          itemId: itemId,
-        );
-        if (pinned == null) {
-          throw const ToolRejected(
-            'invalid_selection',
-            '清单不存在、不属于当前会话或编号无效，请重新调用 memory(method="get")',
-          );
-        }
-        if (pinned['id'] != entryId) {
-          throw const ToolRejected('invalid_selection', '清单条目与更正目标不一致');
-        }
-        return PreparedToolCall(
-          input,
-          snapshot: {
-            'targetTitle': pinned['content'],
-            'memoryVersion': pinned['version'],
-            'memoryTopic': pinned['topic'],
-          },
-        );
-      }
+    if (toolName == 'saveSkill' && _knowledge != null) {
+      final name = input['name'] as String? ?? input['id'] as String? ?? '';
+      return PreparedToolCall(input, snapshot: {'targetTitle': '保存技能「$name」'});
+    }
+    if (toolName == 'manageSkill' && _knowledge != null) {
+      final name = input['name'] as String? ?? input['id'] as String? ?? '';
+      final verb = input['mode'] == 'delete' ? '删除' : '停用';
+      return PreparedToolCall(
+        input,
+        snapshot: {'targetTitle': '$verb技能「$name」'},
+      );
+    }
+    if (toolName == 'evaluateSkillOutcome' && _knowledge != null) {
+      return PreparedToolCall(input, snapshot: {'targetTitle': '记录技能验证结果'});
     }
 
     if (toolName == 'completeHistory') {
@@ -407,11 +381,20 @@ extension _AssistantToolPreparation on AssistantTools {
             );
           }
         }
+        final appliedSkill = await _resolvePlanAppliedSkill(
+          input['appliedSkill'],
+          items: AssistantScheduleService.rows(draft.input),
+          originals: draft.originals,
+          sessionId: sessionId,
+        );
         final prepared = PreparedToolCall(
           draft.input,
           scope: planningScope,
           basis: basis,
-          snapshot: {'planOriginals': draft.originals},
+          snapshot: {
+            'planOriginals': draft.originals,
+            'appliedSkill': ?appliedSkill,
+          },
         );
         prepared.snapshot['planConflicts'] = await previewPlan(prepared);
         return prepared;
@@ -587,6 +570,58 @@ extension _AssistantToolPreparation on AssistantTools {
       return PreparedToolCall(input, snapshot: {'detail': detail});
     }
     return PreparedToolCall(input);
+  }
+
+  /// 仅当本次计划明确声明了本会话已实际读取且未改动的技能版本时，才绑定采纳元数据；
+  /// 无法确认时不记录，避免污染学习结果。
+  Future<Map<String, Object?>?> _resolvePlanAppliedSkill(
+    Object? raw, {
+    required List<Map<String, Object?>> items,
+    required Map<String, MissionDetail> originals,
+    required String? sessionId,
+  }) async {
+    final knowledge = _knowledge;
+    if (knowledge == null || raw is! Map) return null;
+    final name = raw['name'];
+    final rawItemIds = raw['itemIds'];
+    if (name is! String ||
+        name.trim().isEmpty ||
+        rawItemIds is! List ||
+        rawItemIds.isEmpty) {
+      return null;
+    }
+    final skill = await knowledge.findSkillByName(name.trim());
+    if (skill == null || !skill.status.isSelectable) return null;
+    if (_loadedSkillRevision?.call(sessionId, skill.id) != skill.revision) {
+      return null;
+    }
+    final requested = {
+      for (final id in rawItemIds.whereType<String>())
+        if (id.trim().isNotEmpty) id.trim(),
+    };
+    final validItemIds = <String>[];
+    for (final item in items) {
+      final itemId = item['itemId'];
+      if (itemId is! String || !requested.contains(itemId)) continue;
+      if (item['kind'] == 'SKIP') continue;
+      final itemGoalId = item['kind'] == 'CREATE'
+          ? item['goalId'] as String?
+          : originals[itemId]?.mission.goalId;
+      if (!skill.isAvailableFor(itemGoalId)) continue;
+      validItemIds.add(itemId);
+    }
+    if (validItemIds.isEmpty) return null;
+    final expectedOutcome = raw['expectedOutcome'] is String &&
+            (raw['expectedOutcome'] as String).trim().isNotEmpty
+        ? (raw['expectedOutcome'] as String).trim()
+        : skill.expectedOutcome;
+    return <String, Object?>{
+      'skillId': skill.id,
+      'revision': skill.revision,
+      'itemIds': validItemIds,
+      if (expectedOutcome != null && expectedOutcome.isNotEmpty)
+        'expectedOutcome': expectedOutcome,
+    };
   }
 
   /// END 依据的早期检查；执行器仍做权威校验，提案编辑后不能绕过。

@@ -1,5 +1,6 @@
 import '../../domain/calendar_date.dart';
 import '../../domain/entities/mission_entities.dart';
+import '../../domain/rules/effective_execution_record.dart';
 import '../repositories/drift_repository_support.dart';
 import 'dart:convert';
 import '../../domain/entities/record_entities.dart';
@@ -23,11 +24,14 @@ class DriftUnifiedReader implements UnifiedReader {
 
   Future<void> _includeAnalysis(
     AnalysisScope scope,
-    List<Map<String, Object?>> items,
-  ) async {
-    final analyses = await recordRepository.analyses(scope, [
-      for (final item in items) item['id'] as String,
-    ]);
+    List<Map<String, Object?>> items, {
+    Map<String, bool>? waitingByMission,
+  }) async {
+    final analyses = await recordRepository.analyses(
+      scope,
+      [for (final item in items) item['id'] as String],
+      waitingByMission: waitingByMission,
+    );
     for (final item in items) {
       item['analysis'] = analyses[item['id']];
     }
@@ -248,7 +252,14 @@ class DriftUnifiedReader implements UnifiedReader {
         final d = details[item['id']];
         if (d != null) item.addAll(missionProjection(d, now));
       }
-      await _includeAnalysis(AnalysisScope.mission, items);
+      await _includeAnalysis(
+        AnalysisScope.mission,
+        items,
+        waitingByMission: {
+          for (final entry in details.entries)
+            entry.key: entry.value.phase == MissionPhase.evidencePending,
+        },
+      );
       return {
         'goal': root,
         'nodeId': nodeId,
@@ -386,12 +397,16 @@ class DriftUnifiedReader implements UnifiedReader {
     final overview = missionProjection(d, DateTime.now().toUtc())
       ..remove('materials')
       ..remove('materialsTruncated');
+    final analysisMap = await recordRepository.analyses(
+      AnalysisScope.mission,
+      [d.mission.id],
+      waitingByMission: {
+        d.mission.id: d.phase == MissionPhase.evidencePending,
+      },
+    );
     return {
       ...overview,
-      'analysis': await recordRepository.analysis(
-        AnalysisScope.mission,
-        d.mission.id,
-      ),
+      'analysis': analysisMap[d.mission.id],
       'details': {
         'plan': {
           'tool': 'mission',
@@ -438,7 +453,16 @@ class DriftUnifiedReader implements UnifiedReader {
       if (!includeAnalysis) item.clear();
       item.addAll(missionIndexProjection(d, now));
     }
-    if (includeAnalysis) await _includeAnalysis(AnalysisScope.mission, items);
+    if (includeAnalysis) {
+      await _includeAnalysis(
+        AnalysisScope.mission,
+        items,
+        waitingByMission: {
+          for (final entry in details.entries)
+            entry.key: entry.value.phase == MissionPhase.evidencePending,
+        },
+      );
+    }
     if (!includeAnalysis) {
       page.remove('references');
       page.remove('scope');
@@ -456,6 +480,7 @@ class DriftUnifiedReader implements UnifiedReader {
     String? nodeId,
     String? windowStartDate,
     String? windowEndDate,
+    int? targetPlannedMinutes,
     int offset = 0,
     int limit = 10,
   }) => db.transaction(() async {
@@ -477,16 +502,29 @@ class DriftUnifiedReader implements UnifiedReader {
     );
     // 按 goal/node 取全部任务：分页索引页会把第 21 个及以后任务的 END 事实漏掉。
     final byId = await _details(candidates);
-    final analyses = await recordRepository.analyses(AnalysisScope.mission, [
-      for (final detail in byId.values)
-        if (detail.endEvent != null) detail.mission.id,
-    ]);
+    final analyses = await recordRepository.analyses(
+      AnalysisScope.mission,
+      [
+        for (final detail in byId.values)
+          if (detail.endEvent != null) detail.mission.id,
+      ],
+      waitingByMission: {
+        for (final detail in byId.values)
+          if (detail.endEvent != null)
+            detail.mission.id: detail.phase == MissionPhase.evidencePending,
+      },
+    );
     final start = windowStartDate ?? _today();
     final end = windowEndDate ?? _windowEnd(start);
     String boundedText(String? value, [int limit = 500]) =>
         value == null || value.length <= limit
         ? value ?? ''
         : value.substring(0, limit);
+    final now = DateTime.now().toUtc();
+    final effectiveRecords = effectiveExecutionRecordsOf(byId.values, now: now);
+    final effectiveByMission = {
+      for (final record in effectiveRecords) record.missionId: record,
+    };
     final recentEnded = <Map<String, Object?>>[];
     final future = <Map<String, Object?>>[];
     final counts = <String, int>{
@@ -526,6 +564,8 @@ class DriftUnifiedReader implements UnifiedReader {
         }
         continue;
       }
+      final record = effectiveByMission[id];
+      if (record == null) continue;
       final analysis = analyses[id]!;
       final stales = analysis['stale'] == true;
       final ready = analysis['state'] == 'ready' && !stales;
@@ -538,15 +578,31 @@ class DriftUnifiedReader implements UnifiedReader {
         counts[key] = counts[key]! + 1;
       }
       // completionReport 只包含“已完成”，复盘需要 END 上的两种实际报告。
-      final report = endEvent.userReportedResult;
+      final report = record.report;
       if (report != null) counts[report.name] = counts[report.name]! + 1;
       recentEnded.add({
         'missionId': id,
         'title': detail.mission.title,
         'phase': detail.phase.name,
         'scheduledDate': detail.schedule.scheduledDate,
-        'endedAt': endEvent.occurredAt.toIso8601String(),
+        'plannedMinutes': record.plannedMinutes,
+        'effectiveFocusMinutes': record.effectiveFocusMinutes,
+        'pausedMinutes': record.pausedMinutes,
+        'pauseCount': record.pauseCount,
+        'extensionMinutes': record.extensionMinutes,
+        'durationSource': record.durationSource.code,
+        'effectiveOccurrenceDate': record.effectiveOccurrenceDate,
+        if (record.actualOccurredAt != null)
+          'actualOccurredAt': record.actualOccurredAt!.toIso8601String(),
+        'endedAt': record.endedAt.toIso8601String(),
+        'isRetrospective': record.isRetrospective,
+        'hasUserTimeCorrection': record.hasUserTimeCorrection,
+        'hasEvidenceCorrection': record.hasEvidenceCorrection,
         'report': report?.name,
+        if (record.reportReason != null &&
+            record.reportReason!.trim().isNotEmpty)
+          'reportReason': boundedText(record.reportReason, 300),
+        'waitingForEvidence': analysis['waitingForEvidence'] == true,
         'failureReasons': [
           for (final failure in detail.failures.take(5))
             {
@@ -567,17 +623,24 @@ class DriftUnifiedReader implements UnifiedReader {
             'source_version',
             'coverage',
             'created_at',
+            'waitingForEvidence',
           ])
-            key: analysis[key],
+            if (analysis.containsKey(key)) key: analysis[key],
+          if (analysis['structured'] != null)
+            'structured': analysis['structured'],
           'contentPreview': boundedText(analysis['content'] as String?, 800),
         },
         'basisUsable': ready,
         'adjustable': detail.phase == MissionPhase.notStarted,
       });
     }
-    recentEnded.sort(
-      (a, b) => (b['endedAt'] as String).compareTo(a['endedAt'] as String),
-    );
+    recentEnded.sort((a, b) {
+      final byDate = (b['effectiveOccurrenceDate'] as String).compareTo(
+        a['effectiveOccurrenceDate'] as String,
+      );
+      if (byDate != 0) return byDate;
+      return (b['endedAt'] as String).compareTo(a['endedAt'] as String);
+    });
     final page = recentEnded.skip(offset).take(limit).toList();
     if (offset == 0) {
       for (final item in page.take(3)) {
@@ -599,6 +662,23 @@ class DriftUnifiedReader implements UnifiedReader {
     final nextOffset = offset + page.length < recentEnded.length
         ? offset + page.length
         : null;
+    future.sort(
+      (a, b) => (a['scheduledDate'] as String).compareTo(
+        b['scheduledDate'] as String,
+      ),
+    );
+    final resolvedTargetMinutes =
+        targetPlannedMinutes ??
+        (future.isNotEmpty ? future.first['plannedMinutes'] as int? : null);
+    final durationEstimate = summarizeDurationSamples(
+      effectiveRecords,
+      goalId: goalId,
+      targetPlannedMinutes: resolvedTargetMinutes,
+    );
+    final durationByWorkload = summarizeDurationByWorkload(
+      effectiveRecords,
+      goalId: goalId,
+    );
     return {
       'goal': {
         'id': goal['id'],
@@ -636,8 +716,17 @@ class DriftUnifiedReader implements UnifiedReader {
         'items': future.take(30).toList(),
         'truncated': future.length > 30,
       },
+      'goalDurationEstimate': {
+        ...durationEstimate.toJson(),
+        'targetPlannedMinutes': ?resolvedTargetMinutes,
+      },
+      if (durationByWorkload.isNotEmpty)
+        'goalDurationByWorkload': {
+          for (final entry in durationByWorkload.entries)
+            entry.key: entry.value.toJson(),
+        },
       'counts': counts,
-      'hint': '只读；按 END 实际结束时间倒序；分页需读完；评价缺失或过期时依据不足，不能编造评价。',
+      'hint': '只读；按实际发生日期与 END 时间倒序；未知耗时为 null（不按 0 计算）；评价缺失、待补材料或过期时依据不足，不能编造评价。',
     };
   });
 

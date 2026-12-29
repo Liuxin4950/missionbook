@@ -2,7 +2,6 @@ import 'dart:convert';
 import 'package:agent_core/agent_core.dart';
 import 'package:uuid/uuid.dart';
 import '../../domain/entities/mission_entities.dart';
-import '../../domain/repositories/repositories.dart';
 import '../analysis/analysis_service.dart';
 import 'assistant_planning_scope.dart';
 import 'assistant_tool_factory.dart';
@@ -10,13 +9,18 @@ import 'assistant_tools.dart';
 import 'fixed_schedule_import.dart';
 
 /// 一个 DSH 进程对应一个业务会话。与规划聊天共享工具工厂，不共享消息、审批或清单编号。
+/// 默认不向外部工具暴露私人笔记与独立技能目录，保留独立的记录、分析和联网能力。
 class BridgeBusiness {
-  BridgeBusiness(this.factory, AnalysisModel analyze) {
+  BridgeBusiness(
+    this.factory,
+    AnalysisModel analyze, {
+    bool exposePrivateKnowledge = false,
+  }) {
     catalog = factory.bind(
+      exposePrivateKnowledge: exposePrivateKnowledge,
       resolveCall: (id) => _approved[id]!,
       userStatement: () => _statement,
       userMessageId: () => null,
-      memoryReview: () => _review,
       analyze: analyze,
     );
   }
@@ -26,7 +30,6 @@ class BridgeBusiness {
   final sessionId = 'dsh-${const Uuid().v4()}';
   final _approved = <String, PreparedToolCall>{};
   String _statement = '';
-  MemoryReview? _review;
 
   ToolContext context(CancellationToken token) => ToolContext(
     sessionId: sessionId,
@@ -50,7 +53,7 @@ class BridgeBusiness {
               'executeMission' ||
               'reportExecution' ||
               'correctExecutionTime' ||
-              'saveMemory' ||
+              'writeNote' ||
               'retryAnalysis' => canonicalArgs['basis'],
               _ => null,
             }
@@ -152,21 +155,6 @@ class BridgeBusiness {
     _statement = confirmedQuote ?? '';
     try {
       _validate(proposal);
-      if (proposal.canonicalName == 'manageMemory') {
-        final canonicalInput = proposal.canonicalInput;
-        _review = (
-          sessionId: sessionId,
-          operationId: const Uuid().v5(
-            Namespace.url.value,
-            context.idempotencyKey,
-          ),
-          selectionId: canonicalInput['selectionId'] as String,
-          itemIds: [
-            for (final item in canonicalInput['items'] as List)
-              item['itemId'] as String,
-          ],
-        );
-      }
       ToolOutput output;
       try {
         output = await proposal._tool.execute(
@@ -203,7 +191,6 @@ class BridgeBusiness {
     } finally {
       _approved.clear();
       _statement = '';
-      _review = null;
     }
   }
 }
@@ -225,13 +212,15 @@ class BusinessProposal {
   bool get irreversible {
     final cn = canonicalName;
     final ci = canonicalInput;
-    return cn == 'manageMemory' ||
-        cn == 'manageMissions' && ci['action'] == 'delete' ||
-        cn == 'manageGoal' &&
+    return cn == 'forgetNote' ||
+        (cn == 'manageSkill' && ci['mode'] == 'delete') ||
+        (cn == 'manageMissions' && ci['action'] == 'delete') ||
+        (cn == 'manageGoal' &&
             const {'delete', 'detach', 'deleteFuture', 'purge'}.contains(
               ci['action'],
-            );
+            ));
   }
+
   String? get target =>
       _prepared.snapshot['targetTitle'] as String? ??
       (_prepared.snapshot['detail'] as MissionDetail?)?.mission.title;
@@ -239,10 +228,6 @@ class BusinessProposal {
       (_prepared.snapshot['maintenance'] as MissionMaintenanceProposal?)
           ?.items ??
       _prepared.snapshot['historyMissions'] as List<MissionDetail>? ??
-      const [];
-  List<Map<String, Object?>> get memoryItems =>
-      (_prepared.snapshot['memoryItems'] as List?)
-          ?.cast<Map<String, Object?>>() ??
       const [];
   int get excluded =>
       (_prepared.snapshot['historyExcluded'] as List?)?.length ?? 0;

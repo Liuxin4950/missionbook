@@ -71,10 +71,8 @@ Future<({String fingerprint, Map<String, int> counts})> restoreSnapshot(
   final digests = <String, String>{};
   for (final table in database.allTables) {
     final name = table.actualTableName;
-    // 后台调度、使用计数、本机待办和会话续租不影响覆盖确认。
-    if (name == 'analysis_jobs' ||
-        name == 'memory_usage' ||
-        name == proactiveInboxTableName) {
+    // 后台调度、本机待办和会话续租不影响覆盖确认。
+    if (name == 'analysis_jobs' || name == proactiveInboxTableName) {
       if (preview) {
         final row = await database
             .customSelect('SELECT COUNT(*) n FROM "$name"')
@@ -146,6 +144,7 @@ BackupArchiveV3 decodeBackupArchiveV3(Uint8List bytes) {
   final databaseBytes = entries.files[backupDatabaseEntry];
   final hasDatabaseSection =
       sectionMap.containsKey(BackupSection.business) ||
+      sectionMap.containsKey(BackupSection.memory) ||
       sectionMap.containsKey(BackupSection.assistant);
   if (hasDatabaseSection && (databaseBytes == null || databaseBytes.isEmpty)) {
     throw const FormatException('备份缺少数据库条目');
@@ -476,6 +475,8 @@ Future<PreparedBackup> prepareBackupArchive({
     final section =
         name == 'assistant_sessions' || name == 'assistant_session_records'
         ? BackupSection.assistant
+        : backupMemoryTableNames.contains(name)
+        ? BackupSection.memory
         : BackupSection.business;
     if (sections.contains(section) && !rows.containsKey(name)) {
       throw FormatException('备份缺少数据表：$name');
@@ -517,9 +518,88 @@ Future<PreparedBackup> prepareBackupArchive({
   }
   _validateSessionSequences(rows);
   final files = await _validateWithIsolatedDatabase(rows, archive);
-  final snapshot = await database.transaction(
-    () => restoreSnapshot(database, preview: true),
-  );
+  final localState = await database.transaction(() async {
+    final snapshot = await restoreSnapshot(database, preview: true);
+    final goalRows = await database.customSelect('SELECT id FROM goals').get();
+    final noteRows = await database
+        .customSelect(
+          'SELECT goal_id, forgotten FROM assistant_notes WHERE goal_id IS NOT NULL',
+        )
+        .get();
+    final skillRows = await database
+        .customSelect(
+          'SELECT goal_id, status FROM assistant_skills WHERE goal_id IS NOT NULL',
+        )
+        .get();
+    final appRows = await database
+        .customSelect(
+          'SELECT goal_id FROM assistant_skill_applications WHERE goal_id IS NOT NULL',
+        )
+        .get();
+    return (
+      snapshot: snapshot,
+      goalIds: {for (final row in goalRows) row.read<String>('id')},
+      noteRows: noteRows,
+      skillRows: skillRows,
+      appRows: appRows,
+    );
+  });
+  final snapshot = localState.snapshot;
+  final localGoalIds = localState.goalIds;
+  final backupGoalIds = {
+    for (final row in rows['goals'] ?? const <Map<String, Object?>>[])
+      if (row['id'] is String) row['id'] as String,
+  };
+  var backupMissingGoalNotes = 0;
+  var backupMissingGoalSkills = 0;
+  var backupMissingGoalRows = 0;
+  for (final row in rows['assistant_notes'] ?? const <Map<String, Object?>>[]) {
+    final goalId = row['goal_id'];
+    if (goalId is String && !localGoalIds.contains(goalId)) {
+      backupMissingGoalRows++;
+      if (row['forgotten'] != 1) backupMissingGoalNotes++;
+    }
+  }
+  final skippedBackupSkillIds = <Object?>{};
+  for (final row in rows['assistant_skills'] ?? const <Map<String, Object?>>[]) {
+    final goalId = row['goal_id'];
+    if (goalId is String && !localGoalIds.contains(goalId)) {
+      backupMissingGoalRows++;
+      skippedBackupSkillIds.add(row['id']);
+      if (row['status'] != 'deleted') backupMissingGoalSkills++;
+    }
+  }
+  for (final row
+      in rows['assistant_skill_applications'] ?? const <Map<String, Object?>>[]) {
+    final goalId = row['goal_id'];
+    if (skippedBackupSkillIds.contains(row['skill_id']) ||
+        (goalId is String && !localGoalIds.contains(goalId))) {
+      backupMissingGoalRows++;
+    }
+  }
+  var localMissingInBackupNotes = 0;
+  var localMissingInBackupSkills = 0;
+  var localMissingInBackupRows = 0;
+  for (final row in localState.noteRows) {
+    final goalId = row.read<String>('goal_id');
+    if (!backupGoalIds.contains(goalId)) {
+      localMissingInBackupRows++;
+      if (row.read<int>('forgotten') != 1) localMissingInBackupNotes++;
+    }
+  }
+  for (final row in localState.skillRows) {
+    final goalId = row.read<String>('goal_id');
+    if (!backupGoalIds.contains(goalId)) {
+      localMissingInBackupRows++;
+      if (row.read<String>('status') != 'deleted') localMissingInBackupSkills++;
+    }
+  }
+  for (final row in localState.appRows) {
+    final goalId = row.read<String>('goal_id');
+    if (!backupGoalIds.contains(goalId)) {
+      localMissingInBackupRows++;
+    }
+  }
   final developmentArchiveBytes = archive.developmentFiles.entries
       .where(
         (entry) => entry.key.startsWith('${developmentEntryPrefix}sessions/'),
@@ -545,6 +625,12 @@ Future<PreparedBackup> prepareBackupArchive({
     developmentSessionCount: archive.developmentSessions.length,
     developmentArchiveBytes: developmentArchiveBytes,
     warnings: warnings,
+    backupMemoryMissingGoalNotes: backupMissingGoalNotes,
+    backupMemoryMissingGoalSkills: backupMissingGoalSkills,
+    backupMemoryMissingGoalRows: backupMissingGoalRows,
+    localMemoryMissingInBackupNotes: localMissingInBackupNotes,
+    localMemoryMissingInBackupSkills: localMissingInBackupSkills,
+    localMemoryMissingInBackupRows: localMissingInBackupRows,
   );
   return (
     archive: archive,

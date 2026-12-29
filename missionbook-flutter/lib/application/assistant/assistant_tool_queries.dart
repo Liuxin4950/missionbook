@@ -96,6 +96,7 @@ extension _AssistantToolQueries on AssistantTools {
     final scope = _resolvePlanningScope?.call() ?? _planningScope;
     final goalId = input['goalId'] as String;
     final matchesScope = scope != null && scope.goalId == goalId;
+    final rawTargetMinutes = input['targetPlannedMinutes'];
     final result = await _unifiedReader.planningReview(
       goalId: goalId,
       nodeId:
@@ -106,6 +107,7 @@ extension _AssistantToolQueries on AssistantTools {
       windowEndDate:
           (input['windowEndDate'] as String?) ??
           (matchesScope ? scope.windowEndDate : null),
+      targetPlannedMinutes: rawTargetMinutes is int ? rawTargetMinutes : null,
       offset: input['offset'] as int? ?? 0,
       limit: input['limit'] as int? ?? 10,
     );

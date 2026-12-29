@@ -589,6 +589,7 @@ InteractionRequest proactiveInteractionRequest(
           ProactiveInboxKind.review => '任务复盘已完成，查看复盘与下一步建议',
           ProactiveInboxKind.recover => '上次记录信息不足，查看如何补全',
           ProactiveInboxKind.plan => '有新的计划建议，查看并确认',
+          ProactiveInboxKind.checkIn => '目标需要跟进，查看下一步建议',
         };
   final version = _digest({
     'kind': interactionKindCode(kind),
@@ -605,7 +606,9 @@ InteractionRequest proactiveInteractionRequest(
       ? InteractionProposalRef(
           operationId: 'proactive:${item.id}:$version',
           fingerprint: version,
-          missionId: item.missionId.isEmpty ? null : item.missionId,
+          missionId: (item.missionId == null || item.missionId!.isEmpty)
+              ? null
+              : item.missionId,
           previewBasis: version,
           sourceId: item.id,
         )
@@ -618,9 +621,9 @@ InteractionRequest proactiveInteractionRequest(
     options: List.unmodifiable(options),
     allowFreeText: !autoApplied,
     proposal: proposal,
-    scheduleLink: item.missionId.trim().isEmpty
+    scheduleLink: (item.missionId?.trim().isEmpty ?? true)
         ? null
-        : InteractionScheduleLink(missionId: item.missionId),
+        : InteractionScheduleLink(missionId: item.missionId!),
   );
 }
 
@@ -629,14 +632,22 @@ String encodeInteractionAnswer(
   InteractionAnswer answer,
 ) {
   final normalized = _normalizeAnswer(request, answer);
+  final label = formatInteractionAnswerValue(request, normalized);
+  final enriched = InteractionAnswer(
+    requestId: normalized.requestId,
+    version: normalized.version,
+    optionIds: normalized.optionIds,
+    input: normalized.input,
+    selectedLabel: label,
+    questionContext: request.question,
+  );
   // Base64url prevents user text from forging the closing marker. JSON alone
   // does not escape a literal `[/missionbook-answer]` inside a string.
   final envelope = base64Url.encode(
-    utf8.encode(jsonEncode(normalized.toJson())),
+    utf8.encode(jsonEncode(enriched.toJson())),
   );
-  final label = formatInteractionAnswerValue(request, normalized);
-  return '$interactionAnswerPrefix$envelope$interactionAnswerSuffix\n'
-      '回答「${request.question}」：$label';
+  // 可见用户消息只保留用户的真实选择或补充输入，不再把 AI 原问题假设拼入用户陈述。
+  return '$interactionAnswerPrefix$envelope$interactionAnswerSuffix\n$label';
 }
 
 InteractionAnswer _normalizeAnswer(
@@ -712,6 +723,8 @@ InteractionAnswer? parseInteractionAnswer(String text) {
             'version',
             'optionIds',
             'input',
+            'selectedLabel',
+            'questionContext',
           }.contains(key),
         )) {
       return null;
@@ -764,11 +777,25 @@ InteractionAnswer? parseInteractionAnswer(String text) {
       };
       if (input == null) return null;
     }
+    final rawSelectedLabel = map['selectedLabel'];
+    if (rawSelectedLabel != null &&
+        (rawSelectedLabel is! String ||
+            rawSelectedLabel.length > _maxTextAnswerLength)) {
+      return null;
+    }
+    final rawQuestionContext = map['questionContext'];
+    if (rawQuestionContext != null &&
+        (rawQuestionContext is! String ||
+            rawQuestionContext.length > _maxQuestionLength)) {
+      return null;
+    }
     return InteractionAnswer(
       requestId: requestId,
       version: version,
       optionIds: List.unmodifiable(optionIds),
       input: input,
+      selectedLabel: rawSelectedLabel as String?,
+      questionContext: rawQuestionContext as String?,
     );
   } on Object {
     return null;
@@ -794,6 +821,29 @@ String stripInteractionAnswerEnvelope(String text) {
   if (end < 0) return text;
   final rest = text.substring(end + interactionAnswerSuffix.length);
   return rest.startsWith('\n') ? rest.substring(1) : rest.trim();
+}
+
+/// 抽取用户的真实陈述文本：若消息为结构化交互回答，只采信用户选中的选项文案或自由输入，
+/// 绝不把 AI 原问题中的假设文本当作用户陈述。
+String extractUserStatementText(String text) {
+  final answer = parseInteractionAnswer(text);
+  if (answer != null) {
+    final input = answer.input;
+    if (input is InteractionTextInput) return input.text.trim();
+    if (input is InteractionDateInput) {
+      return '${input.date} ${input.time}（${input.timeZone}）';
+    }
+    if (input is InteractionDurationInput) return '${input.minutes} 分钟';
+    if (answer.selectedLabel != null &&
+        answer.selectedLabel!.trim().isNotEmpty) {
+      return answer.selectedLabel!.trim();
+    }
+    final stripped = stripInteractionAnswerEnvelope(text).trim();
+    final legacyMatch = RegExp(r'^回答「[^」]*」：(.*)$', dotAll: true)
+        .firstMatch(stripped);
+    return (legacyMatch?.group(1) ?? stripped).trim();
+  }
+  return text.trim();
 }
 
 /// 校验回答是否属于当前请求及版本，取值、数量与类型是否合法。

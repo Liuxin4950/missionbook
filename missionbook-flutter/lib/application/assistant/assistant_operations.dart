@@ -156,7 +156,8 @@ class _AssistantOperations {
       return '补记依据必须来自本会话的用户原话';
     }
     if (const {
-          'manageMemory',
+          'forgetNote',
+          'manageSkill',
           'manageGoal',
           'manageGoalNode',
           'loadSkill',
@@ -166,13 +167,6 @@ class _AssistantOperations {
         }.contains(canonicalTool) &&
         jsonEncode(input) != jsonEncode(pending.prepared.input)) {
       return '范围或操作变化后需要重新查询并提出提案';
-    }
-    if (canonicalTool == 'saveMemory') {
-      for (final field in ['id', 'selectionId', 'itemId']) {
-        if (input[field] != pending.prepared.input[field]) {
-          return '记忆更正对象或读取版本不能在确认卡中更换，请重新查询并提出更正';
-        }
-      }
     }
     if (canonicalTool == 'planMissions') {
       if (jsonEncode(canonicalNew['basis']) !=
@@ -250,6 +244,10 @@ class _AssistantOperations {
     pending.prepared.input = Map<String, Object?>.unmodifiable(mutableInput);
     pending.operation.input = pending.prepared.input;
     if (canonicalTool == 'planMissions') {
+      _recordPlanUserAdjustments(
+        pending.prepared,
+        newItems: AssistantScheduleService.rows(canonicalNew),
+      );
       pending.operation
         .._preview = null
         ..planPreviewReady = false
@@ -257,6 +255,100 @@ class _AssistantOperations {
     }
     _controller._outputChanged();
     return null;
+  }
+
+  Object? _normalizedPlanField(Map<String, Object?> item, String field) {
+    final raw = item[field];
+    if (field == 'timePolicy') {
+      final text = raw is String ? raw.trim() : '';
+      return text.isEmpty ? 'FLEXIBLE' : text;
+    }
+    if (field == 'steps') {
+      if (raw is! List) return null;
+      final cleaned = [
+        for (final step in raw)
+          if (step is String && step.trim().isNotEmpty) step.trim(),
+      ];
+      return cleaned.isEmpty ? null : cleaned;
+    }
+    if (raw is String) {
+      final trimmed = raw.trim();
+      return trimmed.isEmpty ? null : trimmed;
+    }
+    return raw;
+  }
+
+  /// 记录用户相对 AI 原始提案所做的真实调整差异（`suggested` → `accepted`），
+  /// 保留技能关联与修改事实供 Astra 后续复盘自行理解，仅剔除已被移除或改为 SKIP 的条目。
+  void _recordPlanUserAdjustments(
+    PreparedToolCall prepared, {
+    required List<Map<String, Object?>> newItems,
+  }) {
+    final rawSuggested = prepared.snapshot['suggestedPlanItems'];
+    final suggestedById = <String, Map<String, Object?>>{
+      if (rawSuggested is List)
+        for (final item in rawSuggested)
+          if (item is Map && item['itemId'] is String)
+            item['itemId'] as String: Map<String, Object?>.from(item),
+    };
+    final newById = <String, Map<String, Object?>>{
+      for (final item in newItems)
+        if (item['itemId'] is String) item['itemId'] as String: item,
+    };
+
+    const trackedFields = [
+      'kind',
+      'title',
+      'objective',
+      'description',
+      'steps',
+      'notes',
+      'why',
+      'scheduledDate',
+      'plannedMinutes',
+      'timePolicy',
+      'fixedStartLocal',
+      'location',
+    ];
+    final adjustmentsByItem = <String, Map<String, Object?>>{};
+    for (final entry in newById.entries) {
+      final suggested = suggestedById[entry.key];
+      if (suggested == null) continue;
+      final diff = <String, Object?>{};
+      for (final field in trackedFields) {
+        final before = _normalizedPlanField(suggested, field);
+        final after = _normalizedPlanField(entry.value, field);
+        if (jsonEncode(before) != jsonEncode(after)) {
+          diff[field] = {'suggested': before, 'accepted': after};
+        }
+      }
+      if (diff.isNotEmpty) {
+        adjustmentsByItem[entry.key] = diff;
+      }
+    }
+    if (adjustmentsByItem.isEmpty) {
+      prepared.snapshot.remove('userAdjustmentsByItemId');
+    } else {
+      prepared.snapshot['userAdjustmentsByItemId'] = adjustmentsByItem;
+    }
+
+    final rawApplied = prepared.snapshot['appliedSkill'];
+    if (rawApplied is! Map) return;
+    final rawItemIds = rawApplied['itemIds'];
+    if (rawItemIds is! List || rawItemIds.isEmpty) return;
+    final surviving = <String>[
+      for (final id in rawItemIds.whereType<String>())
+        if (newById[id] != null && newById[id]!['kind'] != 'SKIP') id,
+    ];
+    if (surviving.length == rawItemIds.length) return;
+    if (surviving.isEmpty) {
+      prepared.snapshot.remove('appliedSkill');
+    } else {
+      prepared.snapshot['appliedSkill'] = <String, Object?>{
+        ...Map<String, Object?>.from(rawApplied),
+        'itemIds': surviving,
+      };
+    }
   }
 
   Future<String?> refreshPlanPreview(String callId) async {
@@ -323,6 +415,14 @@ class _AssistantOperations {
     if (validation != null) {
       return validation;
     }
+    if (canonical == 'runDevTask' || canonical == 'reworkDevTask') {
+      final projectPath = canonical == 'runDevTask'
+          ? pending.prepared.input['projectPath']
+          : pending.prepared.snapshot['externalProjectPath'];
+      if (projectPath is String && projectPath.trim().isNotEmpty) {
+        _controller._authorizeProjectDirForCurrentSession(projectPath);
+      }
+    }
     pending.approve();
     _controller._outputChanged();
     if (pending.proactive) unawaited(_executeProactivePlan(pending));
@@ -356,6 +456,13 @@ class _AssistantOperations {
       ..missionBefore = prepared.snapshot['detail'] as MissionDetail?
       ..status = AssistantOperationStatus.waitingConfirmation;
     if (_canonicalTool(operation.toolName, prepared.input) == 'planMissions') {
+      final resolvedInput =
+          tryResolveToolCall(operation.toolName, prepared.input)?.input ??
+          prepared.input;
+      prepared.snapshot['suggestedPlanItems'] ??= [
+        for (final row in AssistantScheduleService.rows(resolvedInput))
+          Map<String, Object?>.from(row),
+      ];
       operation
         ..planConflicts =
             prepared.snapshot['planConflicts'] as List<ScheduleConflict>
@@ -372,6 +479,14 @@ class _AssistantOperations {
     final sessionId = _controller.currentSessionId;
     late final ToolOutput output;
     try {
+      if (!await _controller._isPreparedProactiveBasisCurrent(
+        pending.prepared,
+      )) {
+        throw const ToolRejected(
+          'planning_basis_stale',
+          AssistantController._proactiveStaleMessage,
+        );
+      }
       final result = await _controller._tools.applyPreparedPlan(
         pending.prepared,
         callId,
@@ -439,23 +554,49 @@ class _AssistantOperations {
     CancellationToken cancellation,
   ) async {
     final toolName = tool.name;
-    // Packaged guides contain no private user data or side effects.
-    final skillTool = _controller.skills.tools.any(
-      (t) => identical(t.definition, tool),
-    );
-    if (skillTool &&
-        !((toolName == 'skill' || toolName == 'loadSkill') &&
-            call.input['name'] == 'personal')) {
-      return const ToolDecision.allow();
+    final canonical = tryResolveToolCall(toolName, call.input)?.legacyName ?? toolName;
+    if (canonical == 'loadSkill') {
+      final name = call.input['name'];
+      final isBuiltin =
+          name is String &&
+          _controller.skills.skills.any((s) => s.name == name.trim());
+      if (isBuiltin) {
+        return const ToolDecision.allow();
+      }
     }
     final resolved = tryResolveToolCall(toolName, call.input);
+    final canonicalInput = resolved?.input ?? call.input;
     // 补记依据必须来自本会话用户原话，属于内容校验而非入口特判。
     if ((resolved?.legacyName ?? toolName) == 'completeHistory' &&
-        !_hasHistorySource(resolved?.input ?? call.input)) {
+        !_hasHistorySource(canonicalInput)) {
       return const ToolDecision.deny('补记依据必须来自本会话的用户原话');
     }
-    final isWrite =
-        !skillTool && _controller._tools.isWriteTool(toolName, call.input);
+    String? resolvedExternalProjectPath;
+    if (canonical == 'reworkDevTask') {
+      final taskId = (canonicalInput['taskId'] as String?)?.trim() ?? '';
+      final task = taskId.isEmpty
+          ? null
+          : await _controller._executionOrchestrator?.inspectTask(taskId);
+      if (task != null) {
+        final activeSessionId = _controller.currentSessionId ?? 'planning';
+        if (task.planningSessionId.isNotEmpty &&
+            task.planningSessionId != activeSessionId) {
+          return const ToolDecision.deny(
+            '该开发任务属于其他规划会话，不能跨会话返工。',
+            code: 'session_mismatch',
+          );
+        }
+        if (!task.isIsolated) {
+          resolvedExternalProjectPath = task.workingDirectory;
+        }
+      }
+    } else if (canonical == 'runDevTask') {
+      final rawPath = canonicalInput['projectPath'];
+      if (rawPath is String && rawPath.trim().isNotEmpty) {
+        resolvedExternalProjectPath = rawPath.trim();
+      }
+    }
+    final isWrite = _controller._tools.isWriteTool(toolName, call.input);
     final userMessage = _controller._sessions.active?.transcript
         .whereType<UserMessage>()
         .lastOrNull;
@@ -469,6 +610,8 @@ class _AssistantOperations {
       planningAuthorization: _controller._settings.planningAuthorization,
       entryPoint: _controller.toolEntryPoint,
       userMessageText: userText,
+      authorizedProjectDirs: _controller._currentAuthorizedProjectDirs,
+      externalProjectPath: resolvedExternalProjectPath,
     );
     if (decision.outcome == AssistantPermissionOutcome.reject) {
       return ToolDecision.deny(
@@ -481,46 +624,45 @@ class _AssistantOperations {
     }
     final session = _controller._sessions.active;
     final PreparedToolCall prepared;
-    if (skillTool) {
-      prepared = PreparedToolCall(
+    try {
+      prepared = await _controller._tools.prepare(
+        tool.name,
         call.input,
-        snapshot: {'targetTitle': '读取个人技能 SKILLS.md'},
+        sessionId: _controller.currentSessionId,
+        planningScope: _controller.planningScope,
       );
-    } else {
-      try {
-        prepared = await _controller._tools.prepare(
-          tool.name,
-          call.input,
-          sessionId: _controller.currentSessionId,
-          planningScope: _controller.planningScope,
-        );
-      } on ToolRejected catch (error) {
-        return ToolDecision.deny(
-          error.message,
-          code: error.code,
-          details: error.details,
-        );
-      } on AgentCancelled {
-        rethrow;
-      } on AgentPersistenceException {
-        rethrow;
-      } on TimeoutException {
-        return const ToolDecision.deny(
-          '读取工具所需数据超时，未执行，可稍后重试',
-          code: 'preparation_timeout',
-          details: {'retryable': true},
-        );
-      } catch (error) {
-        debugPrint('工具准备异常（${tool.name}）：${error.runtimeType}');
-        return const ToolDecision.deny(
-          '工具准备失败，未执行。请检查数据来源，勿反复修改相同参数',
-          code: 'preparation_failed',
-        );
-      }
+    } on ToolRejected catch (error) {
+      return ToolDecision.deny(
+        error.message,
+        code: error.code,
+        details: error.details,
+      );
+    } on AgentCancelled {
+      rethrow;
+    } on AgentPersistenceException {
+      rethrow;
+    } on TimeoutException {
+      return const ToolDecision.deny(
+        '读取工具所需数据超时，未执行，可稍后重试',
+        code: 'preparation_timeout',
+        details: {'retryable': true},
+      );
+    } catch (error) {
+      debugPrint('工具准备异常（${tool.name}）：${error.runtimeType}');
+      return const ToolDecision.deny(
+        '工具准备失败，未执行。请检查数据来源，勿反复修改相同参数',
+        code: 'preparation_failed',
+      );
     }
     cancellation.throwIfCancelled();
     if (_controller._closed || session != _controller._sessions.active) {
       return const ToolDecision.deny('会话已切换');
+    }
+    if (resolvedExternalProjectPath != null) {
+      prepared.snapshot['externalProjectPath'] = resolvedExternalProjectPath;
+      prepared.snapshot['targetTitle'] ??= canonical == 'reworkDevTask'
+          ? '在外部目录返工开发任务 · $resolvedExternalProjectPath'
+          : '在外部目录执行开发任务 · $resolvedExternalProjectPath';
     }
     final operation = _operationFor(call);
     _bindProposal(operation, prepared);
@@ -563,11 +705,7 @@ class _AssistantOperations {
         callId: call.id,
         toolName: call.name,
         input: call.input,
-        isWrite:
-            !_controller.skills.tools.any(
-              (t) => t.definition.name == call.name,
-            ) &&
-            _controller._tools.isWriteTool(call.name, call.input),
+        isWrite: _controller._tools.isWriteTool(call.name, call.input),
       );
 
   /// 同一会话的日志只追加。首次进入重放全部，后续只处理新增调用、结果和核对通知。

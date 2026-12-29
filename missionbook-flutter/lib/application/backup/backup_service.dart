@@ -56,6 +56,12 @@ final class RestorePreview {
     required this.developmentSessionCount,
     required this.developmentArchiveBytes,
     required this.warnings,
+    this.backupMemoryMissingGoalNotes = 0,
+    this.backupMemoryMissingGoalSkills = 0,
+    this.backupMemoryMissingGoalRows = 0,
+    this.localMemoryMissingInBackupNotes = 0,
+    this.localMemoryMissingInBackupSkills = 0,
+    this.localMemoryMissingInBackupRows = 0,
   });
   final DateTime exportedAt;
   final int formatVersion;
@@ -63,6 +69,12 @@ final class RestorePreview {
   final Map<String, int> rows, currentRows;
   final int attachmentCount, attachmentBytes;
   final int developmentSessionCount, developmentArchiveBytes;
+  final int backupMemoryMissingGoalNotes;
+  final int backupMemoryMissingGoalSkills;
+  final int backupMemoryMissingGoalRows;
+  final int localMemoryMissingInBackupNotes;
+  final int localMemoryMissingInBackupSkills;
+  final int localMemoryMissingInBackupRows;
   // 可读日志不回写，开发会话只归档，两者都不参与替换。
   static bool _canReplace(BackupSection section) =>
       section != BackupSection.assistantReadable &&
@@ -80,6 +92,51 @@ final class RestorePreview {
 
   bool get hasArchive =>
       sections.any((info) => info.section == BackupSection.developmentSessions);
+
+  static String _memoryCountLabel(int notes, int skills) {
+    final parts = <String>[
+      if (notes > 0) '$notes 条目标笔记',
+      if (skills > 0) '$skills 项目标技能',
+    ];
+    return parts.isEmpty ? '部分目标关联记录' : parts.join('、');
+  }
+
+  /// 仅恢复业务数据、保留本机记忆时，若本机目标记忆指向备份中不存在的目标，
+  /// 禁止静默删除本机记忆或将目标记忆转为个人记忆，须在恢复前阻止并说明。
+  String? selectionBlockingReason(Set<BackupSection> selected) {
+    if (!selected.contains(BackupSection.business) ||
+        selected.contains(BackupSection.memory) ||
+        localMemoryMissingInBackupRows <= 0) {
+      return null;
+    }
+    final detail = _memoryCountLabel(
+      localMemoryMissingInBackupNotes,
+      localMemoryMissingInBackupSkills,
+    );
+    if (replaceable.contains(BackupSection.memory)) {
+      return '本机保留的「笔记与技能」中有 $detail 关联了此备份中不存在的目标。'
+          '为保护已有记忆，不会静默删除或转为个人记忆；请同时勾选「笔记与技能」，'
+          '或先在笔记/技能页手动处理后再仅恢复业务数据。';
+    }
+    return '此备份不含「笔记与技能」分区，且本机保留的记忆中有 $detail 关联了此备份中不存在的目标。'
+        '为保护已有记忆，不会静默删除或转为个人记忆；请先在笔记/技能页手动处理这些目标条目，'
+        '或改用包含记忆分区的备份后再恢复。';
+  }
+
+  /// 仅恢复记忆、保留本机业务数据时，明确告知缺失目标对应的备份记忆条目将被跳过。
+  String? selectionImpactWarning(Set<BackupSection> selected) {
+    if (!selected.contains(BackupSection.memory) ||
+        selected.contains(BackupSection.business) ||
+        backupMemoryMissingGoalRows <= 0) {
+      return null;
+    }
+    final detail = _memoryCountLabel(
+      backupMemoryMissingGoalNotes,
+      backupMemoryMissingGoalSkills,
+    );
+    return '此备份中有 $detail 所属的目标不在本机。仅恢复「笔记与技能」时将跳过这些缺失目标的条目'
+        '（不会转为个人记忆）；如需完整恢复，请同时勾选「业务数据」。';
+  }
 
   final List<String> warnings;
 }

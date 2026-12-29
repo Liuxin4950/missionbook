@@ -425,6 +425,7 @@ class AssistantProactiveHintPanel extends StatelessWidget {
     ProactiveInboxKind.review => '任务复盘已完成，查看复盘与下一步建议',
     ProactiveInboxKind.recover => '上次记录信息不足，查看如何补全',
     ProactiveInboxKind.plan => '有新的计划建议，查看并确认',
+    ProactiveInboxKind.checkIn => '目标需要跟进，查看下一步建议',
   };
 
   @override

@@ -85,6 +85,7 @@ class AnalysisVersions extends Table {
   TextColumn get content => text()();
   TextColumn get sourcesJson => text()();
   IntColumn get coverage => integer()();
+  TextColumn get structuredJson => text().nullable()();
   IntColumn get createdAt => integer()();
   BoolColumn get closing => boolean().withDefault(const Constant(false))();
   @override

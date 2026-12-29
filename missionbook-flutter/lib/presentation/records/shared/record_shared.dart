@@ -2,8 +2,8 @@ import 'package:flutter/material.dart';
 
 import '../../../application/analysis/analysis_service.dart';
 import '../../../application/goals/goal_service.dart';
+import '../../../application/memory/assistant_knowledge_service.dart';
 import '../../../core/theme/app_tokens.dart';
-import '../../../domain/repositories/repositories.dart';
 import '../../../application/records/record_service.dart';
 import '../../../application/web/web_service.dart';
 import '../../../domain/entities/record_entities.dart';
@@ -15,13 +15,13 @@ class RecordScope extends InheritedWidget {
     super.key,
     required this.service,
     required this.analysis,
-    this.memory,
+    this.knowledge,
     this.web,
     this.goals,
     required super.child,
   });
   final RecordService service;
-  final MemoryRepository? memory;
+  final AssistantKnowledgeService? knowledge;
   final AnalysisService analysis;
   final WebService? web;
   final GoalService? goals;
@@ -31,7 +31,7 @@ class RecordScope extends InheritedWidget {
   bool updateShouldNotify(RecordScope oldWidget) =>
       service != oldWidget.service ||
       analysis != oldWidget.analysis ||
-      memory != oldWidget.memory ||
+      knowledge != oldWidget.knowledge ||
       web != oldWidget.web ||
       goals != oldWidget.goals;
 }

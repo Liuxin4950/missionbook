@@ -75,15 +75,16 @@
 ## 格式与校验
 
 - 导出格式 `formatVersion = 3`（`BackupManifestV3`，`backupFormatVersion = 3`）是唯一基线，非 v3 包在解析阶段明确拒绝，不写目标库。`manifest.json` 含：`format = mission-book-backup`、`formatVersion`、`databaseVersion`（= `schemaVersion`）、`schemaFingerprint`、`exportedAt`、`sections`、`attachments`（key/bytes/sha256）、`credentialPolicy = excluded`、`excludes`。
-- 分区 `BackupSection`：`business`（全部业务表行，写入 `database.json`，不含 DDL/SQL）、`assistant`、`assistantReadable`、`developmentSettings`、`developmentSessions`、`assistantSettings`、`localPreferences`、`speechModel`。
+- 分区 `BackupSection`：`business`（业务表行，写入 `database.json`，不含 DDL/SQL）、`memory`（可选独立分区：`assistant_notes`、`assistant_skills`、`assistant_skill_applications` 及学习偏好设置键，可在导出/恢复前按需排除）、`assistant`、`assistantReadable`、`developmentSettings`、`developmentSessions`、`assistantSettings`、`localPreferences`、`speechModel`。
+- 技能采纳记录随笔记与技能保存。任务编号只用于关联，同步范围不含任务时保留编号，缺少本地执行事实时禁止评价技能效果。
 - 排除：`proactive_inbox`（本机待办队列，不备份、恢复时清空）、未发送草稿、临时文件、通知元数据、凭据。
 - 上限：最多 20000 条目，单附件 20 MiB，数据库/会话日志 512 MiB，模型 512 MiB，展开总量原生 4 GiB、Web 768 MiB。
-- 校验：`schemaFingerprint` 由版本 + 表列集合 + 索引/触发器名称组成（非 SQL 全文哈希）；恢复只接受当前 `schemaVersion = 21`，其余版本在准备阶段明确拒绝，目标库零写入。
+- 校验：`schemaFingerprint` 由版本 + 表列集合 + 索引/触发器名称组成（非 SQL 全文哈希）；恢复只接受当前全新 1.0 基线 `schemaVersion = 1`，其余版本在准备阶段明确拒绝，目标库零写入。
 - 解码前先只读 ZIP 中央目录，拒绝目录项、符号链接、路径穿越与嵌套异常条目；附件逐项校验 sha256。
 
 ## 恢复冲突与失败边界
 
-- **预览后目标数据变化**：`_fingerprint` 与 `prepareRestore` 时的快照指纹比对，不一致则整批拒绝，要求重新校验（`analysis_jobs`、`memory_usage`、`proactive_inbox` 不计入）。
+- **预览后目标数据变化**：`_fingerprint` 与 `prepareRestore` 时的快照指纹比对，不一致则整批拒绝，要求重新校验（`analysis_jobs`、`proactive_inbox` 不计入）。
 - **附件换新键**：恢复附件写入全新键并重映射行内引用，失败或断电不覆盖当前库正在引用的文件；未包含的附件按“缺失附件”保留原键提示。
 - **只替换选中分区**：未选表与设置键保留目标设备当前值；`app_settings` 按业务/助手/文件夹/开发等前缀分治。
 - **提交后本机资源失败**：抛 `BackupRestoreCommittedException`，提示“业务数据已恢复、本机资源写回失败”，不谎报原数据已保留。
@@ -93,7 +94,7 @@
 
 - 备份是纯本机 ZIP，不涉及任何远端上传或下载。
 - 导出与恢复都过滤本机同步元数据（`app_settings` 中 `cloud.snapshotSync.` 与旧 `cloud.missionSync.v1.` 命名空间）；恢复后由用户主动重新连接并比对版本，详见[远端服务](../远端服务/README.md)。
-- 备份恢复与云端快照应用共用按表写入、触发器暂停/恢复、外键检查与隔离校验路径：写入期间不触发 `analysis_*` 与 `analysis_conversation_memory`，不产生新的 `analysis_jobs`。同步应用额外检查“全局最多一个运行中任务”，并且只写变化行；同步前快照与恢复共用同一隔离校验与 `restoreSnapshot` 本机指纹口径。
+- 备份恢复与云端快照应用共用按表写入、触发器暂停/恢复、外键检查与隔离校验路径：写入期间不触发 `analysis_*`，不产生新的 `analysis_jobs`。同步应用额外检查“全局最多一个运行中任务”，并且只写变化行；同步前快照与恢复共用同一隔离校验与 `restoreSnapshot` 本机指纹口径。
 
 ## 个人资料库独立备份分区
 

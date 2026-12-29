@@ -4,6 +4,8 @@ import '../entities/goal_entities.dart';
 import '../entities/mission_entities.dart';
 import '../entities/record_entities.dart';
 
+export 'assistant_knowledge_repository.dart';
+
 /// 只在任务事务内生成，重放回执不会再次产生附件清理或刷新。
 typedef MaintenanceCommit = ({
   Map<String, Object?> result,
@@ -117,109 +119,6 @@ abstract interface class GoalPackageRepository {
     GoalImportOptions options,
     GoalImportCancellation cancellation,
   );
-}
-
-const memoryVersionFields = [
-  'id',
-  'layer',
-  'topic_id',
-  'content',
-  'certainty',
-  'importance',
-  'created_at',
-  'updated_at',
-  'expires_at',
-  'forgotten',
-  'user_edited',
-  'source_kind',
-  'source_ref',
-  'goal_id',
-];
-
-/// 应用内直接确认的一次清理，绑定本次操作及完整选择。不会生成虚假的规划聊天消息。
-typedef MemoryReview = ({
-  String sessionId,
-  String operationId,
-  String selectionId,
-  List<String> itemIds,
-});
-
-/// 记忆维护独立于生活记录，页面与 AI 共用此事务入口。
-abstract interface class MemoryRepository {
-  /// 更正、墓碑与已到期条目的事实版本；使用统计与新增不会使旧回答失效。
-  Future<String> contextRevision();
-
-  /// 查询快照还需要感知新增条目，避免将旧空结果当成当前事实。
-  Future<String> selectionRevision();
-  Future<Map<String, Object?>> queryMemory({
-    String? goalId,
-    String? search,
-    int offset = 0,
-    int limit = 20,
-    bool includeSourceText = true,
-    bool includeExpired = false,
-    String? layer,
-    String? certainty,
-    int? candidateLimit,
-  });
-  Future<Map<String, Object?>> saveMemory(
-    Map<String, Object?> entry, {
-    bool userEdited = false,
-    bool explicitCorrection = false,
-    String? operationId,
-  });
-  Future<void> forgetMemory(String id, {String? operationId});
-  Future<Map<String, Object?>> selectMemory({
-    required String sessionId,
-    required String selectionId,
-    String? goalId,
-    String? search,
-    int offset = 0,
-    int limit = 20,
-    bool fullContent = false,
-    String? layer,
-  });
-  Future<Map<String, Object?>> previewForget({
-    required String sessionId,
-    required String selectionId,
-    required List<String> itemIds,
-  });
-
-  /// 读取选择清单固定的条目版本快照；清单不存在、不属于当前会话或编号无效时返回 null。
-  Future<Map<String, Object?>?> selectionItemVersion({
-    required String sessionId,
-    required String selectionId,
-    required String itemId,
-  });
-  Future<Map<String, Object?>> forgetSelection({
-    required String sessionId,
-    required String sourceMessageId,
-    MemoryReview? review,
-    required String selectionId,
-    required List<String> itemIds,
-    required String operationId,
-  });
-  Future<Map<String, Object?>> memoryOperation({
-    required String sessionId,
-    required String operationId,
-    int offset = 0,
-  });
-  Future<Map<String, Object?>> reflectionInput();
-  Future<Map<String, Object?>> applyReflection(
-    List<Map<String, Object?>> actions, {
-    String? operationId,
-  });
-  Future<void> recordUsage({required List<String> ids, required bool injected});
-  Future<List<Map<String, Object?>>> memoryEpisodes({
-    String? goalId,
-    String? search,
-    int limit = 20,
-  });
-  Future<List<Map<String, Object?>>> memoryProcedures({
-    String? goalId,
-    String? search,
-    int limit = 20,
-  });
 }
 
 /// 任务查询只读取已提交事实，补算由应用服务显式触发。
@@ -384,7 +283,7 @@ abstract interface class MissionEvidenceRepository {
 }
 
 /// 独立记录的内容与归属入口；任务材料保存自己的快照。
-/// 执行报告由任务命令保存，长期记忆由 MemoryRepository 保存。
+/// 执行报告由任务命令保存，笔记与独立技能由 AssistantKnowledgeRepository 保存。
 abstract interface class RecordRepository implements RecordReader {
   /// 删除来源记录；已经提交的任务材料继续保留。
   Future<void> deleteRecord(String id);

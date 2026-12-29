@@ -43,8 +43,9 @@ class FlakyStartupStore implements AnalysisStore {
     AnalysisWork work,
     String content,
     List<Map<String, Object?>> sources,
-    int coverage,
-  ) async => true;
+    int coverage, {
+    String? structuredJson,
+  }) async => true;
 
   @override
   Future<bool> completeReflection(AnalysisWork work, String json) async => true;

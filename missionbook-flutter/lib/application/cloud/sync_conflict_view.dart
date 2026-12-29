@@ -159,8 +159,8 @@ String _modelLabel(SyncAggregateKind kind) => switch (kind) {
   SyncAggregateKind.goal => '目标',
   SyncAggregateKind.record => '记录',
   SyncAggregateKind.session => '会话',
-  SyncAggregateKind.memoryItem => '记忆条目',
-  SyncAggregateKind.memoryTopic => '记忆主题',
+  SyncAggregateKind.assistantNote => '助手笔记',
+  SyncAggregateKind.assistantSkill => '独立技能',
   SyncAggregateKind.analysis => '分析结果',
   SyncAggregateKind.receipt => '操作回执',
   SyncAggregateKind.setting => '业务设置',
@@ -220,17 +220,24 @@ const _fieldLabels = <String, String>{
   'assistant_sessions.mission_id': '关联任务',
   'assistant_sessions.goal_id': '关联目标',
   'assistant_sessions.node_id': '关联节点',
-  'memory_items.content': '记忆内容',
-  'memory_items.layer': '层级',
-  'memory_items.certainty': '确定程度',
-  'memory_items.importance': '重要程度',
-  'memory_items.user_edited': '用户已编辑',
-  'memory_items.forgotten': '已清除',
-  'memory_items.expires_at': '过期时间',
-  'memory_items.topic_id': '主题',
-  'memory_items.goal_id': '关联目标',
-  'memory_topics.canonical_name': '主题名称',
-  'memory_topics.kind': '主题类型',
+  'assistant_notes.title': '笔记标题',
+  'assistant_notes.content_md': '笔记正文',
+  'assistant_notes.scope_kind': '作用域',
+  'assistant_notes.goal_id': '关联目标',
+  'assistant_notes.origin': '来源权威',
+  'assistant_notes.revision': '修订版本',
+  'assistant_notes.forgotten': '已忘记',
+  'assistant_notes.expires_at': '有效期',
+  'assistant_skills.name': '技能名称',
+  'assistant_skills.description': '技能简介',
+  'assistant_skills.content_md': '技能正文',
+  'assistant_skills.scope_kind': '作用域',
+  'assistant_skills.goal_id': '关联目标',
+  'assistant_skills.ownership': '归属',
+  'assistant_skills.status': '状态',
+  'assistant_skills.locked': '锁定状态',
+  'assistant_skills.revision': '修订版本',
+  'assistant_skills.expected_outcome': '预期结果',
   'app_settings.value': '值',
 };
 
@@ -241,10 +248,7 @@ const _computedTables = <String>{
   'analysis_versions',
   'operation_receipts',
   'import_receipts',
-  'memory_episodes',
-  'memory_procedures',
-  'memory_versions',
-  'memory_topic_aliases',
+  'assistant_skill_applications',
 };
 
 String formatFieldValue(String table, String column, Object? value) {
@@ -364,12 +368,12 @@ String _sideSummary(
       return content == null ? '空记录' : _short(content.toString());
     case SyncAggregateKind.session:
       return _sessionSummary(tables);
-    case SyncAggregateKind.memoryItem:
-      final row = first('memory_items');
-      return _short(row?['content']?.toString() ?? '记忆条目');
-    case SyncAggregateKind.memoryTopic:
-      final row = first('memory_topics');
-      return '主题：${_short(row?['canonical_name']?.toString() ?? '')}';
+    case SyncAggregateKind.assistantNote:
+      final row = first('assistant_notes');
+      return _short(row?['title']?.toString() ?? '助手笔记');
+    case SyncAggregateKind.assistantSkill:
+      final row = first('assistant_skills');
+      return '技能：${_short(row?['name']?.toString() ?? '')}';
     case SyncAggregateKind.analysis:
       return '分析结果';
     case SyncAggregateKind.receipt:

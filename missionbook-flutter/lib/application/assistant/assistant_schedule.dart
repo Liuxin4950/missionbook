@@ -64,6 +64,23 @@ class AssistantScheduleService {
           'analysisVersions': {'type': 'object'},
         },
       },
+      'appliedSkill': {
+        'type': 'object',
+        'additionalProperties': false,
+        'required': ['name', 'itemIds'],
+        'description':
+            '可选：仅当本次计划明确采用了本会话已读取正文的独立技能时填写；须提供技能名与实际采用该方法的条目 itemIds（不含 SKIP）。若本轮刚修改了该技能，不要填写。',
+        'properties': {
+          'name': {'type': 'string', 'maxLength': 60},
+          'itemIds': {
+            'type': 'array',
+            'minItems': 1,
+            'maxItems': 100,
+            'items': {'type': 'string'},
+          },
+          'expectedOutcome': {'type': 'string', 'maxLength': 200},
+        },
+      },
       'items': {
         'type': 'array',
         'minItems': 1,
@@ -200,6 +217,25 @@ class AssistantScheduleService {
     }
     final items = rows(input);
     if (items.isEmpty || items.length > 100) return '每份计划需要 1–100 项安排';
+    final rawApplied = input['appliedSkill'];
+    if (rawApplied != null) {
+      if (rawApplied is! Map) return 'appliedSkill 格式无效';
+      final skillName = rawApplied['name'];
+      final skillItemIds = rawApplied['itemIds'];
+      final expectedOutcome = rawApplied['expectedOutcome'];
+      if (skillName is! String || skillName.trim().isEmpty) {
+        return 'appliedSkill 缺少有效的技能名称';
+      }
+      if (skillItemIds is! List ||
+          skillItemIds.isEmpty ||
+          skillItemIds.any((id) => id is! String || id.trim().isEmpty)) {
+        return 'appliedSkill.itemIds 必须为非空条目编号列表';
+      }
+      if (expectedOutcome != null &&
+          (expectedOutcome is! String || expectedOutcome.length > 200)) {
+        return 'appliedSkill.expectedOutcome 格式无效';
+      }
+    }
     final ids = <String>{};
     final missions = <String>{};
     for (final item in items) {

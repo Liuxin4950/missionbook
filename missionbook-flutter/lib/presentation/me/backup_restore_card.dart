@@ -125,7 +125,11 @@ class _BackupRestoreCardState extends State<BackupRestoreCard> {
 
   Future<void> _restore() async {
     final preview = _preview;
-    if (preview == null || _busy || _confirming || _selected.isEmpty) {
+    if (preview == null ||
+        _busy ||
+        _confirming ||
+        _selected.isEmpty ||
+        preview.selectionBlockingReason(_selected) != null) {
       return;
     }
     final selection = _selected;
@@ -186,10 +190,12 @@ class _BackupRestoreCardState extends State<BackupRestoreCard> {
   String _confirmMessage(RestorePreview preview) {
     final replace = _selected;
     final kept = preview.keptAfter(_selected);
+    final impactWarning = preview.selectionImpactWarning(replace);
     final lines = <String>[
       '备份时间：${_date(preview.exportedAt.toLocal())}。',
       '将替换：${replace.isEmpty ? '无分区' : replace.map(_label).join('、')}。',
       if (kept.isNotEmpty) '将保留：${kept.map(_label).join('、')}。',
+      ?impactWarning,
       if (replace.contains(BackupSection.business))
         '附件：${preview.attachmentCount} 个 · ${backupBytes(preview.attachmentBytes)}。',
       if (preview.developmentSessionCount > 0)
@@ -279,6 +285,26 @@ class _BackupRestoreCardState extends State<BackupRestoreCard> {
                   '${backupBytes(preview.attachmentBytes)}',
                   style: text.bodyMedium,
                 ),
+              if (preview.selectionBlockingReason(_selected) case final block?) ...[
+                const SizedBox(height: AppMetrics.spaceSm),
+                Text(
+                  block,
+                  key: const Key('backup-memory-block'),
+                  style: text.bodyMedium?.copyWith(
+                    color: context.appColors.error,
+                  ),
+                ),
+              ] else if (preview.selectionImpactWarning(_selected)
+                  case final impact?) ...[
+                const SizedBox(height: AppMetrics.spaceSm),
+                Text(
+                  impact,
+                  key: const Key('backup-memory-warning'),
+                  style: text.bodyMedium?.copyWith(
+                    color: context.appColors.warning,
+                  ),
+                ),
+              ],
               if (preview.warnings.isNotEmpty) ...[
                 const SizedBox(height: AppMetrics.spaceSm),
                 for (final warning in preview.warnings)
@@ -299,7 +325,12 @@ class _BackupRestoreCardState extends State<BackupRestoreCard> {
               const SizedBox(height: AppMetrics.spaceLg),
               FilledButton(
                 key: const Key('backup-confirm-import'),
-                onPressed: _busy || _selected.isEmpty ? null : _restore,
+                onPressed:
+                    _busy ||
+                        _selected.isEmpty ||
+                        preview.selectionBlockingReason(_selected) != null
+                    ? null
+                    : _restore,
                 child: const Text('替换选中分区并恢复'),
               ),
             ],

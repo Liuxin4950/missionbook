@@ -50,12 +50,25 @@ Future<String> schemaFingerprint(AppDatabase db) async {
       .toString();
 }
 
+/// 笔记与独立技能独立归属 `BackupSection.memory`，与业务/角色设置严格隔离。
+const backupMemoryTableNames = <String>{
+  'assistant_notes',
+  'assistant_skills',
+  'assistant_skill_applications',
+};
+
+bool isBackupMemorySettingKey(Object? key) =>
+    key is String &&
+    (key.startsWith('assistant.learning.') ||
+        key.startsWith('assistant.memory.'));
+
 /// 隔离校验库和正式库使用同样的表顺序、参数绑定及外键检查。
 /// 调用方在事务内提供已选分区。正式库须保留未选设置，隔离库直接写入所有行。
 Future<void> replaceBackupRows(
   AppDatabase db,
   Map<String, List<Map<String, Object?>>> rows, {
   bool business = true,
+  bool memory = true,
   bool assistant = true,
 }) async {
   final triggers = await db
@@ -75,7 +88,16 @@ Future<void> replaceBackupRows(
     } else if (name == 'app_settings') {
       if (business) {
         await db.customStatement(
-          "DELETE FROM app_settings WHERE key NOT GLOB 'assistant.sessionFolder.*' AND key NOT GLOB 'assistant_*'",
+          "DELETE FROM app_settings WHERE key NOT GLOB 'assistant.sessionFolder.*' "
+          "AND key NOT GLOB 'assistant_*' "
+          "AND key NOT GLOB 'assistant.learning.*' "
+          "AND key NOT GLOB 'assistant.memory.*'",
+        );
+      }
+      if (memory) {
+        await db.customStatement(
+          "DELETE FROM app_settings WHERE key GLOB 'assistant.learning.*' "
+          "OR key GLOB 'assistant.memory.*'",
         );
       }
       if (assistant) {

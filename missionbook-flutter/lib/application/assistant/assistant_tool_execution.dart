@@ -192,16 +192,6 @@ extension _AssistantToolExecution on AssistantTools {
           }),
         );
       }
-      if (toolName == 'manageMemory' && _memory != null) {
-        return ToolOutput.success(
-          jsonEncode(
-            await _memory.memoryOperation(
-              sessionId: receiptTarget.$2 as String,
-              operationId: commandId,
-            ),
-          ),
-        );
-      }
       return ToolOutput.success(receipt!.resultJson);
     }
     switch (toolName) {
@@ -370,11 +360,19 @@ extension _AssistantToolExecution on AssistantTools {
         0,
         operationId: plan.callId ?? resolvedOperationId,
       );
+      if (page['status'] != 'blocked') {
+        await _recordAdoptedSkill(prepared, plan);
+      }
+      final rawAdjustments = prepared.snapshot['userAdjustmentsByItemId'];
+      final adjustments = rawAdjustments is Map && rawAdjustments.isNotEmpty
+          ? Map<String, Object?>.from(rawAdjustments)
+          : null;
       final output = ToolOutput.success(
         jsonEncode({
           ...page,
           'intent': prepared.input['intent'] ?? 'PLAN',
           'planningBasis': ?prepared.planningBasis,
+          'userAdjustments': ?adjustments,
           if (scope != null)
             'planningWindow': {
               'startDate': scope.windowStartDate,
@@ -398,6 +396,50 @@ extension _AssistantToolExecution on AssistantTools {
         'plan_rejected',
         userErrorMessage(error, fallback: '整份计划未保存，请重试'),
       );
+    }
+  }
+
+  /// 普通规划会话与主动规划共用同一采纳记录落库入口：
+  /// 只有实际保存且未跳过的计划条目，才绑定其明确采用的技能版本。
+  Future<void> _recordAdoptedSkill(
+    PreparedToolCall prepared,
+    ScheduleProposal plan,
+  ) async {
+    final knowledge = _knowledge;
+    if (knowledge == null) return;
+    final rawApplied = prepared.snapshot['appliedSkill'];
+    if (rawApplied is! Map) return;
+    final skillId = rawApplied['skillId'];
+    final revision = rawApplied['revision'];
+    final itemIds = rawApplied['itemIds'];
+    if (skillId is! String || revision is! int || itemIds is! List) return;
+    final expectedOutcome = rawApplied['expectedOutcome'] as String?;
+    final rawAdjustments = prepared.snapshot['userAdjustmentsByItemId'];
+    final adjustmentsByItem = rawAdjustments is Map
+        ? Map<String, Object?>.from(rawAdjustments)
+        : const <String, Object?>{};
+    try {
+      if (!await knowledge.isAutoLearningEnabled()) return;
+      for (final entry in plan.items) {
+        if (entry.isSkip || !itemIds.contains(entry.id)) continue;
+        final goalId = entry.isCreation
+            ? entry.creation!.mission.goalId
+            : entry.original?.mission.goalId;
+        final itemAdjustments = adjustmentsByItem[entry.id];
+        await knowledge.recordSkillApplication(
+          skillId: skillId,
+          skillRevision: revision,
+          missionId: entry.missionId,
+          goalId: goalId,
+          expectedOutcome: expectedOutcome,
+          userAdjustments: itemAdjustments is Map
+              ? Map<String, Object?>.from(itemAdjustments)
+              : null,
+        );
+        _onSkillApplicationRecorded?.call();
+      }
+    } catch (_) {
+      // 技能采纳记录写入失败不影响已提交的排期事实。
     }
   }
 

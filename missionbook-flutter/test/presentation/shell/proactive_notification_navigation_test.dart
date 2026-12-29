@@ -91,7 +91,7 @@ class _FakeInboxStore implements ProactiveInboxStore {
   Future<ProactiveInboxItem?> findByDedupeKey(String dedupeKey) async => null;
 
   @override
-  Future<ProactiveInboxItem?> claimNext({required int now}) async => null;
+  Future<ProactiveInboxItem?> claimNext({required int now, bool reviewsOnly = false}) async => null;
 
   @override
   Future<void> markSeen(String id, {required int now}) async {}

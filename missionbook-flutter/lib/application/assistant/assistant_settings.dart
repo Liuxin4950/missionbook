@@ -75,7 +75,6 @@ class AssistantPersona {
     this.name = '书祺',
     this.role = AssistantRole.assistant,
     this.replyStyle = AssistantReplyStyle.concise,
-    this.skillsMarkdown = '',
     this.customRole,
     this.customReplyStyle,
     this.avatar = AssistantAvatar.spark,
@@ -85,8 +84,6 @@ class AssistantPersona {
   final String name;
   final AssistantRole role;
   final AssistantReplyStyle replyStyle;
-  final String skillsMarkdown;
-  static const maxDocumentLength = 3500;
   static const maxRoleLength = 3500;
   static const maxInstructionLength = 2000;
 
@@ -121,7 +118,6 @@ $replyStyleInstruction''';
       name.trim() == other.name.trim() &&
       role == other.role &&
       replyStyle == other.replyStyle &&
-      skillsMarkdown == other.skillsMarkdown &&
       customRole?.trim() == other.customRole?.trim() &&
       customReplyStyle?.trim() == other.customReplyStyle?.trim() &&
       avatar == other.avatar &&
@@ -132,16 +128,11 @@ $replyStyleInstruction''';
       name.trim() == other.name.trim() &&
       role == other.role &&
       replyStyle == other.replyStyle &&
-      skillsMarkdown == other.skillsMarkdown &&
       customRole?.trim() == other.customRole?.trim() &&
       customReplyStyle?.trim() == other.customReplyStyle?.trim() &&
       userAddress.trim() == other.userAddress.trim();
 
   void validate() {
-    if (skillsMarkdown.runes.length > maxDocumentLength ||
-        RegExp(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]').hasMatch(skillsMarkdown)) {
-      throw ArgumentError('SKILLS.md 最多 $maxDocumentLength 字，不能包含控制字符');
-    }
     if (customRole != null) {
       validateInstruction(customRole!, '角色定位', maxLength: maxRoleLength);
     }
@@ -170,7 +161,6 @@ $replyStyleInstruction''';
     'name': name.trim(),
     'role': role.name,
     'replyStyle': replyStyle.name,
-    if (skillsMarkdown.isNotEmpty) 'skillsMarkdown': skillsMarkdown,
     if (customRole != null) 'customRole': customRole!.trim(),
     if (customReplyStyle != null) 'customReplyStyle': customReplyStyle!.trim(),
     'avatar': avatar.name,
@@ -183,17 +173,8 @@ $replyStyleInstruction''';
       value['customRole'],
       maxLength: maxRoleLength,
     );
-    // 兼容旧版 customMode + roleMarkdown，读取时自动迁入 customRole。
-    final migratedRole =
-        directRole ??
-        (value['customMode'] == true
-            ? _readInstruction(value['roleMarkdown'], maxLength: maxRoleLength)
-            : null);
     final persona = AssistantPersona(
-      skillsMarkdown: value['skillsMarkdown'] is String
-          ? value['skillsMarkdown'] as String
-          : '',
-      customRole: migratedRole,
+      customRole: directRole,
       customReplyStyle: _readInstruction(
         value['customReplyStyle'],
         maxLength: maxInstructionLength,

@@ -13,8 +13,19 @@ void main() {
   const now = 1000;
   const hour = 60 * 60 * 1000;
 
-  setUp(() {
+  setUp(() async {
     database = AppDatabase(executor: NativeDatabase.memory());
+    // 队列领取前会核验任务存在性，状态流转用例需真实的关联任务。
+    await database
+        .into(database.missions)
+        .insert(
+          MissionsCompanion.insert(
+            id: 'mission-1',
+            title: '待复盘的任务',
+            createdAt: now,
+            updatedAt: now,
+          ),
+        );
     store = DriftProactiveInboxStore(database);
   });
 

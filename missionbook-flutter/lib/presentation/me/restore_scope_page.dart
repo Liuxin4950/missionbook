@@ -9,6 +9,7 @@ import 'backup_scope_widgets.dart';
 /// 分区中文文案；导入概览与分区选择页共用，避免两处走样。
 const backupSectionLabels = <BackupSection, String>{
   BackupSection.business: '业务数据',
+  BackupSection.memory: '笔记与技能',
   BackupSection.assistant: '助手会话',
   BackupSection.assistantReadable: '会话可读日志',
   BackupSection.developmentSettings: '开发偏好',
@@ -19,7 +20,8 @@ const backupSectionLabels = <BackupSection, String>{
 };
 
 const backupSectionDescriptions = <BackupSection, String>{
-  BackupSection.business: '任务、目标、记录、材料与长期记忆',
+  BackupSection.business: '任务、目标、记录、材料与分析摘要',
+  BackupSection.memory: '个人与目标 Markdown 笔记、独立技能及学习开关',
   BackupSection.assistant: '助手会话标题、分组与记录',
   BackupSection.assistantReadable: '可读的会话内容快照',
   BackupSection.developmentSettings: '开发权限、后端与模型选择偏好',
@@ -55,13 +57,16 @@ class _RestoreScopePageState extends State<RestoreScopePage> {
   Widget build(BuildContext context) {
     final preview = widget.preview;
     final kept = preview.keptAfter(_selected);
+    final blockingReason = preview.selectionBlockingReason(_selected);
+    final impactWarning = preview.selectionImpactWarning(_selected);
     final text = Theme.of(context).textTheme.bodyMedium;
     final warningStyle = text?.copyWith(color: context.appColors.warning);
+    final errorStyle = text?.copyWith(color: context.appColors.error);
     return ScopePage(
       title: '选择恢复分区',
       confirmKey: const Key('restore-scope-confirm'),
       confirmLabel: '使用所选分区',
-      onConfirm: _selected.isEmpty
+      onConfirm: _selected.isEmpty || blockingReason != null
           ? null
           : () => Navigator.pop(
               context,
@@ -81,6 +86,21 @@ class _RestoreScopePageState extends State<RestoreScopePage> {
               onChanged: (value) =>
                   setState(() => setSelected(_selected, section, value)),
             ),
+          if (blockingReason != null) ...[
+            const SizedBox(height: AppMetrics.spaceSm),
+            Text(
+              blockingReason,
+              key: const Key('restore-scope-memory-block'),
+              style: errorStyle,
+            ),
+          ] else if (impactWarning != null) ...[
+            const SizedBox(height: AppMetrics.spaceSm),
+            Text(
+              impactWarning,
+              key: const Key('restore-scope-memory-warning'),
+              style: warningStyle,
+            ),
+          ],
         ]),
         scopeCard('将保留', [
           Text('以下分区不在替换范围，恢复后保持本机当前数据。', style: text),

@@ -1,4 +1,5 @@
 import 'drift_mappers.dart';
+import '../../domain/entities/mission_evaluation.dart';
 import '../../domain/entities/record_entities.dart';
 import 'package:drift/drift.dart';
 import 'package:timezone/timezone.dart' as tz;
@@ -363,11 +364,28 @@ class DriftRecordRepository extends DriftRepositorySupport
       (await analyses(scope, [id]))[id]!;
 
   /// 每批在同一条查询中取任务状态和最新版本。没有分析记录的目标也返回明确状态。
+  /// 调用方已持有任务快照时可传入 [waitingByMission]，避免重复加载完整任务详情。
   Future<Map<String, Map<String, Object?>>> analyses(
     AnalysisScope scope,
-    List<String> ids,
-  ) async {
+    List<String> ids, {
+    Map<String, bool>? waitingByMission,
+  }) async {
     final result = <String, Map<String, Object?>>{};
+    late final Map<String, bool> resolvedWaiting;
+    if (scope == AnalysisScope.mission && ids.isNotEmpty) {
+      if (waitingByMission != null) {
+        resolvedWaiting = waitingByMission;
+      } else {
+        resolvedWaiting = <String, bool>{};
+        final details = await DriftMissionRepository(db).findDetailsByIds(ids);
+        for (final detail in details) {
+          resolvedWaiting[detail.mission.id] =
+              detail.phase == MissionPhase.evidencePending;
+        }
+      }
+    } else {
+      resolvedWaiting = const {};
+    }
     for (var offset = 0; offset < ids.length; offset += 200) {
       final page = ids.sublist(offset, (offset + 200).clamp(0, ids.length));
       final values = List.filled(page.length, '(?)').join(',');
@@ -375,7 +393,7 @@ class DriftRecordRepository extends DriftRepositorySupport
         '''
 WITH targets(id) AS (VALUES $values)
 SELECT t.id, j.status, j.error, j.source_version AS expected,
-       v.content, v.source_version, v.coverage, v.created_at, v.closing
+       v.content, v.structured_json, v.source_version, v.coverage, v.created_at, v.closing
 FROM targets t
 LEFT JOIN analysis_jobs j ON j.scope=? AND j.target_id=t.id
 LEFT JOIN analysis_versions v ON v.id=(
@@ -386,9 +404,11 @@ LEFT JOIN analysis_versions v ON v.id=(
         [...page, scope.name, scope.name],
       );
       for (final row in items) {
+        final id = row['id'] as String;
         final status = row['status'] as String?;
         final version = row['source_version'];
-        result[row['id'] as String] = {
+        final structured = MissionEvaluation.tryParse(row['structured_json']);
+        result[id] = {
           'state': status?.replaceFirst('manual_', '') ?? 'not_requested',
           'manual': status?.startsWith('manual_') ?? false,
           if (status != null) 'error': row['error'],
@@ -401,6 +421,9 @@ LEFT JOIN analysis_versions v ON v.id=(
               'closing',
             ])
               key: row[key],
+          if (structured != null) 'structured': structured.toJson(),
+          if (scope == AnalysisScope.mission)
+            'waitingForEvidence': resolvedWaiting[id] == true,
           'stale':
               version != null && status != null && version != row['expected'],
         };

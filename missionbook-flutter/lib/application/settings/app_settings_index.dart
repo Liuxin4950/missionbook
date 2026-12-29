@@ -249,7 +249,7 @@ const appSettingsCatalog = <AppSettingEntry>[
     id: AppSettingEntryId.assistantSkills,
     title: '规划技能',
     group: '模型与工具',
-    subtitle: '查看内置技能与自定义 SKILLS.md 操作指南',
+    subtitle: '查看内置指南、个人技能与 AI 试用技能',
     keywords: ['skill', 'skills', '技能', '指南', '提示词'],
     requiresAssistant: true,
     frequencyBonus: 2,

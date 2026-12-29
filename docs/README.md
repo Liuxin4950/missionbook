@@ -31,7 +31,7 @@
 
 MissionBook 由三端组成，业务事实只有客户端一份权威来源：
 
-- **Flutter 客户端**（`missionbook-flutter/`，Dart / Flutter）：按 `domain → application → data → presentation` 分层，本地 Drift / SQLite 持久化（`schemaVersion = 21`，26 表）；任务阶段由执行事件、材料、失败与排期即时派生、不落库。覆盖 Android / Windows / Web 三平台，助手基于 `agent_core` + DSH，平台能力（提醒、桌面小组件、使用感知、悬浮、离线语音）由 Kotlin / C++ 原生实现并经 MethodChannel 暴露。
+- **Flutter 客户端**（`missionbook-flutter/`，Dart / Flutter）：按 `domain → application → data → presentation` 分层，本地 Drift / SQLite 持久化（全新 1.0 基线 `mission_book_v1`，`schemaVersion = 1`，22 表）；任务阶段由执行事件、材料、失败与排期即时派生、不落库。覆盖 Android / Windows / Web 三平台，助手基于 `agent_core` + DSH，平台能力（提醒、桌面小组件、使用感知、悬浮、离线语音）由 Kotlin / C++ 原生实现并经 MethodChannel 暴露。
 - **Spring Boot 后端**（`missionbook-*/`，Java 25 / Spring Boot 4.2.0）：父工程聚合 9 个 Maven 模块；`missionbook-user` 基于 PostgreSQL + Flyway 提供 `/api/v1/auth/**` 与 `/api/v1/users/me/**` 注册登录、双 Token 会话、资料与设备同步授权，`missionbook-release` 提供 `GET /api/v1/releases/check` 更新检查，`missionbook-sync` 统一提供 `/api/v2/sync/**` 6 域独立快照版本链、单事务多域原子提交、内容寻址去重附件与模型配置同步；`missionbook-app` 统一装配并提供 `X-Trace-Id`、`SyncNoStoreFilter` 与统一错误契约；其余模块为包骨架。后端不持有核心业务事实，只承担账号设备会话、更新分发与可选同步。
 - **Vue 官网**（`missionbook-website/`，Vite + Vue 3 + TypeScript）：独立静态产品介绍站点，不接入客户端数据；下载区在同源下读取公开版本发布接口，解析最新 stable 安装包地址与校验值。
 

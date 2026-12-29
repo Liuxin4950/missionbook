@@ -280,10 +280,15 @@ class EvidenceDeadlineScheduler {
           }
         }
       }
-      if (nearest != null) {
-        final remaining = nearest.difference(now().toUtc());
+      DateTime? nextWake = nearest;
+      if (wakeAtWindow != null &&
+          (nextWake == null || wakeAtWindow.isBefore(nextWake))) {
+        nextWake = wakeAtWindow;
+      }
+      if (nextWake != null) {
+        final remaining = nextWake.difference(now().toUtc());
         if (remaining <= Duration.zero) {
-          // 查询期间跨过截止时立即补算一次；持续过期的异常快照按恢复间隔重试，避免零延时循环。
+          // 查询期间跨过截止或提醒窗口时立即补算一次；持续过期的异常快照按恢复间隔重试，避免零延时循环。
           if (!retriedOverdueSnapshot) {
             retriedOverdueSnapshot = true;
             _again = true;
@@ -294,8 +299,6 @@ class EvidenceDeadlineScheduler {
         } else {
           _schedule(remaining);
         }
-      } else if (wakeAtWindow != null) {
-        _schedule(wakeAtWindow.difference(now().toUtc()));
       }
     } while (_again && !_disposed && _foreground);
   }

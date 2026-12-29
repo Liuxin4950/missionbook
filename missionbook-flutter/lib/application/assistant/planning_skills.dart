@@ -4,71 +4,64 @@ import 'package:flutter/services.dart';
 Future<String> _load(String path) async =>
     (await rootBundle.loadString(path)).replaceAll('\r\n', '\n');
 
-/// 个人技能延迟读取，保存后沿用当前会话的工具目录。
+/// 内置规划指南目录（只读）。独立个人与 AI 技能存放在 `assistant_skills`，
+/// 由应用层在统一 `skill` 工具入口组合，内置指南始终保持只读。
 SkillCatalog planningSkills({
   required bool hasContextTools,
-  String Function()? personal,
-}) => SkillCatalog([
-  if (personal != null)
+  bool? hasKnowledgeTools,
+}) {
+  final knowledgeEnabled = hasKnowledgeTools ?? hasContextTools;
+  return SkillCatalog([
     AgentSkill(
-      name: 'personal',
-      description: '个人 SKILLS.md，自定义工作方法与流程',
-      isAvailable: () => personal().trim().isNotEmpty,
-      load: () async {
-        final content = personal().trim();
-        return content.isEmpty ? '尚未启用个人技能。' : content;
-      },
+      name: 'planning',
+      description: '目标拆解、滚动排期、改期、持续目标、开发委派与角色设定',
+      load: () => _load('assets/skills/planning/SKILL.md'),
     ),
-  AgentSkill(
-    name: 'planning',
-    description: '拆解目标、滚动排期、改期与计划提案',
-    load: () => _load('assets/skills/planning/SKILL.md'),
-  ),
-  AgentSkill(
-    name: 'workspace',
-    description: '资料空间大文件高效阅读、代码查看与超长文档/小说持续分批写作交付',
-    load: () => _load('assets/skills/workspace/SKILL.md'),
-  ),
-  AgentSkill(
-    name: 'tasks',
-    description: '查询任务和日程、执行、撤销、删除、重做或补记',
-    load: () => _load('assets/skills/tasks/SKILL.md'),
-  ),
-  if (hasContextTools)
     AgentSkill(
-      name: 'memory',
-      description: '跨会话回忆、保存、更正和清理长期记忆',
-      load: () => _load('assets/skills/memory/SKILL.md'),
+      name: 'workspace',
+      description: '资料空间大文件阅读、检索与长文档持续分批写作交付',
+      load: () => _load('assets/skills/workspace/SKILL.md'),
     ),
-  if (hasContextTools)
     AgentSkill(
-      name: 'sources',
-      description: '记录与材料、复盘分析、联网检索及来源核对',
-      load: () => _load('assets/skills/sources/SKILL.md'),
+      name: 'tasks',
+      description: '查询任务与日程、执行计时、补记、重做与批量维护',
+      load: () => _load('assets/skills/tasks/SKILL.md'),
     ),
-  AgentSkill(
-    name: 'presentation',
-    description: '可点击选项、日期时长选择、图表、流程图与公式',
-    load: () => _load('assets/skills/presentation/SKILL.md'),
-  ),
-]);
+    if (knowledgeEnabled)
+      AgentSkill(
+        name: 'memory',
+        description: '读写与忘记分段 Markdown 笔记，维护并实测可复用方法技能',
+        load: () => _load('assets/skills/memory/SKILL.md'),
+      ),
+    if (hasContextTools)
+      AgentSkill(
+        name: 'sources',
+        description: '记录与材料、复盘分析、联网检索与应用时长核对',
+        load: () => _load('assets/skills/sources/SKILL.md'),
+      ),
+    AgentSkill(
+      name: 'presentation',
+      description: '可点击选项、日期时长选择、图表、流程图与公式',
+      load: () => _load('assets/skills/presentation/SKILL.md'),
+    ),
+  ]);
+}
 
-/// DSH 的文件技能和 MCP 的按名读取共用一个目录，避免两种入口说明不一致。
+/// DSH 的文件技能和 MCP 的按名读取共用同一内置目录；默认不向外部工具暴露私人技能。
 SkillCatalog developmentSkills({
   required bool full,
   required bool hasContextTools,
-  String Function()? personal,
 }) => SkillCatalog([
   AgentSkill(
     name: 'missionbook-timetable',
-    description: '将课表和固定日程导入 MissionBook，核对冲突和保存结果',
+    description: '将用户授权的课表、校历或固定日程导入 MissionBook，核对冲突并确认保存',
     load: () => _load('assets/skills/missionbook-timetable/SKILL.md'),
   ),
   if (full)
     for (final skill
         in planningSkills(
           hasContextTools: hasContextTools,
-          personal: personal,
+          hasKnowledgeTools: false,
         ).skills)
       if (skill.name != 'presentation')
         AgentSkill(
@@ -82,9 +75,9 @@ name: missionbook-${skill.name}
 description: MissionBook · ${skill.description}
 ---
 
-以下工具名在 DSH 中统一加 mcp__missionbook__ 前缀。按需调用 skill（method="get"，不传 name 看目录，传 name 读正文），技能名以 missionbook- 开头。
-只使用本次授权的数据。所有写操作都会送往 MissionBook 等待应用内确认，即使 intent 为 EXECUTE 也一样。每次只送一份，pending 时请用户核对并停止。凭 proposalId 调用 proposalStatus，依据 result 回执回答。queued 只是排队。结果未知时先查事实，勿重复写入。
-开发会话没有默认目标和规划聊天上下文。需要目标规划时先调用 goal(method="get", scope="review") 读取依据，再用 basis 绑定目标和分析版本，每次覆盖最多 14 个日历日。
+DSH 规则：工具名统一加 `mcp__missionbook__` 前缀；按需调 `skill(method="get")` 看目录或读 `missionbook-*` 指南。
+仅用本次授权数据；所有写操作（含 `intent="EXECUTE"`）均送应用内确认，每次只送一份，`pending` 即提示用户核对并停手，凭 `proposalId` 查 `proposalStatus`（仅按回执答复，结果未知先查事实勿重试）。
+开发会话无默认目标上下文，目标规划须先调 `goal(method="get", scope="review")` 再填 `basis`，单次覆盖 ≤ 14 日。
 
 $body
 ''';

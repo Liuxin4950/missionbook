@@ -7,6 +7,7 @@ import '../assistant/assistant_ports.dart';
 /// 主动助手提醒的本机偏好；只控制提示渠道与频率，不影响任务事实。
 class ProactivePreferences {
   const ProactivePreferences({
+    this.proactiveContactEnabled = true,
     this.systemNotificationsEnabled = true,
     this.quietStartHour = 23,
     this.quietEndHour = 7,
@@ -20,6 +21,8 @@ class ProactivePreferences {
     this.exemptApps = const {},
   });
 
+  /// 独立控制 Astra 是否主动发起新跟进与打扰；关闭后保留用户完成报告和手工规划。
+  final bool proactiveContactEnabled;
   final bool systemNotificationsEnabled;
   final int quietStartHour;
   final int quietEndHour;
@@ -56,6 +59,7 @@ class ProactivePreferences {
   }
 
   ProactivePreferences copyWith({
+    bool? proactiveContactEnabled,
     bool? systemNotificationsEnabled,
     int? quietStartHour,
     int? quietEndHour,
@@ -68,6 +72,8 @@ class ProactivePreferences {
     int? supervisionFrequency,
     Map<String, String>? exemptApps,
   }) => ProactivePreferences(
+    proactiveContactEnabled:
+        proactiveContactEnabled ?? this.proactiveContactEnabled,
     systemNotificationsEnabled:
         systemNotificationsEnabled ?? this.systemNotificationsEnabled,
     quietStartHour: quietStartHour ?? this.quietStartHour,
@@ -85,6 +91,7 @@ class ProactivePreferences {
   );
 
   Map<String, Object?> toJson() => {
+    'proactiveContactEnabled': proactiveContactEnabled,
     'systemNotificationsEnabled': systemNotificationsEnabled,
     'quietStartHour': quietStartHour,
     'quietEndHour': quietEndHour,
@@ -101,6 +108,7 @@ class ProactivePreferences {
   static ProactivePreferences fromJson(Map<String, Object?> json) {
     const fallback = ProactivePreferences();
     return ProactivePreferences(
+      proactiveContactEnabled: json['proactiveContactEnabled'] != false,
       systemNotificationsEnabled: json['systemNotificationsEnabled'] is bool
           ? json['systemNotificationsEnabled'] as bool
           : fallback.systemNotificationsEnabled,
@@ -197,6 +205,9 @@ class ProactiveDeliveryPolicy {
     bool allowSystem = false,
   }) async {
     final value = preferences.value;
+    if (!value.proactiveContactEnabled) {
+      return ProactiveDeliveryDecision.suppressed;
+    }
     final at = now();
     if ((!allowSystem && !value.systemNotificationsEnabled) ||
         value.isQuietAt(at)) {

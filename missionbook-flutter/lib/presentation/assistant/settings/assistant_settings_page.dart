@@ -103,7 +103,10 @@ Map<AppSettingEntryId, Widget> assistantSettingRows(
     AppSettingEntryId.assistantSkills,
     'assistant-skills-entry',
     Icons.menu_book_outlined,
-    (_) => PlanningSkillsPage(catalog: controller.skills),
+    (_) => PlanningSkillsPage(
+      catalog: controller.skills,
+      knowledge: records?.knowledge,
+    ),
   );
   if (records?.web != null) {
     link(
@@ -180,6 +183,7 @@ Map<AppSettingEntryId, Widget> assistantSettingRows(
       (_) => AssistantSupervisionPage(
         preferences: policy.preferences,
         usage: scope?.usage,
+        deviceOwnership: controller.deviceOwnership,
       ),
     );
   }
@@ -248,7 +252,6 @@ class _AssistantSettingsPageState extends State<_GeneralSettings>
   );
   late AssistantRole _role = _controller.persona.role;
   late AssistantReplyStyle _replyStyle = _controller.persona.replyStyle;
-  late String _skillsMarkdown = _controller.persona.skillsMarkdown;
   late String? _customRole = _controller.persona.customRole;
   late String? _customReplyStyle = _controller.persona.customReplyStyle;
   late AssistantAvatar _avatar = _controller.persona.avatar;
@@ -394,7 +397,6 @@ class _AssistantSettingsPageState extends State<_GeneralSettings>
     _userAddress.text = persona.userAddress;
     _role = persona.role;
     _replyStyle = persona.replyStyle;
-    _skillsMarkdown = persona.skillsMarkdown;
     _customRole = persona.customRole;
     _customReplyStyle = persona.customReplyStyle;
     _avatar = persona.avatar;
@@ -410,7 +412,6 @@ class _AssistantSettingsPageState extends State<_GeneralSettings>
     userAddress: _userAddress.text.trim(),
     role: _role,
     replyStyle: _replyStyle,
-    skillsMarkdown: _skillsMarkdown.trim(),
     customRole: _customRole,
     customReplyStyle: _customReplyStyle,
     avatar: _avatar,
@@ -540,7 +541,6 @@ class _AssistantSettingsPageState extends State<_GeneralSettings>
         '编辑回答风格',
         persona.replyStyleInstruction,
       ),
-      AssistantPersonaTextKind.skills => ('编辑个人技能', persona.skillsMarkdown),
     };
     final result = await openDetailPane<String>(
       context,
@@ -563,8 +563,6 @@ class _AssistantSettingsPageState extends State<_GeneralSettings>
               .firstOrNull;
           _replyStyle = preset ?? _replyStyle;
           _customReplyStyle = preset == null ? result : null;
-        case AssistantPersonaTextKind.skills:
-          _skillsMarkdown = result.trim();
       }
     });
   }
@@ -582,10 +580,6 @@ class _AssistantSettingsPageState extends State<_GeneralSettings>
     final colors = context.appColors;
     final textTheme = Theme.of(context).textTheme;
     final rolePrompt = assistantRoleContext(draft).trim();
-    final hasSkills = draft.skillsMarkdown.trim().isNotEmpty;
-    final copyText = hasSkills
-        ? '$rolePrompt\n\n# 个人技能（按需读取：SKILLS.md）\n${draft.skillsMarkdown.trim()}'
-        : rolePrompt;
     return showAdaptiveSheet<void>(
       context: context,
       builder: (sheetContext) => SafeArea(
@@ -606,7 +600,7 @@ class _AssistantSettingsPageState extends State<_GeneralSettings>
                   TextButton.icon(
                     onPressed: () async {
                       try {
-                        await Clipboard.setData(ClipboardData(text: copyText));
+                        await Clipboard.setData(ClipboardData(text: rolePrompt));
                         if (!mounted) return;
                         showAppNotice(context, '已复制');
                       } on PlatformException {
@@ -639,23 +633,6 @@ class _AssistantSettingsPageState extends State<_GeneralSettings>
                 ),
                 child: SelectableText(rolePrompt, style: textTheme.bodyMedium),
               ),
-              if (hasSkills) ...[
-                const SizedBox(height: AppMetrics.spaceLg),
-                Text('个人技能（按需读取）', style: textTheme.titleSmall),
-                const SizedBox(height: AppMetrics.spaceXs),
-                Container(
-                  padding: const EdgeInsets.all(AppMetrics.spaceMd),
-                  decoration: BoxDecoration(
-                    color: colors.surfaceMuted,
-                    borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
-                    border: Border.all(color: colors.hairline),
-                  ),
-                  child: SelectableText(
-                    draft.skillsMarkdown.trim(),
-                    style: textTheme.bodyMedium,
-                  ),
-                ),
-              ],
               const SizedBox(height: AppMetrics.spaceLg),
               OutlinedButton(
                 onPressed: () => Navigator.pop(sheetContext),
@@ -690,15 +667,12 @@ class _AssistantSettingsPageState extends State<_GeneralSettings>
   Widget _buildPersonaSection(AssistantPersona draft) {
     final colors = context.appColors;
     final textTheme = Theme.of(context).textTheme;
-    final hasSkills = draft.skillsMarkdown.trim().isNotEmpty;
     final roleSnippet = _previewSnippet(draft.roleInstruction);
     final styleSnippet = _previewSnippet(draft.replyStyleInstruction);
-    final skillsSnippet = _previewSnippet(draft.skillsMarkdown);
     final summaryParts = [
       draft.name.isEmpty ? '书祺' : draft.name,
       draft.roleLabel,
       draft.replyStyleLabel,
-      if (hasSkills) '已配技能',
     ];
     final formEnabled = !_saving && !_controller.isBusy;
 
@@ -832,7 +806,7 @@ class _AssistantSettingsPageState extends State<_GeneralSettings>
             spacing: AppMetrics.spaceSm,
             runSpacing: AppMetrics.spaceXs,
             children: [
-              const AppSectionHeader('提示词与技能', subtle: true),
+              const AppSectionHeader('提示词与历史', subtle: true),
               TextButton.icon(
                 key: const Key('assistant-preview-prompt'),
                 onPressed: () => _previewPrompt(draft),
@@ -871,18 +845,6 @@ class _AssistantSettingsPageState extends State<_GeneralSettings>
             ),
             appSettingsRowDivider,
             AppSettingsRow(
-              key: const Key('assistant-persona-skills'),
-              icon: Icons.auto_stories_outlined,
-              title: '个人技能',
-              value: hasSkills ? '已配置' : '未配置',
-              help: hasSkills ? skillsSnippet : '可选 · 自定义工作方法与流程（按需读取）',
-              enabled: formEnabled,
-              onTap: formEnabled
-                  ? () => _editPersonaText(AssistantPersonaTextKind.skills)
-                  : null,
-            ),
-            appSettingsRowDivider,
-            AppSettingsRow(
               key: const Key('assistant-persona-history'),
               icon: Icons.history_rounded,
               title: '角色版本历史',
@@ -910,8 +872,8 @@ class _AssistantSettingsPageState extends State<_GeneralSettings>
                 Expanded(
                   child: Text(
                     _controller.permissionMode == AssistantPermissionMode.full
-                        ? '用于规划聊天、悬浮入口、总结、执行监督和主动提醒。你也可以在对话中直接让助手优化定位、风格与个人技能，完全授权模式下会自动保存并在下一轮生效。'
-                        : '用于规划聊天、悬浮入口、总结、执行监督和主动提醒。你也可以在对话中直接让助手优化定位、风格与个人技能，确认后在下一轮生效。',
+                        ? '用于规划聊天、悬浮入口、总结、执行监督和主动提醒。你也可以在对话中直接让助手优化定位与风格，完全授权模式下会自动保存并在下一轮生效。'
+                        : '用于规划聊天、悬浮入口、总结、执行监督和主动提醒。你也可以在对话中直接让助手优化定位与风格，确认后在下一轮生效。',
                     style: textTheme.bodySmall?.copyWith(
                       color: colors.textSecondary,
                     ),
@@ -1109,7 +1071,6 @@ class _AssistantSettingsPageState extends State<_GeneralSettings>
       ('对我的称呼', previous.userAddress, current.userAddress),
       ('角色定位', previous.roleInstruction, current.roleInstruction),
       ('回答风格', previous.replyStyleInstruction, current.replyStyleInstruction),
-      ('个人技能', previous.skillsMarkdown, current.skillsMarkdown),
     ];
     var count = 0;
     for (final (name, old, now) in changes) {

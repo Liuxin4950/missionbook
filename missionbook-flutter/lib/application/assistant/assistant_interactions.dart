@@ -433,26 +433,32 @@ class _AssistantInteractions {
         );
       }
       final result = await _controller.applyProactivePlanInPlace(inboxId);
-      return switch (result.status) {
-        ProactiveOpenStatus.opened => InteractionResult(
+      if (result.status == ProactiveOpenStatus.opened) {
+        return InteractionResult(
           InteractionResultStatus.handled,
           requestId: request.id,
           version: request.version,
           message: result.message,
-        ),
-        ProactiveOpenStatus.missing => InteractionResult(
+        );
+      }
+      if (result.status == ProactiveOpenStatus.missing) {
+        return InteractionResult(
           InteractionResultStatus.stale,
           requestId: request.id,
           version: request.version,
           message: result.message ?? '待办不存在或已失效',
-        ),
-        _ => InteractionResult(
-          InteractionResultStatus.stale,
-          requestId: request.id,
-          version: request.version,
-          message: result.message ?? '排期未应用，请重新规划',
-        ),
-      };
+        );
+      }
+      final latest = await store.findById(inboxId);
+      final stillLive = latest != null && !latest.isTerminal;
+      return InteractionResult(
+        stillLive
+            ? InteractionResultStatus.retryable
+            : InteractionResultStatus.stale,
+        requestId: request.id,
+        version: request.version,
+        message: result.message ?? '排期未应用，请重新规划',
+      );
     }
     if (optionId?.startsWith('opt-') == true ||
         answer.input is InteractionTextInput) {

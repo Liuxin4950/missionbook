@@ -315,6 +315,7 @@ void _validateManifestV3(BackupManifestV3 manifest, int maxTotalBytes) {
 void _validateSectionEntry(BackupSection section, String entry) {
   final expected = switch (section) {
     BackupSection.business ||
+    BackupSection.memory ||
     BackupSection.assistant => backupDatabaseEntryName,
     BackupSection.assistantReadable => backupConversationsEntryName,
     BackupSection.developmentSettings =>

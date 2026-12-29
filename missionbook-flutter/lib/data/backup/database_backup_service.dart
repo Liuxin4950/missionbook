@@ -141,7 +141,9 @@ class DatabaseBackupService implements BackupExporter {
       final tableNames = {
         for (final table in database.allTables)
           if (table.actualTableName != recordTable &&
-              table.actualTableName != proactiveInboxTableName)
+              table.actualTableName != proactiveInboxTableName &&
+              (scope.includeMemory ||
+                  !backupMemoryTableNames.contains(table.actualTableName)))
             table.actualTableName,
       };
       final captured = await captureDatabaseRows(
@@ -168,7 +170,13 @@ class DatabaseBackupService implements BackupExporter {
         });
       }
       final sessionIds = {for (final row in sessions) row['id'] as String};
-      settings.removeWhere((row) => !_keepSetting(row['key'], sessionIds));
+      settings.removeWhere(
+        (row) => !_keepSetting(
+          row['key'],
+          sessionIds,
+          includeMemory: scope.includeMemory,
+        ),
+      );
       tables[recordTable] = await _sessionRecords(sessionIds);
       // 业务材料必须完整。会话开关仅影响选中会话单独引用的附件。
       final repository = DriftMissionRepository(database);
@@ -297,11 +305,23 @@ class DatabaseBackupService implements BackupExporter {
         rows: {
           for (final entry in snapshot.tables.entries)
             if (entry.key != snapshot.sessionTable &&
-                entry.key != snapshot.recordTable)
+                entry.key != snapshot.recordTable &&
+                !backupMemoryTableNames.contains(entry.key))
               entry.key: entry.value.length,
         },
         bytes: databaseJson.length,
       ),
+      if (scope.includeMemory)
+        BackupSectionInfo(
+          section: BackupSection.memory,
+          entry: backupDatabaseEntry,
+          rows: {
+            for (final name in backupMemoryTableNames)
+              if (snapshot.tables.containsKey(name))
+                name: snapshot.tables[name]!.length,
+          },
+          bytes: databaseJson.length,
+        ),
       BackupSectionInfo(
         section: BackupSection.assistant,
         entry: backupDatabaseEntry,
@@ -420,12 +440,17 @@ class DatabaseBackupService implements BackupExporter {
     return result;
   }
 
-  /// 非派生设置保留；文件夹键只保留选中会话；开发键不进入本次分区。
-  bool _keepSetting(Object? key, Set<String> sessionIds) {
+  /// 非派生设置保留；文件夹键只保留选中会话；学习/记忆键随记忆分区受控；开发键不进入本次分区。
+  bool _keepSetting(
+    Object? key,
+    Set<String> sessionIds, {
+    required bool includeMemory,
+  }) {
     if (key is! String) return true;
     if (DriftSessionStore.isDerivedSetting(key) || isLocalAssistantSetting(key)) return false;
     if (isCloudSyncLocalSetting(key)) return false;
     if (key.startsWith(_developmentSettingPrefix)) return false;
+    if (isBackupMemorySettingKey(key)) return includeMemory;
     if (key.startsWith(_folderKeyPrefix)) {
       return sessionIds.contains(key.substring(_folderKeyPrefix.length));
     }

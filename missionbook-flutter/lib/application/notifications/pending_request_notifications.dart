@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import '../../domain/entities/pending_request.dart';
 import '../../domain/notifications/notification_models.dart';
 import '../assistant/pending_request_service.dart';
+import '../assistant/proactive_device_ownership.dart';
 import 'notification_ports.dart';
 import 'proactive_notifications.dart';
 
@@ -16,6 +17,8 @@ class PendingRequestNotifier {
     this.service,
     this.port, {
     this.policy,
+    this.deviceAuthority,
+    this.proactiveContactEnabled,
     this.presentOverlay,
     this.clearOverlay,
     this.loadDelivery,
@@ -30,6 +33,8 @@ class PendingRequestNotifier {
   final PendingRequestService service;
   final PendingRequestNotificationPort port;
   final ProactiveDeliveryPolicy? policy;
+  final Future<ProactiveDeviceAuthority> Function()? deviceAuthority;
+  final bool Function()? proactiveContactEnabled;
   final Future<OverlayPresentation> Function(PendingRequestSummary)?
   presentOverlay;
   final Future<void> Function()? clearOverlay;
@@ -204,6 +209,7 @@ class PendingRequestNotifier {
       bubble.value = null;
     }
 
+    ProactiveDeviceAuthority? checkedAuthority;
     for (final item in targets) {
       if (_closed) return;
       final summary = item.header.toSummary();
@@ -226,6 +232,9 @@ class PendingRequestNotifier {
       if (interruptsQuietly && (prefs?.isQuietAt(_clock()) ?? false)) {
         continue;
       }
+      if (proactive != null && proactiveContactEnabled?.call() == false) {
+        continue;
+      }
       if (_foreground) {
         if (!_surfaceReady) return;
         if (bubble.value != null) return;
@@ -235,6 +244,14 @@ class PendingRequestNotifier {
         return;
       }
       if (_overlay != null) return;
+      if (proactive != null && deviceAuthority != null) {
+        final authority = checkedAuthority ??= await deviceAuthority!();
+        if (authority != ProactiveDeviceAuthority.primaryConfirmed ||
+            proactiveContactEnabled?.call() == false) {
+          // 同步未确认或非主设备：禁止向系统通知/悬浮窗外发主动打扰，仅保留应用内本地草案。
+          continue;
+        }
+      }
       if (proactive != null && policy != null) {
         if (await policy!.decide(
               proactive,
@@ -318,31 +335,47 @@ class PendingRequestNotifier {
       (spec) => spec.enabled && !spec.requiresUi && spec.fromNotification,
     );
     final freeText = allowed.where((spec) => spec.takesText).firstOrNull;
+    final choiceActions = allowed.where((spec) => !spec.takesText).toList();
+    final maxChoices = freeText == null ? 3 : 2;
+    // 多个选项都很重要且超过通知按钮上限时，不截断第三项诱导误选，改为提示打开完整问题。
+    final wouldTruncateChoices = choiceActions.length > maxChoices;
     final rawName = assistantName?.call().trim() ?? '';
     final name = rawName.isEmpty ? '书祺' : rawName;
+    final sensitive = _hasSensitiveBody(summary.summary);
+    final baseBody = sensitive
+        ? '有一项需要你确认的学习跟进，点击应用内查看详情'
+        : String.fromCharCodes(summary.summary.runes.take(180));
+    final body = wouldTruncateChoices
+        ? '$baseBody（共 ${choiceActions.length} 个选项，点击查看完整问题）'
+        : baseBody;
     return PendingRequestNotification(
       requestId: summary.id,
       requestVersion: summary.version,
       title: summary.source == PendingRequestSource.supervision
           ? '$name · 执行提醒'
           : '$name · 待处理',
-      body: String.fromCharCodes(summary.summary.runes.take(240)),
+      body: body,
       assistantName: name,
-      actions: [
-        for (final spec in [
-          ...allowed
-              .where((spec) => !spec.takesText)
-              .take(freeText == null ? 3 : 2),
-          ?freeText,
-        ])
-          PendingRequestNotificationAction(
-            actionId: '${summary.id}|${summary.version}|${spec.identity}',
-            label: spec.label,
-            takesText: spec.takesText,
-          ),
-      ],
+      actions: wouldTruncateChoices || sensitive
+          ? const []
+          : [
+              for (final spec in [...choiceActions, ?freeText])
+                PendingRequestNotificationAction(
+                  actionId: '${summary.id}|${summary.version}|${spec.identity}',
+                  label: spec.label,
+                  takesText: spec.takesText,
+                ),
+            ],
     );
   }
+
+  static final _sensitivePattern = RegExp(
+    r'(附件|原件|原图|照片|截图|病历|身份证|密码|token|密钥|材料内容|原文)',
+    caseSensitive: false,
+  );
+
+  static bool _hasSensitiveBody(String text) =>
+      _sensitivePattern.hasMatch(text);
 
   Future<PendingRequestActionResult?> handleResponse(
     String? payload, {

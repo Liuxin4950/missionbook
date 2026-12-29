@@ -42,6 +42,7 @@ class MissionReviewSection extends StatelessWidget {
             scope: AnalysisScope.mission,
             id: mission.id,
             initiallyExpanded: true,
+            waitingForEvidence: detail.phase == MissionPhase.evidencePending,
           ),
           if (AssistantScope.maybeOf(context) != null)
             _ProactiveMissionStatus(missionId: mission.id),

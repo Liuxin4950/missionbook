@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../../application/assistant/proactive_device_ownership.dart';
 import '../../../application/errors/user_error_message.dart';
 import '../../../application/notifications/proactive_notifications.dart';
 import '../../../application/settings/device_settings_ports.dart';
@@ -66,11 +67,13 @@ class AssistantSupervisionPage extends StatefulWidget {
     super.key,
     required this.preferences,
     this.usage,
+    this.deviceOwnership,
     this.loadApps,
   });
 
   final ProactivePreferencesStore preferences;
   final AppUsageService? usage;
+  final ProactiveDeviceOwnershipService? deviceOwnership;
   final SupervisionAppsLoader? loadApps;
 
   @override
@@ -85,7 +88,10 @@ class _AssistantSupervisionPageState extends State<AssistantSupervisionPage>
       ObservationController.instance.status;
   bool _busy = false;
   String? _error;
+  ProactiveDeviceAuthority? _deviceAuthority;
+  String? _primaryDeviceId;
   StreamSubscription<void>? _preferencesChanges;
+  StreamSubscription<void>? _ownershipChanges;
 
   @override
   void initState() {
@@ -96,6 +102,9 @@ class _AssistantSupervisionPageState extends State<AssistantSupervisionPage>
     _preferencesChanges = widget.preferences.changes.listen((_) {
       if (mounted) setState(() => _value = widget.preferences.value);
     });
+    _ownershipChanges = widget.deviceOwnership?.changes.listen((_) {
+      unawaited(_refreshDeviceOwnership());
+    });
     unawaited(_load());
   }
 
@@ -104,6 +113,7 @@ class _AssistantSupervisionPageState extends State<AssistantSupervisionPage>
     WidgetsBinding.instance.removeObserver(this);
     ObservationController.instance.removeListener(_observationChanged);
     unawaited(_preferencesChanges?.cancel());
+    unawaited(_ownershipChanges?.cancel());
     super.dispose();
   }
 
@@ -131,6 +141,44 @@ class _AssistantSupervisionPageState extends State<AssistantSupervisionPage>
       }
     }
     await ObservationController.instance.refresh();
+    await _refreshDeviceOwnership();
+  }
+
+  Future<void> _refreshDeviceOwnership() async {
+    final ownership = widget.deviceOwnership;
+    if (ownership == null) return;
+    try {
+      final authority = await ownership.evaluateAuthority();
+      final primaryId = await ownership.readPrimaryDeviceId();
+      if (!mounted) return;
+      setState(() {
+        _deviceAuthority = authority;
+        _primaryDeviceId = primaryId;
+      });
+    } catch (_) {
+      // 归属状态读取失败时保持当前展示。
+    }
+  }
+
+  Future<void> _claimPrimaryDevice() async {
+    final ownership = widget.deviceOwnership;
+    if (ownership == null || _busy) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await ownership.claimPrimaryDevice();
+      await _refreshDeviceOwnership();
+    } catch (error) {
+      if (mounted) {
+        setState(
+          () => _error = userErrorMessage(error, fallback: '指定主动跟进主设备失败'),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
 
   Future<void> _save(ProactivePreferences next) async {
@@ -344,12 +392,26 @@ class _AssistantSupervisionPageState extends State<AssistantSupervisionPage>
                       title: '提醒与免打扰',
                       children: [
                         AppSettingsRow.toggle(
+                          key: const Key('assistant-proactive-contact'),
+                          icon: Icons.campaign_outlined,
+                          title: '主动联系与跟进',
+                          help: '关闭后暂停追问和定时检查。若自动学习仍开启，Astra 会在任务验收后安静复盘',
+                          checked: _value.proactiveContactEnabled,
+                          onChanged: _busy
+                              ? null
+                              : (value) => _save(
+                                  _value.copyWith(
+                                    proactiveContactEnabled: value,
+                                  ),
+                                ),
+                        ),
+                        AppSettingsRow.toggle(
                           key: const Key('assistant-proactive-notifications'),
                           icon: Icons.notifications_active_outlined,
                           title: '通知与悬浮球',
                           help: '应用不在前台时优先使用悬浮球气泡，失败后改用系统通知',
                           checked: _value.systemNotificationsEnabled,
-                          onChanged: _busy
+                          onChanged: _busy || !_value.proactiveContactEnabled
                               ? null
                               : (value) => _save(
                                   _value.copyWith(
@@ -357,6 +419,30 @@ class _AssistantSupervisionPageState extends State<AssistantSupervisionPage>
                                   ),
                                 ),
                         ),
+                        if (widget.deviceOwnership != null)
+                          AppSettingsRow(
+                            key: const Key('assistant-proactive-primary-device'),
+                            icon: Icons.devices_outlined,
+                            title: '主动跟进主设备',
+                            help: switch (_deviceAuthority) {
+                              ProactiveDeviceAuthority.primaryConfirmed =>
+                                '本机负责目标定时检查、主动提醒与授权自动改期',
+                              ProactiveDeviceAuthority.primaryUnconfirmed =>
+                                '请开启「目标与大纲」同步并确认主设备。确认前只保留本地草案，暂停外部提醒和自动改期',
+                              ProactiveDeviceAuthority.secondaryDevice =>
+                                '当前由其他设备（${_primaryDeviceId ?? ''}）负责主动跟进；切换至本机后旧设备将失去执行权',
+                              null => '检查当前设备主动跟进归属中…',
+                            },
+                            trailing: _deviceAuthority ==
+                                    ProactiveDeviceAuthority.primaryConfirmed
+                                ? const Text('本机')
+                                : TextButton(
+                                    onPressed: _busy
+                                        ? null
+                                        : _claimPrimaryDevice,
+                                    child: const Text('设为本机'),
+                                  ),
+                          ),
                         _DropdownSetting<int>(
                           key: const Key('supervision-threshold'),
                           icon: Icons.timer_outlined,

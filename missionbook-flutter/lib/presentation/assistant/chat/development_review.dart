@@ -229,12 +229,7 @@ class _BusinessSheetState extends State<_BusinessSheet> {
   Widget build(BuildContext context) {
     final op = widget.operation;
     final targets = op.targets;
-    final memoryItems = op.memoryItems;
     final input = Map<String, Object?>.from(op.input);
-    if (op.canonicalName == 'manageMemory') {
-      input.remove('items');
-      input.remove('selectionId');
-    }
     final rows = _fields(input).toList();
     final ready =
         (op.quote == null || verified) && (!op.irreversible || delete);
@@ -243,7 +238,7 @@ class _BusinessSheetState extends State<_BusinessSheet> {
         height: MediaQuery.sizeOf(context).height * .78,
         child: ListView.builder(
           padding: const EdgeInsets.fromLTRB(18, 0, 18, 16),
-          itemCount: rows.length + targets.length + memoryItems.length + 2,
+          itemCount: rows.length + targets.length + 2,
           itemBuilder: (context, index) {
             if (index == 0) {
               return Column(
@@ -253,14 +248,14 @@ class _BusinessSheetState extends State<_BusinessSheet> {
                     'DSH · ${assistantToolLabel(op.name, op.input)}',
                     style: Theme.of(context).textTheme.titleLarge,
                   ),
-                  if (memoryItems.isEmpty && op.target != null)
-                    Text(op.target!),
+                  if (op.target != null) Text(op.target!),
                   if (targets.isNotEmpty || op.excluded > 0)
                     Text('涉及 ${targets.length} 项任务，排除 ${op.excluded} 项'),
                   if (op.irreversible)
                     Text(
-                      op.canonicalName == 'manageMemory'
-                          ? '永久删除所选记忆及版本历史'
+                      op.canonicalName == 'forgetNote' ||
+                              op.canonicalName == 'manageSkill'
+                          ? '永久忘记所选笔记或删除技能'
                           : '永久删除任务、执行记录和材料',
                       style: Theme.of(context).textTheme.bodySmall?.copyWith(
                         color: Theme.of(context).colorScheme.error,
@@ -283,19 +278,6 @@ class _BusinessSheetState extends State<_BusinessSheet> {
                 title: Text(row.mission.title),
                 subtitle: Text(
                   '${row.schedule.scheduledDate} · ${row.mission.id}',
-                ),
-              );
-            }
-            if (index <= rows.length + targets.length + memoryItems.length) {
-              final item =
-                  memoryItems[index - rows.length - targets.length - 1];
-              return ListTile(
-                contentPadding: EdgeInsets.zero,
-                title: Text('${item['itemId']} · ${item['topic'] ?? '未分类'}'),
-                subtitle: Text(
-                  '${item['layer'] ?? ''}${item['layer'] == null ? '' : ' · '}'
-                  '${item['content'] ?? ''}'
-                  '${item['contentTruncated'] == true ? '…（正文已截断）' : ''}',
                 ),
               );
             }

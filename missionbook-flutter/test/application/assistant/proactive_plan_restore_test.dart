@@ -7,6 +7,7 @@ import 'package:mission_book/application/assistant/assistant_controller.dart';
 import 'package:mission_book/application/assistant/assistant_ports.dart';
 import 'package:mission_book/application/goals/goal_service.dart';
 import 'package:mission_book/application/missions/mission_service.dart';
+import 'package:mission_book/data/analysis/drift_analysis_store.dart';
 import 'package:mission_book/data/assistant/drift_proactive_inbox_store.dart';
 import 'package:mission_book/data/assistant/drift_session_store.dart';
 import 'package:mission_book/data/assistant/drift_unified_reader.dart';
@@ -92,16 +93,26 @@ void main() {
     String goalId,
     String draftPlanJson,
   ) async {
+    final analysisStore = DriftAnalysisStore(db, clock: () => now);
+    final work = await analysisStore.claim();
+    expect(work, isNotNull);
+    await analysisStore.publish(work!, '已完成任务复盘', const [], 100);
     final draft = ProactiveInboxDraft(
       id: '$missionId:1:plan',
       kind: ProactiveInboxKind.plan,
       missionId: missionId,
       goalId: goalId,
-      analysisVersion: 1,
+      analysisVersion: work.version,
       dedupeKey: '$missionId:1',
       question: '这次执行已完成，是否按复盘规划下一段 7 天安排？',
       quickRepliesJson: jsonEncode(['先看复盘']),
       draftPlanJson: draftPlanJson,
+      contextJson: jsonEncode({
+        'reviewType': 'goal_review',
+        'goalId': goalId,
+        'latestMissionId': missionId,
+        'boundAnalysisVersions': {missionId: work.version},
+      }),
     );
     await inbox.upsert(draft, now: nowMs);
     final claimed = await inbox.claimNext(now: nowMs);

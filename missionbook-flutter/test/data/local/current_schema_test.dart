@@ -47,27 +47,61 @@ void main() {
 
     tearDown(() async => database.close());
 
-test('当前版本新装二十六表与索引符合当前定义', () async {
+test('当前全新 1.0 基线二十二表与索引符合定义', () async {
       expect(await _version(database), database.schemaVersion);
-      expect(database.schemaVersion, 21);
-      expect(database.allTables, hasLength(26));
+      expect(database.schemaVersion, 1);
+      expect(database.allTables, hasLength(22));
+      final analysisColumns = await database
+          .customSelect('PRAGMA table_info(analysis_versions)')
+          .get();
       expect(
-        await database
-            .customSelect(
-              "SELECT name FROM sqlite_master WHERE type='index' AND name='memory_items_tombstone'",
-            )
-            .get(),
-        hasLength(1),
+        analysisColumns.map((row) => row.read<String>('name')),
+        contains('structured_json'),
       );
-      // v21 新装必须与升级路径一致：主动提示表、四个索引与状态约束同时就位。
+      final inboxColumns = await database
+          .customSelect('PRAGMA table_info(proactive_inbox)')
+          .get();
       expect(
-        await database
-            .customSelect(
-              "SELECT name FROM sqlite_master WHERE type='table' AND name='proactive_inbox'",
-            )
-            .get(),
-        hasLength(1),
+        inboxColumns.map((row) => row.read<String>('name')),
+        contains('context_json'),
       );
+      for (final table in const [
+        'assistant_notes',
+        'assistant_skills',
+        'assistant_skill_applications',
+        'proactive_inbox',
+      ]) {
+        expect(
+          await database
+              .customSelect(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name=?",
+                variables: [Variable.withString(table)],
+              )
+              .get(),
+          hasLength(1),
+          reason: '表 $table 必须存在',
+        );
+      }
+      for (final removed in const [
+        'memory_items',
+        'memory_topics',
+        'memory_topic_aliases',
+        'memory_versions',
+        'memory_episodes',
+        'memory_procedures',
+        'memory_usage',
+      ]) {
+        expect(
+          await database
+              .customSelect(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name=?",
+                variables: [Variable.withString(removed)],
+              )
+              .get(),
+          isEmpty,
+          reason: '旧表 $removed 必须彻底删除',
+        );
+      }
       final inboxIndexes = await database
           .customSelect(
             "SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='proactive_inbox' AND sql IS NOT NULL",
@@ -78,6 +112,25 @@ test('当前版本新装二十六表与索引符合当前定义', () async {
         proactiveInboxObjectNames,
       );
       await _insertInbox(database, 'inbox-ok', 'review', 'pending');
+      await _insertInbox(
+        database,
+        'inbox-check-in',
+        'check_in',
+        'pending',
+        missionId: null,
+        goalId: 'goal-1',
+      );
+      await expectLater(
+        _insertInbox(
+          database,
+          'inbox-no-owner',
+          'check_in',
+          'pending',
+          missionId: null,
+          goalId: null,
+        ),
+        throwsA(isA<SqliteException>()),
+      );
       await expectLater(
         _insertInbox(database, 'inbox-bad-kind', 'unknown', 'pending'),
         throwsA(isA<SqliteException>()),
@@ -257,12 +310,14 @@ Future<void> _insertInbox(
   String id,
   String kind,
   String status, {
+  String? missionId = 'mission-a',
+  String? goalId,
   String? dedupeKey,
 }) async {
   await database.customStatement(
-    'INSERT INTO proactive_inbox(id,kind,mission_id,analysis_version,dedupe_key,'
-    'status,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)',
-    [id, kind, 'mission-a', 1, dedupeKey ?? id, status, _time, _time],
+    'INSERT INTO proactive_inbox(id,kind,mission_id,goal_id,analysis_version,dedupe_key,'
+    'status,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?)',
+    [id, kind, missionId, goalId, 1, dedupeKey ?? id, status, _time, _time],
   );
 }
 

@@ -48,11 +48,16 @@ void main() {
       clock: () => now,
     );
     goals = goalServiceForTest(DriftGoalRepository(database));
-    records = RecordService(DriftRecordRepository(database), missions);
+    records = RecordService(
+      DriftRecordRepository(database, clock: () => now),
+      missions,
+    );
     analysis = AnalysisService(
       store: DriftAnalysisStore(database),
       mainBusy: () => false,
-      model: (prompt, {imageKey, mime, json = false}) async => '根据执行报告生成的任务评价',
+      model: (prompt, {imageKey, mime, json = false}) async => json
+          ? '{"summary":"根据执行报告生成的任务评价","evidenceStatus":"self_report_accepted","criteriaChecks":[],"missingInfo":[],"refIds":["report"]}'
+          : '根据执行报告生成的任务评价',
     );
     final local = tz.TZDateTime.from(now, tz.getLocation('Asia/Shanghai'));
     date =
@@ -273,7 +278,24 @@ void main() {
       );
       expect(panel, findsOneWidget);
       expect(tester.widget<AnalysisPanel>(panel).id, missionId);
-      expect(find.text('自动总结 · 已排队'), findsOneWidget);
+      if (needsEvidence) {
+        expect(find.text('等待材料 · 提交后自动验收'), findsOneWidget);
+        await analysis.drain();
+        await tester.pumpAndSettle();
+        expect(find.text('根据执行报告生成的任务评价'), findsNothing);
+        await records.save(
+          const RecordDraft(
+            id: 'required-material-1',
+            type: ContentType.text,
+            source: ContentSource.user,
+            content: '练习结果已完成提交',
+          ),
+          missionId: missionId,
+        );
+        await tester.pumpAndSettle();
+      } else {
+        expect(find.text('自动总结 · 已排队'), findsOneWidget);
+      }
 
       try {
         await analysis.drain();

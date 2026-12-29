@@ -477,6 +477,21 @@ class PlanningExecutionOrchestrator extends ChangeNotifier {
     }
   }
 
+  /// 查询已持久化的开发任务归属与工作区信息（供首次执行与返工共用目录授权核对）。
+  Future<({String planningSessionId, String workingDirectory, bool isIsolated})?>
+  inspectTask(String taskId) async {
+    final trimmed = taskId.trim();
+    if (trimmed.isEmpty) return null;
+    await _ensureTasksLoaded();
+    final record = _tasks[trimmed];
+    if (record == null) return null;
+    return (
+      planningSessionId: record.planningSessionId,
+      workingDirectory: record.workspace.workingDirectory,
+      isIsolated: record.workspace.isIsolated,
+    );
+  }
+
   /// 在同一任务工作区与独立 DSH 会话中要求返工修复验收发现的问题。
   Future<Map<String, Object?>> reworkTask({
     required String planningSessionId,
@@ -485,6 +500,7 @@ class PlanningExecutionOrchestrator extends ChangeNotifier {
     required CancellationToken cancellation,
     List<String> expectedDeliverables = const [],
     int timeoutMinutes = 20,
+    bool Function(String projectPath)? isExternalProjectAuthorized,
   }) async {
     if (_activeTask != null) {
       throw const ToolRejected('already_running', '已有开发委托任务正在执行，请等待完成或先取消。');
@@ -493,6 +509,21 @@ class PlanningExecutionOrchestrator extends ChangeNotifier {
     final record = _tasks[taskId];
     if (record == null) {
       throw ToolRejected('task_not_found', '找不到任务编号 $taskId，请重新发起执行。');
+    }
+    if (record.planningSessionId.isNotEmpty &&
+        record.planningSessionId != planningSessionId) {
+      throw const ToolRejected(
+        'session_mismatch',
+        '该开发任务属于其他规划会话，不能跨会话返工。',
+      );
+    }
+    if (!record.workspace.isIsolated &&
+        isExternalProjectAuthorized != null &&
+        !isExternalProjectAuthorized(record.workspace.workingDirectory)) {
+      throw const ToolRejected(
+        'external_project_unauthorized',
+        '该返工任务指向的外部项目目录尚未在当前会话获得授权，请确认授权后再执行。',
+      );
     }
     final token = CancellationToken();
     _activeToken = token;

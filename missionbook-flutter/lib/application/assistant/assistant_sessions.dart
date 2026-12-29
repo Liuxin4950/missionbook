@@ -353,6 +353,7 @@ class _AssistantSessions {
     _controller._unsentDrafts.remove(id);
     _controller._armedGoalSessions.remove(id);
     _controller._planningGoals.remove(id);
+    _controller._authorizedProjectDirs.remove(id);
     _controller._messageQueue.clearSession(id);
     unawaited(_controller._planningGoalStore.delete(id).catchError((Object _) {}));
     final schedules = _controller._planningSchedules;
@@ -1118,6 +1119,15 @@ class _AssistantSessions {
   String? _memoryRevision;
   static const _memoryTools = {
     'memory',
+    'skill',
+    'getNotes',
+    'writeNote',
+    'forgetNote',
+    'listSkills',
+    'loadSkill',
+    'saveSkill',
+    'manageSkill',
+    'evaluateSkillOutcome',
     'getMemory',
     'saveMemory',
     'manageMemory',
@@ -1128,46 +1138,43 @@ class _AssistantSessions {
     String? topic,
     bool recordUsage = false,
   }) async {
-    final assembler = _controller._memoryAssembler;
-    if (assembler != null) {
+    final knowledge = _controller._knowledge;
+    if (knowledge != null) {
       var memoryText = '';
       String? revision;
-      String? queryRevision;
       _memoryWarning = null;
       _summaryRequestRunning = false;
       List<Map<String, Object?>> injected = const [];
       try {
-        final loaded = await assembler.assemble(
+        final loaded = await knowledge.assembleContext(
           goalId: _referenceGoalId,
           topic: topic,
+          includeSkillCatalog: true,
+          includeSkillBodies: false,
         );
         injected = loaded.injected;
         revision = loaded.revision;
-        if (revision != null && _controller.toolFactory.hasContextTools) {
-          queryRevision =
-              '$revision:${await assembler.memory.selectionRevision()}';
-        }
         _memoryWarning = loaded.warning;
         if (!loaded.isEmpty) {
           memoryText =
-              '当前有效记忆（stable=核心身份与稳定偏好；goal=当前引用目标及任务 brief；'
-              'topic=本轮相关事实；unverified=观察或未确认，均不作事实；'
-              '用户更正优先）：${loaded.text}';
+              '当前有效笔记与独立技能目录（personalNotes=跨目标个人笔记；goalNotes=当前引用目标笔记；'
+              'unreadNotes=因预算未展开的标题，可按需用 memory(get, title=…) 读取；'
+              'skillCatalog=可用独立技能目录，按需用 skill(get, name=…) 读正文；用户明确声明优先于 AI 观察）：'
+              '${loaded.text}';
         }
       } catch (_) {
         revision = null;
         injected = const [];
-        debugPrint('记忆上下文读取失败，已跳过本轮记忆');
-        _memoryWarning = MemoryContextAssembler.readWarning;
+        debugPrint('个人笔记与技能上下文读取失败，已跳过本轮注入');
+        _memoryWarning = AssistantKnowledgeService.readWarning;
       }
-      if (_controller.toolFactory.hasContextTools &&
-          (queryRevision == null || queryRevision != _memoryRevision)) {
+      if (revision == null || revision != _memoryRevision) {
         await session.invalidateToolResults(
           toolNames: _memoryTools,
           persist: false,
         );
       }
-      _memoryRevision = queryRevision;
+      _memoryRevision = revision;
       _lastMemoryInjection = const [];
       await session.replaceContext(
         source: 'mission_book_memory',
@@ -1178,11 +1185,6 @@ class _AssistantSessions {
         return;
       }
       _lastMemoryInjection = injected;
-      if (recordUsage) {
-        _controller._memoryUsage?.record([
-          for (final item in injected) item['id'] as String,
-        ], injected: true);
-      }
     }
   }
 

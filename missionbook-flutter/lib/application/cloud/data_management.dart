@@ -23,8 +23,8 @@ enum DataCategory {
   sessions('助手会话', '规划会话、消息和会话文件夹，不含 DSH 会话'),
   tasks('任务与执行', '任务、排期、执行事件、报告和材料快照'),
   records('独立记录', '记录和附件，任务中已提交的材料副本会保留'),
-  goals('目标与节点', '目标、节点和导入回执。保留的任务、记录和记忆将解除关联'),
-  memory('助手记忆', '记忆、主题和历史版本'),
+  goals('目标与节点', '目标、节点、导入回执及目标专属笔记与技能。保留的任务、记录与个人记忆将解除关联'),
+  memory('笔记与技能', '个人与目标 Markdown 笔记、独立技能及实测记录'),
   analysis('分析与总结', '已经生成的分析结果'),
   receipts('操作回执', '操作去重记录，删除后重复操作可能再次生效'),
   settings('业务设置', '随业务数据同步的偏好，不含账号和模型密钥'),
@@ -102,8 +102,8 @@ DataCategory _category(
     SyncAggregateKind.goal => DataCategory.goals,
     SyncAggregateKind.record => DataCategory.records,
     SyncAggregateKind.session => DataCategory.sessions,
-    SyncAggregateKind.memoryItem ||
-    SyncAggregateKind.memoryTopic => DataCategory.memory,
+    SyncAggregateKind.assistantNote ||
+    SyncAggregateKind.assistantSkill => DataCategory.memory,
     SyncAggregateKind.analysis => DataCategory.analysis,
     SyncAggregateKind.receipt =>
       row['kind'] == 'missionExecutionArchive'
@@ -149,13 +149,23 @@ Map<DataCategory, CategoryUsage> _measure((SyncCatalog, SyncSnapshot) input) {
     (DataCategory.tasks, 'missions'),
     (DataCategory.sessions, 'assistant_sessions'),
     (DataCategory.goals, 'goals'),
-    (DataCategory.memory, 'memory_items'),
   ]) {
     final count = snapshot.tables[table]?.length ?? 0;
     if (count > 0) counts[section] = count;
   }
+  final memoryCount =
+      (snapshot.tables['assistant_notes']
+              ?.where((r) => r['forgotten'] != 1)
+              .length ??
+          0) +
+      (snapshot.tables['assistant_skills']
+              ?.where((r) => r['status'] != 'deleted')
+              .length ??
+          0);
+  if (memoryCount > 0) counts[DataCategory.memory] = memoryCount;
   return {
-    for (final key in sizes.keys) key: (count: counts[key]!, bytes: sizes[key]!),
+    for (final key in sizes.keys)
+      key: (count: counts[key]!, bytes: sizes[key]!),
   };
 }
 
@@ -167,10 +177,25 @@ SyncSnapshot cleanedSnapshot(
   String deviceId,
 ) {
   final tables = <String, List<Map<String, Object?>>>{};
+  final removedSkills = {
+    if (categories.contains(DataCategory.goals))
+      for (final skill in original.tables['assistant_skills'] ?? const [])
+        if (skill['goal_id'] != null) skill['id'],
+  };
   for (final entry in original.tables.entries) {
     final kept = tables[entry.key] = [];
     for (final row in entry.value) {
       if (categories.contains(_category(catalog, entry.key, row))) continue;
+      // 目标专属内容随所属目标移除，其他目标和个人技能保持原作用域。
+      if (categories.contains(DataCategory.goals) &&
+          (entry.key == 'assistant_notes' || entry.key == 'assistant_skills') &&
+          row['goal_id'] != null) {
+        continue;
+      }
+      if (entry.key == 'assistant_skill_applications' &&
+          removedSkills.contains(row['skill_id'])) {
+        continue;
+      }
       kept.add({
         ...row,
         if (categories.contains(DataCategory.goals)) ...{
@@ -180,6 +205,9 @@ SyncSnapshot cleanedSnapshot(
         },
         if (categories.contains(DataCategory.tasks) &&
             entry.key == 'assistant_sessions')
+          'mission_id': null,
+        if (categories.contains(DataCategory.tasks) &&
+            entry.key == 'assistant_skill_applications')
           'mission_id': null,
       });
     }
@@ -395,10 +423,7 @@ class DataManagementService {
     );
   }
 
-  Future<void> delete(
-    StorageReport report,
-    Set<DataCategory> selection,
-  ) async {
+  Future<void> delete(StorageReport report, Set<DataCategory> selection) async {
     final selected = Set<DataCategory>.unmodifiable(selection);
     if (_deleting ||
         selected.isEmpty ||
@@ -461,12 +486,8 @@ class DataManagementService {
     if (localReport == null || cloudReport == null || service == null) {
       throw const SnapshotSyncException('请重新检查要删除的数据。');
     }
-    final cloudSelected = selected.intersection(
-      cloudReport.usage.keys.toSet(),
-    );
-    final localSelected = selected.intersection(
-      localReport.usage.keys.toSet(),
-    );
+    final cloudSelected = selected.intersection(cloudReport.usage.keys.toSet());
+    final localSelected = selected.intersection(localReport.usage.keys.toSet());
     if (cloudSelected.isEmpty && localSelected.isEmpty) {
       throw const SnapshotSyncException('所选数据已为空，无需清理。');
     }

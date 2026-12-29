@@ -84,6 +84,10 @@ class DatabaseBackupRestorer implements BackupRestorer {
     if (!preview.replaceable.containsAll(targets)) {
       throw StateError('所选分区不可替换，请重新校验备份');
     }
+    final blockingReason = preview.selectionBlockingReason(targets);
+    if (blockingReason != null) {
+      throw StateError(blockingReason);
+    }
     pending.used = true;
     return attachments.synchronized(() async {
       final written = <String>[];
@@ -107,6 +111,7 @@ class DatabaseBackupRestorer implements BackupRestorer {
           remap[key] = newKey;
         }
         final rows = _remapRows(prepared, targets, remap);
+        late _Rows appliedRows;
         await database.transaction(() async {
           // 先写一次空更新，确保后续指纹比对与替换在同一写事务内。
           await database.customStatement(
@@ -116,10 +121,17 @@ class DatabaseBackupRestorer implements BackupRestorer {
               pending.prepared.fingerprint) {
             throw StateError('校验后当前数据已变化，本次未恢复，请重新校验备份');
           }
-          await replaceBackupRows(
-            database,
+          final effectiveRows = await _applyMemoryGoalBoundary(
             rows,
             business: targets.contains(BackupSection.business),
+            memory: targets.contains(BackupSection.memory),
+          );
+          appliedRows = effectiveRows;
+          await replaceBackupRows(
+            database,
+            effectiveRows,
+            business: targets.contains(BackupSection.business),
+            memory: targets.contains(BackupSection.memory),
             assistant: targets.contains(BackupSection.assistant),
           );
         });
@@ -140,7 +152,8 @@ class DatabaseBackupRestorer implements BackupRestorer {
           );
         }
         return BackupRestoreResult({
-          for (final entry in rows.entries) entry.key: entry.value.length,
+          for (final entry in appliedRows.entries)
+            entry.key: entry.value.length,
         }, written.length);
       } finally {
         if (committed && identical(_pending, pending)) _pending = null;
@@ -159,6 +172,71 @@ class DatabaseBackupRestorer implements BackupRestorer {
     });
   }
 
+  /// 保护选择性恢复时的目标关联：
+  /// - 仅恢复业务、保留本机记忆时，禁止静默删除或改写依赖缺失目标的本机记忆；
+  /// - 仅恢复记忆、保留本机业务时，仅跳过所属目标不在本机的目标级条目（绝不转为个人记忆）。
+  Future<_Rows> _applyMemoryGoalBoundary(
+    _Rows rows, {
+    required bool business,
+    required bool memory,
+  }) async {
+    if (business && !memory) {
+      final backupGoalIds = {
+        for (final row in rows['goals'] ?? const <Map<String, Object?>>[])
+          if (row['id'] is String) row['id'] as String,
+      };
+      for (final table in backupMemoryTableNames) {
+        final localRefs = await database
+            .customSelect(
+              'SELECT DISTINCT goal_id FROM "$table" WHERE goal_id IS NOT NULL',
+            )
+            .get();
+        for (final row in localRefs) {
+          if (!backupGoalIds.contains(row.read<String>('goal_id'))) {
+            throw StateError(
+              '本机保留的「笔记与技能」包含此备份中不存在的目标关联。'
+              '为保护已有记忆，未执行静默删除；请同时勾选「笔记与技能」或先手动处理后再试。',
+            );
+          }
+        }
+      }
+      return rows;
+    }
+    if (!memory || business) return rows;
+    final liveGoalRows = await database.customSelect('SELECT id FROM goals').get();
+    final liveGoalIds = {
+      for (final row in liveGoalRows) row.read<String>('id'),
+    };
+    final filtered = Map<String, List<Map<String, Object?>>>.of(rows);
+    if (filtered.containsKey('assistant_notes')) {
+      filtered['assistant_notes'] = [
+        for (final row in filtered['assistant_notes']!)
+          if (row['goal_id'] == null || liveGoalIds.contains(row['goal_id']))
+            row,
+      ];
+    }
+    final keptSkillIds = <Object?>{};
+    if (filtered.containsKey('assistant_skills')) {
+      filtered['assistant_skills'] = [
+        for (final row in filtered['assistant_skills']!)
+          if (row['goal_id'] == null || liveGoalIds.contains(row['goal_id']))
+            row,
+      ];
+      for (final row in filtered['assistant_skills']!) {
+        keptSkillIds.add(row['id']);
+      }
+    }
+    if (filtered.containsKey('assistant_skill_applications')) {
+      filtered['assistant_skill_applications'] = [
+        for (final row in filtered['assistant_skill_applications']!)
+          if (keptSkillIds.contains(row['skill_id']) &&
+              (row['goal_id'] == null || liveGoalIds.contains(row['goal_id'])))
+            row,
+      ];
+    }
+    return filtered;
+  }
+
   /// 只复制需要替换字段的行。校验快照保持不变，失败重试重新分配新键。
   _Rows _remapRows(
     PreparedBackup prepared,
@@ -166,9 +244,13 @@ class DatabaseBackupRestorer implements BackupRestorer {
     Map<String, String> remap,
   ) {
     final business = targets.contains(BackupSection.business);
+    final memory = targets.contains(BackupSection.memory);
     final assistant = targets.contains(BackupSection.assistant);
-    bool selected(String name) =>
-        _assistantTableNames.contains(name) ? assistant : business;
+    bool selected(String name) => _assistantTableNames.contains(name)
+        ? assistant
+        : backupMemoryTableNames.contains(name)
+        ? memory
+        : business;
 
     Map<String, Object?> rewrite(String table, Map<String, Object?> row) {
       if (table == 'assistant_sessions') {
@@ -209,6 +291,8 @@ class DatabaseBackupRestorer implements BackupRestorer {
             for (final row in entry.value)
               if (_isFolderKey(row['key'])
                   ? assistant
+                  : isBackupMemorySettingKey(row['key'])
+                  ? memory
                   : business && !_isAssistantKey(row['key']))
                 row,
           ]

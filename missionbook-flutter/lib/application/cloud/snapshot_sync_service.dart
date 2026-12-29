@@ -163,7 +163,62 @@ class SnapshotSyncService extends ChangeNotifier {
   void updateCachedRemoteHead(RemoteSyncHead? head) {
     _lastRemoteHead = head;
     _lastRemoteHeadAccountId = head == null ? null : _accountId;
+    _confirmedSettings = null;
     _notify();
+  }
+
+  /// 主动外发等不可撤回的动作需要核对当前账号的已提交设置。
+  /// 只缓存目标域设置和版本；每次授权都向服务端核实该版本仍是最新版本。
+  ({String account, int version, Map<String, Object?> settings})?
+  _confirmedSettings;
+
+  void _rememberSettings(String account, StoredDomainBaseline? base) {
+    _confirmedSettings = base == null
+        ? null
+        : (
+            account: account,
+            version: base.version,
+            settings: {
+              for (final row
+                  in base.snapshot.tables['app_settings'] ?? const [])
+                row['key'] as String: row['value'],
+            },
+          );
+  }
+
+  Future<bool> confirmsSetting(String key, String value) async {
+    final account = _accountId;
+    const domain = SyncScopeCategory.goals;
+    bool ready() =>
+        !_closed &&
+        _initialized &&
+        !_busy &&
+        !_updatingPreferences &&
+        _accountId == account &&
+        _preferences.scope.contains(domain) &&
+        !hasPendingConflicts &&
+        _lastError == null;
+    if (account == null || !ready()) return false;
+    try {
+      final binding = await store.readBinding();
+      if (binding == null ||
+          binding.account != account ||
+          binding.server != serverUrl) {
+        return false;
+      }
+      if (_confirmedSettings?.account != account) {
+        _rememberSettings(account, (await store.readDomainBaselines())[domain]);
+      }
+      final base = _confirmedSettings;
+      if (base == null || base.settings[key] != value || !ready()) return false;
+      final head = await _remoteCall(remote.headDomains);
+      return ready() &&
+          base == _confirmedSettings &&
+          head.domains[domain]?.version == base.version;
+    } catch (_) {
+      // 断网或基线不可读时只允许本地草案，不能回退到上次缓存的云端状态。
+      return false;
+    }
   }
 
   /// 轻量刷新云端各域版本与占用摘要，不下载任何分域快照字节。
@@ -201,12 +256,14 @@ class SnapshotSyncService extends ChangeNotifier {
         throw const SnapshotSyncException('当前设备不支持保存同步设置');
       }
       _preferences = value;
+      _confirmedSettings = null;
       final scopeChanged = previous.scope != value.scope;
       if (scopeChanged) {
         // 取消勾选某类数据时立即清除该域本地基线：后续重新勾选将走无基线安全并集合并，
         // 避免把未跟踪期间的本地删除误传到云端，也不在本地留存不需要的域数据。
-        for (final removed
-            in previous.scope.categories.difference(value.scope.categories)) {
+        for (final removed in previous.scope.categories.difference(
+          value.scope.categories,
+        )) {
           await store.clearDomainBaseline(removed);
         }
         _pendingConflictAttempt = null;
@@ -399,11 +456,11 @@ class SnapshotSyncService extends ChangeNotifier {
     }
     final localCaptured = await store.captureLocalSnapshot();
     final localSnapshot = localCaptured.snapshot;
-    for (final domain in scope.categories) {
-      final head = remoteHead.domains[domain];
-      if (head != null &&
-          (head.schemaVersion != localSnapshot.schemaVersion ||
-              head.schemaFingerprint != localSnapshot.schemaFingerprint)) {
+    // 全账号跨版本隔离：只要云端任意域存在不同结构版本或指纹，一律在写入/下载前明确拒绝，
+    // 禁止空库或部分域勾选绕过版本门禁污染旧云端基线。
+    for (final head in remoteHead.domains.values) {
+      if (head.schemaVersion != localSnapshot.schemaVersion ||
+          head.schemaFingerprint != localSnapshot.schemaFingerprint) {
         throw const SnapshotSyncSchemaMismatchException(
           '两台设备应用版本不一致，请先把两台设备升级到同一版本',
         );
@@ -446,7 +503,8 @@ class SnapshotSyncService extends ChangeNotifier {
         baseDomainDatasets[domain] = baseDataset;
       } else {
         final bytes = await _remoteCall(
-          (token) => remote.downloadDomainSnapshot(token, domain, rHead.version),
+          (token) =>
+              remote.downloadDomainSnapshot(token, domain, rHead.version),
         );
         if (bytes.length != rHead.size || sha256Hex(bytes) != rHead.sha256) {
           throw SnapshotSyncException('下载的云端「${domain.label}」快照校验不一致');
@@ -679,6 +737,12 @@ class SnapshotSyncService extends ChangeNotifier {
       final scope = _preferences.scope;
       _lastLocalDigest = await store.localContentDigest(scope: scope);
       final baselines = await store.readDomainBaselines();
+      final account = _accountId;
+      if (account != null) {
+        _rememberSettings(account, baselines[SyncScopeCategory.goals]);
+      } else {
+        _confirmedSettings = null;
+      }
       final hasChangesAfterCapture =
           scope.isNotEmpty &&
           await store.hasLocalDomainChanges(baselines, scope: scope);
@@ -879,7 +943,8 @@ class SnapshotSyncService extends ChangeNotifier {
           appliedLocal = true;
         }
         var uploaded = false;
-        var committedPayloads = const <SyncScopeCategory, DomainCommitPayload>{};
+        var committedPayloads =
+            const <SyncScopeCategory, DomainCommitPayload>{};
         var committedHeads = const <SyncScopeCategory, RemoteDomainHead>{};
         if (needsUpload) {
           final prepared = await _prepareCommitPayloads(
@@ -989,7 +1054,9 @@ class SnapshotSyncService extends ChangeNotifier {
     return const SyncConflictView(groups: [], autoMergedCount: 0);
   }
 
-  Future<({String commitId, Map<SyncScopeCategory, DomainCommitPayload> payloads})>
+  Future<
+    ({String commitId, Map<SyncScopeCategory, DomainCommitPayload> payloads})
+  >
   _prepareCommitPayloads({
     required Map<SyncScopeCategory, SyncSnapshot> dirtySnapshots,
     required RemoteSyncHead remoteHead,
@@ -1240,6 +1307,7 @@ class SnapshotSyncService extends ChangeNotifier {
       _pendingConflictAttempt = null;
       _conflictCount = 0;
       _lastError = null;
+      _confirmedSettings = null;
       await store.writePendingConflictCount(0);
       _scheduleReload('已还原同步前快照');
     } catch (error) {
@@ -1268,6 +1336,7 @@ class SnapshotSyncService extends ChangeNotifier {
     _lastRemoteHeadAccountId = null;
     _conflictCount = 0;
     _lastSuccessAt = null;
+    _confirmedSettings = null;
     _lastError = null;
     _lastLocalDigest = null;
     _notify();
@@ -1460,6 +1529,7 @@ class SnapshotSyncService extends ChangeNotifier {
 
   Future<void> close() async {
     _closed = true;
+    _confirmedSettings = null;
     _quietUploadPending = false;
     _stopPolling();
     _quietTimer?.cancel();

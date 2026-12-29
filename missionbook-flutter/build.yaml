@@ -1,0 +1,7 @@
+targets:
+  $default:
+    builders:
+      drift_dev:
+        options:
+          # 仓库使用 Drift 查询与 SQL，无需生成额外的 Manager API。
+          generate_manager: false

@@ -34,13 +34,9 @@ part 'app_database.g.dart';
     UserExecutionReports,
     AnalysisJobs,
     AnalysisVersions,
-    MemoryItems,
-    MemoryTopics,
-    MemoryTopicAliases,
-    MemoryVersions,
-    MemoryEpisodes,
-    MemoryProcedures,
-    MemoryUsage,
+    AssistantNotes,
+    AssistantSkills,
+    AssistantSkillApplications,
     AppSettings,
     SearchUsage,
     ProactiveInbox,
@@ -54,7 +50,7 @@ class AppDatabase extends _$AppDatabase {
         // 没有传入测试连接时，让 Drift 根据当前平台选择下面的连接配置。
         executor ??
             driftDatabase(
-              name: 'mission_book',
+              name: 'mission_book_v1',
               // 浏览器由 Worker 运行 SQLite；这两个相对地址来自 web/ 中的配套资源。
               // 原生平台会忽略 web 配置，继续使用下面的应用支持目录。
               web: DriftWebOptions(
@@ -76,12 +72,12 @@ class AppDatabase extends _$AppDatabase {
             ),
       );
 
-  // 1.0 数据基线：任务材料保存快照，来源记录独立维护，主动提示队列内建。
+  // 1.0 全新数据基座：分段 Markdown 笔记 + 独立技能 + 结构化验收 + 目标级主动待办。
   @override
-  int get schemaVersion => 21;
+  int get schemaVersion => 1;
 
-  /// v21 是 1.0 的初始数据基座，新库直接按当前结构建立，不再保留历史迁移。
-  static const int initialSchemaVersion = 21;
+  /// 1.0 是全新初始数据基座，不迁移旧版本库，旧工作区文件保持原状不删除。
+  static const int initialSchemaVersion = 1;
 
   @override
   Future<T> transaction<T>(
@@ -109,15 +105,10 @@ class AppDatabase extends _$AppDatabase {
       await migrator.createAll();
       await installAnalysisTriggers(this);
     },
-    // v21 是 1.0 初始数据基座：低于它的旧库没有可保留的业务语义，
-    // 明确拒绝并保留原文件，避免静默删表重建丢数据。
+    // 1.0 为全新数据结构基座：明确拒绝旧结构升级并保留原文件，绝不静默删表或覆盖。
     onUpgrade: (migrator, from, to) async {
-      // 只接受版本确实相同的空迁移；未来 schemaVersion 提升时必须走显式迁移，不能静默跳过。
       if (from == to) return;
-      if (from < 21) {
-        throw StateError('不支持从 v$from 升级：v21 是 1.0 初始数据基座，请备份后重新安装');
-      }
-      throw StateError('缺少 v$from → v$to 的数据库迁移');
+      throw StateError('不支持从 v$from 升级到 v$to：当前 1.0 为全新数据结构，不迁入旧版本数据');
     },
     // 普通查询之前，设置此连接的写锁等待和外键检查。
     beforeOpen: (details) async {

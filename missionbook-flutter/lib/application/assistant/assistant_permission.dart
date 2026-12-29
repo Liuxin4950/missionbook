@@ -37,6 +37,57 @@ const _knownWriteTools = <String>{
   'deletePlanningSchedule',
 };
 
+/// 将外部项目目录路径规范化用于授权范围比对；拒绝相对路径、盘符/文件系统根目录和含 `..` 的路径。
+String? normalizeAuthorizedProjectPath(String raw) {
+  final trimmed = raw.trim();
+  if (trimmed.isEmpty) return null;
+  final slash = trimmed.replaceAll('\\', '/');
+  final isUnc = slash.startsWith('//');
+  final isWindowsDrive = RegExp(r'^[A-Za-z]:/').hasMatch(slash);
+  final isPosixAbs = !isUnc && slash.startsWith('/');
+  if (!isUnc && !isWindowsDrive && !isPosixAbs) return null;
+
+  final body = isUnc
+      ? slash.substring(2)
+      : isWindowsDrive
+      ? slash.substring(3)
+      : slash.substring(1);
+  final segments = <String>[];
+  for (final part in body.split('/')) {
+    if (part.isEmpty || part == '.') continue;
+    if (part == '..') return null;
+    segments.add(part);
+  }
+  if (isUnc) {
+    if (segments.length < 2) return null;
+    return '//${segments.map((s) => s.toLowerCase()).join('/')}';
+  }
+  if (isWindowsDrive) {
+    if (segments.isEmpty) return null;
+    final drive = slash.substring(0, 2).toLowerCase();
+    return '$drive/${segments.map((s) => s.toLowerCase()).join('/')}';
+  }
+  if (segments.isEmpty) return null;
+  return '/${segments.join('/')}';
+}
+
+/// 核对目标外部目录是否位于用户已明确授权的目录范围内（严格按路径段边界匹配）。
+bool isAuthorizedExternalProjectPath(
+  String rawPath,
+  Iterable<String> authorizedDirs,
+) {
+  final target = normalizeAuthorizedProjectPath(rawPath);
+  if (target == null) return false;
+  for (final dir in authorizedDirs) {
+    final allowed = normalizeAuthorizedProjectPath(dir);
+    if (allowed == null) continue;
+    if (target == allowed || target.startsWith('$allowed/')) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /// 按权限模式、规划意图与入口统一决定工具是否可以自动执行、需要确认或拒绝。
 ///
 /// 该函数是纯决策：不修改任何状态、不抛异常。业务有效性仍由控制器与工具层负责。
@@ -49,6 +100,8 @@ AssistantPermissionDecision decideAssistantToolPermission({
   required AssistantPlanningAuthorization? planningAuthorization,
   required AssistantToolEntryPoint entryPoint,
   String? userMessageText,
+  Iterable<String> authorizedProjectDirs = const [],
+  String? externalProjectPath,
   DateTime? now,
 }) {
   final resolved = tryResolveToolCall(toolName, input);
@@ -68,20 +121,27 @@ AssistantPermissionDecision decideAssistantToolPermission({
       );
     }
   }
-  if (canonicalName == 'runDevTask') {
-    final projectPath = canonicalInput['projectPath'];
+  if (canonicalName == 'runDevTask' || canonicalName == 'reworkDevTask') {
+    final projectPath = externalProjectPath ?? canonicalInput['projectPath'];
     if (projectPath is String && projectPath.trim().isNotEmpty) {
-      final basis = canonicalInput['executionBasis'];
-      if (basis is! String ||
-          basis.trim().isEmpty ||
-          !(userMessageText ?? '').contains(basis)) {
+      if (!isAuthorizedExternalProjectPath(
+        projectPath,
+        authorizedProjectDirs,
+      )) {
         return const AssistantPermissionDecision(
           AssistantPermissionOutcome.confirm,
           reasonCode: 'external_project_write',
-          message: '直接修改指定的外部项目目录需要你确认或提供明确原话授权。',
+          message: '直接修改外部项目目录超出已授权目录范围，请确认后再执行。',
         );
       }
     }
+  }
+  if (canonicalName == 'forgetNote') {
+    return const AssistantPermissionDecision(
+      AssistantPermissionOutcome.confirm,
+      reasonCode: 'confirm_forget_note',
+      message: '忘记后将清除这条笔记的正文，请确认范围和标题。',
+    );
   }
   if (canonicalName == 'planMissions') {
     if (canonicalInput['intent'] == 'EXECUTE') {

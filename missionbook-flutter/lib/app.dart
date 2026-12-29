@@ -7,11 +7,11 @@ import 'data/assistant/device_state_planning_schedule_store.dart';
 import 'data/assistant/local_html_preview_server.dart';
 import 'data/assistant/missionbook_endpoint.dart';
 import 'application/attachments/attachment_coordinator.dart';
+import 'application/cloud/sync_preferences.dart';
 import 'application/missions/mission_schedulers.dart';
 import 'application/lifecycle/close_resources.dart';
 import 'application/errors/user_error_message.dart';
-import 'data/repositories/drift_memory_repository.dart';
-import 'domain/repositories/repositories.dart';
+import 'data/repositories/drift_assistant_knowledge_repository.dart';
 import 'application/usage/app_usage_service.dart';
 import 'data/usage/app_usage_platform.dart';
 import 'application/records/record_service.dart';
@@ -19,7 +19,6 @@ import 'application/analysis/analysis_service.dart';
 import 'application/web/web_service.dart';
 import 'data/repositories/drift_record_repository.dart';
 import 'data/analysis/drift_analysis_store.dart';
-import 'data/memory/drift_memory_settings_store.dart';
 import 'data/analysis/analysis_preferences_store.dart';
 import 'data/assistant/drift_unified_reader.dart';
 import 'data/web/web_settings_store.dart';
@@ -58,10 +57,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'application/missions/mission_service.dart';
+import 'application/assistant/proactive_device_ownership.dart';
+import 'application/assistant/proactive_diagnostics.dart';
 import 'application/assistant/proactive_orchestrator.dart';
 import 'application/assistant/proactive_planner.dart';
 import 'application/assistant/user_planning_profile.dart';
-import 'application/memory/memory_context.dart';
+import 'application/memory/assistant_knowledge_service.dart';
+import 'data/assistant/drift_proactive_device_ownership_store.dart';
 import 'data/assistant/drift_proactive_inbox_store.dart';
 import 'data/local/assistant_device_state.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -363,7 +365,7 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
   AssistantController get _assistant => widget.services._assistant;
   DevelopmentModeController get _development => widget.services._development;
   RecordService get _records => widget.services._records;
-  MemoryRepository get _memory => widget.services._memory;
+  AssistantKnowledgeService get _knowledge => widget.services._knowledge;
   AnalysisService get _analysis => widget.services._analysis;
   WebService get _web => widget.services._web;
   AssistantVoiceController get _assistantVoice =>
@@ -479,6 +481,12 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
     _evidenceDeadlines = EvidenceDeadlineScheduler(
       missions: _missionService,
       now: DateTime.now,
+      onNearDeadline: (missionId, deadlineAt) => unawaited(
+        widget.services._proactiveOrchestrator.onEvidenceNearDeadline(
+          missionId,
+          deadlineAt,
+        ),
+      ),
       onError: (error) => debugPrint('材料截止补算失败：$error'),
     );
     unawaited(_evidenceDeadlines!.start());
@@ -1300,7 +1308,7 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
                           widget.services.setAssistantChatVisible,
                       child: RecordScope(
                         service: _records,
-                        memory: _memory,
+                        knowledge: _knowledge,
                         analysis: _analysis,
                         web: _web,
                         goals: _goalService,

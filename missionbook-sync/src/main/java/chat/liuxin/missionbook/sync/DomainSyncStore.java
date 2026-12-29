@@ -235,7 +235,16 @@ public class DomainSyncStore {
             }
         }
 
-        // 2. 乐观并发校验：仅校验本次提交或清理涉及的域。
+        // 2. 跨版本基线隔离 + 乐观并发校验。
+        SyncHeadSummary existingHead = readHeadSummary(account);
+        if (!existingHead.domains().isEmpty()) {
+            for (DomainHead head : existingHead.domains().values()) {
+                if (head.schemaVersion() != schemaVersion
+                        || !head.schemaFingerprint().equals(schemaFingerprint)) {
+                    throw new ApiException(ApiErrorCode.CONFLICT);
+                }
+            }
+        }
         Map<SyncDomain, Long> currentVersions = readCurrentVersions(account);
         for (Map.Entry<SyncDomain, DomainUploadInput> entry : uploads.entrySet()) {
             SyncDomain domain = entry.getKey();

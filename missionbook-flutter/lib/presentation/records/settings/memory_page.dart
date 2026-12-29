@@ -1,769 +1,634 @@
-import '../../../core/theme/colors.dart';
-import '../../../domain/entities/record_entities.dart';
-import '../../../domain/entities/goal_entities.dart';
 import 'dart:async';
+
 import 'package:flutter/material.dart';
+
+import '../../../application/errors/user_error_message.dart';
+import '../../../application/memory/assistant_knowledge_service.dart';
 import '../../../core/layout/app_layout.dart';
-import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/app_tokens.dart';
-import '../../../application/goals/goal_service.dart';
-import '../../widgets/app_sheets.dart';
-import '../../widgets/app_common_widgets.dart';
+import '../../../core/theme/colors.dart';
+import '../../../domain/entities/assistant_knowledge.dart';
+import '../../../domain/entities/goal_entities.dart';
 import '../../widgets/app_chrome.dart';
-import '../../widgets/app_settings_widgets.dart';
-import '../../widgets/app_top_bar.dart';
-import '../../widgets/app_inputs.dart';
-import '../shared/record_shared.dart';
-import 'package:uuid/uuid.dart';
+import '../../widgets/app_common_widgets.dart';
 import '../../widgets/app_date_picker.dart';
 import '../../widgets/app_expansion.dart';
-import '../../../application/errors/user_error_message.dart';
+import '../../widgets/app_inputs.dart';
+import '../../widgets/app_settings_widgets.dart';
+import '../../widgets/app_sheets.dart';
+import '../../widgets/app_top_bar.dart';
+import '../shared/record_shared.dart';
 
-String _dateLabel(DateTime date) => '${date.year}年${date.month}月${date.day}日';
-String _layerText(Object? layer) => switch (layer) {
-  'identity' => '身份与稳定偏好',
-  'procedural' => '习惯流程',
-  'episodic' => '情节记忆',
-  'observation' => '待验证观察',
-  _ => '一般事实',
+String _noteDateLabel(DateTime date) =>
+    '${date.year}年${date.month}月${date.day}日';
+
+String _originLabel(NoteOrigin origin) => switch (origin) {
+  NoteOrigin.userStated => '用户明确',
+  NoteOrigin.userManual => '手工维护',
+  NoteOrigin.aiObserved => 'AI 观察',
 };
-String _certaintyText(Object? certainty) => switch (certainty) {
-  'stated' => '用户确认',
-  'inferred' => '助手归纳',
-  _ => '未验证',
-};
 
-/// 只有 stated 且非观察层才进入稳定事实块；其余只参与检索与观察区。
-bool _unverified(Map<String, Object?> entry) =>
-    entry['layer'] == 'observation' || entry['certainty'] != 'stated';
-
-/// 日记本直接读取结构化记忆，保留来源、更正和忘记的业务规则。
+/// 助手笔记管理页：展示个人与目标 Markdown 笔记、适用范围与简要依据，支持直接更正、忘记和学习开关控制。
 class MemoryPage extends StatefulWidget {
   const MemoryPage({super.key, this.clock = DateTime.now});
   final DateTime Function() clock;
+
   @override
   State<MemoryPage> createState() => _MemoryPageState();
 }
 
 class _MemoryPageState extends State<MemoryPage> {
-  Future<Map<String, Object?>>? _data;
   final _search = TextEditingController();
-  StreamSubscription<void>? _changes;
-  StreamSubscription<void>? _goalChanges;
-  Timer? _reloadTimer;
-  Future<List<Goal>>? _goalChoices;
-  GoalService? _goals;
-  int _offset = 0;
-  String? _goalId;
-  String? _layer;
-  bool _showExpired = false, _retrying = false;
-  bool _filtersExpanded = false;
+  Future<List<AssistantNote>>? _notesFuture;
+  Future<List<Goal>>? _goalsFuture;
+  StreamSubscription<void>? _knowledgeSub;
+  StreamSubscription<void>? _goalSub;
+  KnowledgeScopeKind? _scopeFilter;
+  String? _goalFilter;
+  bool _showExpired = false;
+  bool _autoLearning = true;
+  bool _memoryContext = true;
+  bool _savingToggle = false;
   String? _error;
-  void load({bool reset = false}) {
-    if (!mounted) return;
+
+  AssistantKnowledgeService? get _knowledge =>
+      RecordScope.maybeOf(context)?.knowledge;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final scope = RecordScope.maybeOf(context);
+    if (scope == null) return;
+    if (_goalsFuture == null && scope.goals != null) {
+      final goals = scope.goals!;
+      _goalsFuture = goals.reader.findGoals(filter: GoalFilter.all);
+      _goalSub = goals.changes.listen((_) {
+        if (mounted) {
+          setState(() {
+            _goalsFuture = goals.reader.findGoals(filter: GoalFilter.all);
+          });
+        }
+      });
+    }
+    if (_notesFuture == null && scope.knowledge != null) {
+      _load();
+      _loadToggles();
+      _knowledgeSub = scope.knowledge!.changes.listen((_) {
+        if (mounted) {
+          _load();
+          _loadToggles();
+        }
+      });
+    }
+  }
+
+  void _load() {
+    final knowledge = _knowledge;
+    if (!mounted || knowledge == null) return;
     setState(() {
-      if (reset) _offset = 0;
-      _data = RecordScope.maybeOf(context)!.memory!.queryMemory(
-        offset: _offset,
-        goalId: _goalId,
+      _notesFuture = knowledge.listNotes(
+        scopeKind: _scopeFilter,
+        goalId: _scopeFilter == KnowledgeScopeKind.goal ? _goalFilter : null,
         includeExpired: _showExpired,
-        layer: _layer,
         search: _search.text.trim().isEmpty ? null : _search.text.trim(),
       );
     });
   }
 
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    final scope = RecordScope.maybeOf(context)!;
-    if (_goals == null && scope.goals != null) {
-      final goals = scope.goals!;
-      _goals = goals;
-      _goalChoices = goals.reader.findGoals(filter: GoalFilter.all);
-      _goalChanges = goals.changes.listen((_) {
-        if (mounted) {
-          setState(() {
-            _goalChoices = goals.reader.findGoals(filter: GoalFilter.all);
-          });
-        }
-      });
+  Future<void> _loadToggles() async {
+    final knowledge = _knowledge;
+    if (knowledge == null) return;
+    try {
+      final autoLearn = await knowledge.isAutoLearningEnabled();
+      final ctxEnabled = await knowledge.isMemoryContextEnabled();
+      if (mounted) {
+        setState(() {
+          _autoLearning = autoLearn;
+          _memoryContext = ctxEnabled;
+        });
+      }
+    } catch (_) {
+      // 保留当前界面显示值。
     }
-    if (_data == null) {
-      load();
-      _changes = scope.analysis.memoryChanges.listen((_) => _scheduleReload());
-    }
-  }
-
-  void _scheduleReload() {
-    _reloadTimer?.cancel();
-    _reloadTimer = Timer(const Duration(milliseconds: 200), () {
-      _reloadTimer = null;
-      load();
-    });
   }
 
   @override
   void dispose() {
-    _reloadTimer?.cancel();
-    _changes?.cancel();
-    _goalChanges?.cancel();
+    _knowledgeSub?.cancel();
+    _goalSub?.cancel();
     _search.dispose();
     super.dispose();
   }
 
-  Future<void> edit([Map<String, Object?>? entry]) async {
+  Future<void> _toggleAutoLearning(bool value) async {
+    final knowledge = _knowledge;
+    if (knowledge == null || _savingToggle) return;
+    setState(() {
+      _savingToggle = true;
+      _error = null;
+    });
+    try {
+      await knowledge.saveAutoLearningEnabled(value);
+      if (mounted) setState(() => _autoLearning = value);
+    } catch (error) {
+      if (mounted) {
+        setState(
+          () => _error = userErrorMessage(error, fallback: '自动学习开关保存失败'),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _savingToggle = false);
+    }
+  }
+
+  Future<void> _toggleMemoryContext(bool value) async {
+    final knowledge = _knowledge;
+    if (knowledge == null || _savingToggle) return;
+    setState(() {
+      _savingToggle = true;
+      _error = null;
+    });
+    try {
+      await knowledge.saveMemoryContextEnabled(value);
+      if (mounted) setState(() => _memoryContext = value);
+    } catch (error) {
+      if (mounted) {
+        setState(
+          () => _error = userErrorMessage(error, fallback: '记忆访问开关保存失败'),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _savingToggle = false);
+    }
+  }
+
+  Future<void> _edit([AssistantNote? note]) async {
+    final knowledge = _knowledge;
+    if (knowledge == null) return;
+    final goals = await (_goalsFuture ?? Future.value(const <Goal>[]));
+    if (!mounted) return;
     final saved = await showAdaptiveSheet<bool>(
       context: context,
       isDismissible: false,
       enableDrag: false,
-      builder: (_) => _MemoryEditor(entry: entry, clock: widget.clock),
+      builder: (_) => _NoteEditorSheet(
+        knowledge: knowledge,
+        goals: goals,
+        note: note,
+        clock: widget.clock,
+      ),
     );
-    if (saved == true && mounted) load();
+    if (saved == true && mounted) _load();
   }
 
-  Future<void> forget(Map<String, Object?> entry) async {
-    final yes = await AppConfirmDialog.show(
+  Future<void> _forget(AssistantNote note) async {
+    final knowledge = _knowledge;
+    if (knowledge == null) return;
+    final confirmed = await AppConfirmDialog.show(
       context: context,
-      title: '彻底清除这条记忆？',
+      title: '忘记这条笔记？',
       message:
-          '${entry['content'] as String}\n\n'
-          '清除后记忆正文、版本历史、派生信息与含正文的记忆操作回执会被清除，无法恢复。'
-          '本地原始会话日志（含其中的工具回执）、对话简报、模型服务商日志、助手已生成的回复和已导出的旧备份不追溯。',
+          '「${note.title}」\n\n'
+          '忘记后将清除标题、正文和来源引用，并使依赖它的自动推断、待处理上下文与派生试用技能失效，同时阻止旧请求或旧同步自动写回。'
+          '不会删除原始任务、历史对话或已另存的导出文件。',
       cancelText: '保留',
-      confirmText: '彻底清除',
+      confirmText: '彻底忘记',
     );
-    if (!yes || !mounted) return;
+    if (!confirmed || !mounted) return;
     setState(() => _error = null);
     try {
-      await RecordScope.maybeOf(
-        context,
-      )!.memory!.forgetMemory(entry['id'] as String);
-      if (mounted) load();
+      await knowledge.forgetNote(
+        id: note.id,
+        actor: KnowledgeActor.userManual,
+      );
+      if (mounted) _load();
     } catch (error) {
       if (mounted) {
         setState(
-          () => _error = userErrorMessage(error, fallback: '未能清除这条记忆，请重试'),
+          () => _error = userErrorMessage(error, fallback: '忘记笔记失败，请重试'),
         );
       }
     }
   }
 
-  Future<void> retry(List<Map<String, Object?>> jobs) async {
-    setState(() {
-      _retrying = true;
-      _error = null;
-    });
-    try {
-      final scope = RecordScope.maybeOf(context)!;
-      for (final job in jobs) {
-        await scope.analysis.requestManual(
-          AnalysisScope.memory,
-          job['target_id'] as String,
-        );
-      }
-      if (mounted) load();
-    } catch (error) {
-      if (mounted) {
-        setState(
-          () => _error = userErrorMessage(error, fallback: '重新整理失败，请稍后重试'),
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _retrying = false);
-    }
+  Widget _buildControlsSection() => AppSettingsSection.rows(
+    title: '学习与访问控制',
+    children: [
+      AppSettingsRow.toggle(
+        icon: Icons.psychology_outlined,
+        title: '允许自动学习',
+        help: _autoLearning
+            ? '助手可基于任务复盘自动更新观察笔记与试用技能'
+            : '已关闭自动学习；你仍可手工新建、更正或忘记笔记',
+        checked: _autoLearning,
+        onChanged: _savingToggle ? null : _toggleAutoLearning,
+      ),
+      AppSettingsRow.toggle(
+        icon: Icons.visibility_outlined,
+        title: '允许模型读取笔记',
+        help: _memoryContext
+            ? '按作用域和预算随请求提供有效笔记'
+            : '已禁止发送任何笔记与个人技能给模型',
+        checked: _memoryContext,
+        onChanged: _savingToggle ? null : _toggleMemoryContext,
+      ),
+    ],
+  );
+
+  Widget _buildFilterSection(List<Goal> goals) {
+    final validGoalFilter = goals.any((g) => g.id == _goalFilter)
+        ? _goalFilter
+        : null;
+    return AppSettingsSection(
+      title: '检索与筛选',
+      padding: const EdgeInsets.all(AppMetrics.spaceLg),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          AppSearchField(
+            controller: _search,
+            hintText: '搜索笔记标题或正文',
+            onChanged: (_) => _load(),
+            onClear: _load,
+          ),
+          const SizedBox(height: AppMetrics.spaceMd),
+          Wrap(
+            spacing: AppMetrics.spaceSm,
+            runSpacing: AppMetrics.spaceSm,
+            children: [
+              ChoiceChip(
+                label: const Text('全部'),
+                selected: _scopeFilter == null,
+                onSelected: (_) {
+                  setState(() {
+                    _scopeFilter = null;
+                    _goalFilter = null;
+                  });
+                  _load();
+                },
+              ),
+              ChoiceChip(
+                label: const Text('个人笔记'),
+                selected: _scopeFilter == KnowledgeScopeKind.personal,
+                onSelected: (_) {
+                  setState(() {
+                    _scopeFilter = KnowledgeScopeKind.personal;
+                    _goalFilter = null;
+                  });
+                  _load();
+                },
+              ),
+              ChoiceChip(
+                label: const Text('目标笔记'),
+                selected: _scopeFilter == KnowledgeScopeKind.goal,
+                onSelected: (_) {
+                  setState(() {
+                    _scopeFilter = KnowledgeScopeKind.goal;
+                  });
+                  _load();
+                },
+              ),
+              FilterChip(
+                label: const Text('显示已过期'),
+                selected: _showExpired,
+                onSelected: (v) {
+                  setState(() => _showExpired = v);
+                  _load();
+                },
+              ),
+            ],
+          ),
+          if (_scopeFilter == KnowledgeScopeKind.goal && goals.isNotEmpty) ...[
+            const SizedBox(height: AppMetrics.spaceMd),
+            AppDropdownFormField<String?>(
+              key: ValueKey('memory-goal-filter-$validGoalFilter'),
+              initialValue: validGoalFilter,
+              label: '按目标筛选',
+              items: [
+                const DropdownMenuItem<String?>(
+                  value: null,
+                  child: Text('全部目标'),
+                ),
+                for (final goal in goals)
+                  DropdownMenuItem<String?>(
+                    value: goal.id,
+                    child: Text(goal.title),
+                  ),
+              ],
+              onChanged: (value) {
+                setState(() => _goalFilter = value);
+                _load();
+              },
+            ),
+          ],
+        ],
+      ),
+    );
   }
 
-  Widget memoryCard(Map<String, Object?> entry) {
-    final expiry = entry['expires_at'] as int?;
-    final expired =
-        expiry != null && expiry <= widget.clock().millisecondsSinceEpoch;
-    final unverified = _unverified(entry);
-    final source =
-        entry['source_ref'] as String? ??
-        switch (entry['source_kind']) {
-          'user' => '用户明确陈述',
-          'manual' => '用户手动记录',
-          'extraction' => '后台抽取',
-          'reflection' => '反思整理',
-          _ => '助手',
-        };
-    return Padding(
-      padding: const EdgeInsets.only(bottom: AppMetrics.spaceMd),
-      child: AppSectionCard(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              children: [
-                Expanded(
+  Widget _buildNoteCard(
+    BuildContext context,
+    AssistantNote note,
+    Map<String, String> goalTitles,
+    DateTime now,
+  ) {
+    final text = Theme.of(context).textTheme;
+    return AppSectionCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.only(top: AppMetrics.spaceXs),
                   child: Wrap(
                     spacing: AppMetrics.spaceXs,
                     runSpacing: AppMetrics.spaceXs,
                     children: [
-                      _memoryTag(_layerText(entry['layer']), primary: true),
-                      _memoryTag(
-                        _certaintyText(entry['certainty']),
-                        warning: unverified,
+                      AppStatusBadge(
+                        label: note.scopeKind == KnowledgeScopeKind.personal
+                            ? '个人'
+                            : '目标 · ${goalTitles[note.goalId] ?? '已关联目标'}',
+                        tone: AppBadgeTone.primary,
                       ),
-                      _memoryTag('重要度 ${entry['importance'] ?? 50}'),
-                      if (expired) _memoryTag('已过期', error: true),
+                      AppStatusBadge(
+                        label: _originLabel(note.origin),
+                        tone: note.origin.isUserAuthority
+                            ? AppBadgeTone.neutral
+                            : AppBadgeTone.warning,
+                      ),
+                      AppStatusBadge(label: 'v${note.revision}'),
+                      if (note.isExpiredAt(now))
+                        const AppStatusBadge(
+                          label: '已过期',
+                          tone: AppBadgeTone.error,
+                        ),
                     ],
                   ),
                 ),
-                IconButton(
-                  onPressed: () => edit(entry),
-                  tooltip: '更正记忆',
-                  icon: const Icon(Icons.edit_outlined),
-                ),
-                IconButton(
-                  onPressed: () => forget(entry),
-                  tooltip: '忘记记忆',
-                  icon: const Icon(Icons.delete_outline_rounded),
-                ),
-              ],
-            ),
-            SelectableText(
-              entry['content'] as String,
-              style: Theme.of(context).textTheme.bodyLarge,
-            ),
-            const SizedBox(height: AppMetrics.spaceSm),
-            AppExpansionTile(
-              title: const Text('详情'),
-              subtitle: Text(
-                '${entry['goal_id'] == null ? '全局记忆' : entry['goalTitle'] ?? '目标记忆'} · ${_dateLabel(DateTime.fromMillisecondsSinceEpoch(entry['updated_at'] as int))}',
               ),
-              insetHeader: false,
-              children: [
-                if (unverified) const Text('未验证，仅作观察'),
-                if (entry['topic_name'] != null)
-                  Text('主题：${entry['topic_name']}'),
-                if (entry['topic_aliases'] != null)
-                  Text('别名：${entry['topic_aliases']}'),
-                Text(
-                  '来源：${source.startsWith('conversation:')
-                      ? '助手对话中的用户消息'
-                      : source.startsWith('development:')
-                      ? '开发环境中经你确认的消息'
-                      : source}',
-                ),
-                if (entry['sourceText'] != null)
-                  SelectableText(
-                    '原话：${entry['sourceText']}',
-                    style: Theme.of(context).textTheme.bodyMedium,
-                  ),
-                Text(
-                  expiry == null
-                      ? '长期有效'
-                      : '有效至 ${_dateLabel(DateTime.fromMillisecondsSinceEpoch(expiry))}',
-                ),
-              ],
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _memoryTag(
-    String label, {
-    bool primary = false,
-    bool warning = false,
-    bool error = false,
-  }) {
-    final colors = context.appColors;
-    final background = error
-        ? colors.errorSoft
-        : warning
-        ? colors.warningSoft
-        : primary
-        ? colors.primarySoft
-        : colors.surfaceMuted;
-    final foreground = error
-        ? colors.error
-        : warning
-        ? colors.warning
-        : primary
-        ? colors.primary
-        : colors.textSecondary;
-    return Container(
-      padding: const EdgeInsets.symmetric(
-        horizontal: AppMetrics.spaceSm,
-        vertical: AppMetrics.spaceXs,
-      ),
-      decoration: BoxDecoration(
-        color: background,
-        borderRadius: BorderRadius.circular(AppMetrics.radiusSm),
-      ),
-      child: Text(
-        label,
-        style: Theme.of(
-          context,
-        ).textTheme.labelSmall?.copyWith(color: foreground),
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppTopBar(
-      title: 'AI 日记本',
-      actions: [
-        IconButton(
-          tooltip: '日记本说明',
-          icon: const Icon(Icons.info_outline),
-          onPressed: () => showAppInfoSheet(
-            context,
-            'AI 日记本',
-            '助手会按需使用记忆。未验证内容只作观察，过期内容不会载入。'
-                '低重要度的推断记忆在 90 天未使用后会自动清除。',
-          ),
-        ),
-        FutureBuilder<Map<String, Object?>>(
-          future: _data,
-          builder: (context, snapshot) {
-            // 空日记本的主要操作在插画下；已有内容时放到顶栏。
-            if ((snapshot.data?['total'] as int? ?? 0) == 0) {
-              return const SizedBox.shrink();
-            }
-            return IconButton.filled(
-              onPressed: edit,
-              tooltip: '添加记忆',
-              style: AppTheme.surfaceIconButtonStyle(
-                context,
-                overlayTint: context.appColors.onPrimary,
-                foregroundColor: Theme.of(context).colorScheme.onPrimary,
+              IconButton(
+                onPressed: () => _edit(note),
+                tooltip: '编辑笔记',
+                icon: const Icon(Icons.edit_outlined, size: AppMetrics.iconMd),
               ),
-              icon: const Icon(Icons.add_rounded),
-            );
-          },
-        ),
-      ],
-    ),
-    body: SafeArea(
-      top: false,
-      child: Center(
-        child: ConstrainedBox(
-          constraints: BoxConstraints(
-            maxWidth: pageContentMaxWidth(context, AppLayout.maxPageWidth),
+              IconButton(
+                onPressed: () => _forget(note),
+                tooltip: '忘记笔记',
+                icon: const Icon(
+                  Icons.delete_outline_rounded,
+                  size: AppMetrics.iconMd,
+                ),
+              ),
+            ],
           ),
-          child: FutureBuilder<Map<String, Object?>>(
-            future: _data,
-            builder: (context, snapshot) {
-              if (snapshot.hasError) {
-                return AppEmptyState(
-                  title: '日记本读取失败',
-                  actions: OutlinedButton.icon(
-                    onPressed: load,
-                    icon: const Icon(Icons.refresh_rounded),
-                    label: const Text('重试'),
-                  ),
-                );
-              }
-              if (!snapshot.hasData) {
-                return const Center(child: CircularProgressIndicator());
-              }
-              final data = snapshot.data!;
-              final items = data['items'] as List<Map<String, Object?>>;
-              final extraction = data['extraction'] as Map<String, dynamic>?;
-              final jobs =
-                  (extraction?['retriable'] as List<dynamic>? ?? const [])
-                      .whereType<Map<String, Object?>>()
-                      .toList();
-              final padding = AppLayout.pagePadding(context);
-              return CustomScrollView(
-                slivers: [
-                  SliverPadding(
-                    padding: padding.copyWith(bottom: 0),
-                    sliver: SliverList.list(
-                      children: [
-                        _MemoryToolbar(
-                          search: _search,
-                          total: data['total'] as int,
-                          showExpired: _showExpired,
-                          filtersExpanded: _filtersExpanded,
-                          onFiltersExpanded: (value) =>
-                              setState(() => _filtersExpanded = value),
-                          layer: _layer,
-                          goalId: _goalId,
-                          goals: _goals == null ? null : _goalChoices,
-                          onSearch: () => load(reset: true),
-                          onShowExpired: (value) {
-                            _showExpired = value;
-                            load(reset: true);
-                          },
-                          onLayer: (value) {
-                            _layer = value;
-                            load(reset: true);
-                          },
-                          onGoal: (value) {
-                            _goalId = value;
-                            load(reset: true);
-                          },
-                          onRetryGoals: () => setState(
-                            () => _goalChoices = _goals!.reader.findGoals(
-                              filter: GoalFilter.all,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(height: AppMetrics.spaceLg),
-                        if ((extraction?['pending'] as int? ?? 0) > 0 ||
-                            jobs.isNotEmpty) ...[
-                          AppSectionCard(
-                            padding: EdgeInsets.zero,
-                            child: AppSettingsRow(
-                              icon: Icons.auto_awesome_outlined,
-                              title: jobs.isEmpty ? '正在整理新的记忆' : '部分记忆尚未整理完成',
-                              value: jobs.isEmpty
-                                  ? '${extraction?['pending']} 项等待整理'
-                                  : '点击重试整理',
-                              enabled: !_retrying,
-                              onTap: jobs.isEmpty ? null : () => retry(jobs),
-                            ),
-                          ),
-                          const SizedBox(height: AppMetrics.spaceMd),
-                        ],
-                        if (_error != null)
-                          Text(
-                            _error!,
-                            style: Theme.of(context).textTheme.bodySmall?.copyWith(color: context.appColors.error),
-                          ),
-                      ],
-                    ),
-                  ),
-                  if (items.isEmpty)
-                    SliverPadding(
-                      padding: padding.copyWith(top: 0),
-                      sliver: SliverToBoxAdapter(
-                        child: AppSectionCard(
-                          key: const Key('memory-empty-state'),
-                          paperBackground: true,
-                          child: AppEmptyState(
-                            asset: _offset == 0 && _search.text.trim().isEmpty
-                                ? 'assets/illustrations/memory-notebook.png'
-                                : null,
-                            title: _offset > 0
-                                ? '这一页没有记忆'
-                                : _search.text.trim().isNotEmpty
-                                ? '没有找到相关记忆'
-                                : '还没有记忆',
-                            actions: _offset > 0
-                                ? OutlinedButton.icon(
-                                    onPressed: () {
-                                      _offset -= 20;
-                                      load();
-                                    },
-                                    icon: const Icon(Icons.chevron_left),
-                                    label: const Text('上一页'),
-                                  )
-                                : _search.text.trim().isNotEmpty
-                                ? OutlinedButton.icon(
-                                    onPressed: () {
-                                      _search.clear();
-                                      load(reset: true);
-                                    },
-                                    icon: const Icon(Icons.close_rounded),
-                                    label: const Text('清除搜索'),
-                                  )
-                                : ConstrainedBox(
-                                    constraints: const BoxConstraints(
-                                      minHeight: AppMetrics.actionMinHeight,
-                                    ),
-                                    child: FilledButton.icon(
-                                      onPressed: edit,
-                                      icon: const Icon(Icons.add_rounded),
-                                      label: const Text('添加记忆'),
-                                    ),
-                                  ),
-                          ),
-                        ),
-                      ),
-                    )
-                  else
-                    SliverPadding(
-                      padding: padding.copyWith(top: 0),
-                      sliver: SliverList.list(
-                        children: [
-                          for (final entry in items) memoryCard(entry),
-                          if (_offset > 0 || data['nextOffset'] != null)
-                            Row(
-                              children: [
-                                IconButton(
-                                  tooltip: '上一页',
-                                  onPressed: _offset == 0
-                                      ? null
-                                      : () {
-                                          _offset -= 20;
-                                          load();
-                                        },
-                                  icon: const Icon(Icons.chevron_left),
-                                ),
-                                Expanded(
-                                  child: Text(
-                                    '第 ${_offset ~/ 20 + 1} 页',
-                                    textAlign: TextAlign.center,
-                                  ),
-                                ),
-                                IconButton(
-                                  tooltip: '下一页',
-                                  onPressed: data['nextOffset'] == null
-                                      ? null
-                                      : () {
-                                          _offset = data['nextOffset'] as int;
-                                          load();
-                                        },
-                                  icon: const Icon(Icons.chevron_right_rounded),
-                                ),
-                              ],
-                            ),
-                        ],
+          const SizedBox(height: AppMetrics.spaceXs),
+          Text(note.title, style: text.titleMedium),
+          const SizedBox(height: AppMetrics.spaceXs),
+          SelectableText(note.contentMd, style: text.bodyMedium),
+          const SizedBox(height: AppMetrics.spaceSm),
+          AppExpansionTile(
+            title: const Text('来源与期限'),
+            subtitle: Text('更新于 ${_noteDateLabel(note.updatedAt.toLocal())}'),
+            insetHeader: false,
+            children: [
+              Align(
+                alignment: Alignment.centerLeft,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      note.expiresAt == null
+                          ? '期限：长期有效'
+                          : '期限：有效至 ${_noteDateLabel(note.expiresAt!.toLocal())}',
+                      style: text.bodySmall?.copyWith(
+                        color: context.appColors.textSecondary,
                       ),
                     ),
-                ],
-              );
-            },
+                    if (note.sourceRefs.isNotEmpty) ...[
+                      const SizedBox(height: AppMetrics.spaceXs),
+                      Text(
+                        '依据：${note.sourceRefs.join('、')}',
+                        style: text.bodySmall?.copyWith(
+                          color: context.appColors.textSecondary,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
           ),
-        ),
-      ),
-    ),
-  );
-}
-
-/// 搜索常驻，筛选默认折叠；展开后根据正文宽度与字号排列条件。
-class _MemoryToolbar extends StatelessWidget {
-  const _MemoryToolbar({
-    required this.search,
-    required this.total,
-    required this.showExpired,
-    required this.filtersExpanded,
-    required this.onFiltersExpanded,
-    required this.layer,
-    required this.goalId,
-    required this.goals,
-    required this.onSearch,
-    required this.onShowExpired,
-    required this.onLayer,
-    required this.onGoal,
-    required this.onRetryGoals,
-  });
-
-  final TextEditingController search;
-  final int total;
-  final bool showExpired;
-  final bool filtersExpanded;
-  final ValueChanged<bool> onFiltersExpanded;
-  final String? layer;
-  final String? goalId;
-  final Future<List<Goal>>? goals;
-  final VoidCallback onSearch;
-  final ValueChanged<bool> onShowExpired;
-  final ValueChanged<String?> onLayer;
-  final ValueChanged<String?> onGoal;
-  final VoidCallback onRetryGoals;
-
-  @override
-  Widget build(BuildContext context) => LayoutBuilder(
-    builder: (context, constraints) {
-      final inline =
-          constraints.maxWidth >=
-          AppLayout.mediumBreakpoint *
-              MediaQuery.textScalerOf(context).scale(1);
-      final theme = Theme.of(context);
-      final field = AppSearchField(
-        hintText: '搜索记忆',
-        controller: search,
-        onSubmitted: (_) => onSearch(),
-        trailingAction: IconButton(
-          tooltip: '搜索记忆',
-          onPressed: onSearch,
-          icon: const Icon(Icons.arrow_forward),
-        ),
-      );
-      final filter = FilterChip(
-        label: const Text('包含过期'),
-        selected: showExpired,
-        onSelected: onShowExpired,
-      );
-      final layerFilter = AppDropdownFormField<String?>(
-        key: ValueKey('memory-layer-${layer ?? 'all'}'),
-        initialValue: layer,
-        style: theme.textTheme.bodySmall,
-        decoration: const InputDecoration(labelText: '记忆层'),
-        items: const [
-          DropdownMenuItem(value: null, child: Text('全部层')),
-          DropdownMenuItem(value: 'identity', child: Text('身份与偏好')),
-          DropdownMenuItem(value: 'semantic', child: Text('一般事实')),
-          DropdownMenuItem(value: 'episodic', child: Text('情节记忆')),
-          DropdownMenuItem(value: 'procedural', child: Text('习惯流程')),
-          DropdownMenuItem(value: 'observation', child: Text('待验证观察')),
         ],
-        onChanged: onLayer,
-      );
-      final goalFilter = goals == null
-          ? null
-          : FutureBuilder<List<Goal>>(
-              future: goals,
-              builder: (context, snapshot) {
-                if (snapshot.hasError) {
-                  return Row(
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.appColors;
+    return Scaffold(
+      appBar: AppTopBar(
+        title: '助手笔记',
+        maxContentWidth: AppLayout.settingsMaxWidth,
+        actions: [
+          IconButton(
+            tooltip: '新增笔记',
+            icon: const Icon(Icons.add_rounded, size: AppMetrics.iconMd),
+            onPressed: _knowledge == null ? null : () => _edit(),
+          ),
+        ],
+      ),
+      body: PageContentFrame(
+        maxWidth: AppLayout.settingsMaxWidth,
+        child: _knowledge == null
+            ? const AppEmptyState(title: '当前入口未启用助手笔记')
+            : FutureBuilder<List<Goal>>(
+                future: _goalsFuture,
+                builder: (context, goalsSnap) {
+                  final goals = goalsSnap.data ?? const <Goal>[];
+                  final goalTitles = {for (final g in goals) g.id: g.title};
+                  return ListView(
+                    padding: AppLayout.scrollablePagePadding(context),
                     children: [
-                      Expanded(
-                        child: Text(
-                          '目标读取失败，暂不能按目标筛选。',
-                          style: theme.textTheme.bodyMedium,
-                        ),
+                      AppSettingsGrid(
+                        minColumnWidth: 400,
+                        children: [
+                          _buildControlsSection(),
+                          _buildFilterSection(goals),
+                        ],
                       ),
-                      TextButton(
-                        onPressed: onRetryGoals,
-                        child: const Text('重试'),
+                      if (_error != null) ...[
+                        const SizedBox(height: AppMetrics.spaceMd),
+                        Text(
+                          _error!,
+                          style: Theme.of(
+                            context,
+                          ).textTheme.bodySmall?.copyWith(color: colors.error),
+                        ),
+                      ],
+                      const SizedBox(height: AppMetrics.sectionGap),
+                      FutureBuilder<List<AssistantNote>>(
+                        future: _notesFuture,
+                        builder: (context, snapshot) {
+                          if (snapshot.connectionState ==
+                                  ConnectionState.waiting &&
+                              !snapshot.hasData) {
+                            return const Center(
+                              child: Padding(
+                                padding: EdgeInsets.all(AppMetrics.spaceXl),
+                                child: CircularProgressIndicator(),
+                              ),
+                            );
+                          }
+                          if (snapshot.hasError) {
+                            return AppSectionCard(
+                              child: AppEmptyState(
+                                title: '笔记读取失败',
+                                horizontalWhenWide: true,
+                                actions: OutlinedButton(
+                                  onPressed: _load,
+                                  child: const Text('重试'),
+                                ),
+                              ),
+                            );
+                          }
+                          final notes = snapshot.data ?? const [];
+                          if (notes.isEmpty) {
+                            return AppSectionCard(
+                              child: AppEmptyState(
+                                title: '暂无笔记',
+                                horizontalWhenWide: true,
+                                details: const Text(
+                                  '你可以手工记录长期偏好，或在对话与任务复盘中由助手自动维护。',
+                                ),
+                                actions: FilledButton(
+                                  onPressed: () => _edit(),
+                                  child: const Text('新建笔记'),
+                                ),
+                              ),
+                            );
+                          }
+                          final now = widget.clock().toUtc();
+                          return Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              AppSectionHeader(
+                                '已记录笔记（${notes.length}）',
+                                subtle: true,
+                              ),
+                              const SizedBox(height: AppMetrics.spaceSm),
+                              AppSettingsGrid(
+                                minColumnWidth: 380,
+                                spacing: AppMetrics.spaceMd,
+                                children: [
+                                  for (final note in notes)
+                                    _buildNoteCard(
+                                      context,
+                                      note,
+                                      goalTitles,
+                                      now,
+                                    ),
+                                ],
+                              ),
+                            ],
+                          );
+                        },
                       ),
                     ],
                   );
-                }
-                final items = snapshot.data ?? const <Goal>[];
-                return AppDropdownFormField<String?>(
-                  key: ValueKey('memory-goal-${goalId ?? 'all'}'),
-                  initialValue: goalId,
-                  style: theme.textTheme.bodySmall,
-                  decoration: const InputDecoration(labelText: '目标范围（含全局记忆）'),
-                  items: [
-                    const DropdownMenuItem(value: null, child: Text('全部记忆')),
-                    for (final goal in items)
-                      DropdownMenuItem(
-                        value: goal.id,
-                        child: Text(
-                          goal.title,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                  ],
-                  onChanged: onGoal,
-                );
-              },
-            );
-      final count = Text(
-        '$total 条记忆',
-        style: Theme.of(context).textTheme.bodyMedium,
-      );
-      final activeFilters =
-          (showExpired ? 1 : 0) +
-          (layer == null ? 0 : 1) +
-          (goalId == null ? 0 : 1);
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          field,
-          const SizedBox(height: AppMetrics.spaceSm),
-          AppExpansionTile(
-            title: Text(
-              key: const Key('memory-filters'),
-              activeFilters == 0 ? '筛选' : '筛选（$activeFilters）',
-            ),
-            leading: const Icon(Icons.filter_list_rounded),
-            insetHeader: false,
-            initiallyExpanded: filtersExpanded,
-            onExpansionChanged: onFiltersExpanded,
-            childrenPadding: const EdgeInsets.only(top: AppMetrics.spaceSm),
-            children: [
-              Wrap(children: [filter]),
-              const SizedBox(height: AppMetrics.spaceMd),
-              if (inline && goalFilter != null)
-                Row(
-                  children: [
-                    Expanded(child: layerFilter),
-                    const SizedBox(width: AppMetrics.spaceMd),
-                    Expanded(child: goalFilter),
-                  ],
-                )
-              else ...[
-                layerFilter,
-                if (goalFilter != null) ...[
-                  const SizedBox(height: AppMetrics.spaceMd),
-                  goalFilter,
-                ],
-              ],
-            ],
-          ),
-          if (total > 0) ...[const SizedBox(height: AppMetrics.spaceSm), count],
-        ],
-      );
-    },
-  );
+                },
+              ),
+      ),
+    );
+  }
 }
 
-/// 编辑弹层自己持有输入控制器，关闭动画结束前不提前释放。
-class _MemoryEditor extends StatefulWidget {
-  const _MemoryEditor({this.entry, required this.clock});
+class _NoteEditorSheet extends StatefulWidget {
+  const _NoteEditorSheet({
+    required this.knowledge,
+    required this.goals,
+    this.note,
+    required this.clock,
+  });
+
+  final AssistantKnowledgeService knowledge;
+  final List<Goal> goals;
+  final AssistantNote? note;
   final DateTime Function() clock;
-  final Map<String, Object?>? entry;
+
   @override
-  State<_MemoryEditor> createState() => _MemoryEditorState();
+  State<_NoteEditorSheet> createState() => _NoteEditorSheetState();
 }
 
-class _MemoryEditorState extends State<_MemoryEditor> {
+class _NoteEditorSheetState extends State<_NoteEditorSheet> {
+  late KnowledgeScopeKind _scope =
+      widget.note?.scopeKind ?? KnowledgeScopeKind.personal;
+  late String? _goalId = widget.note?.goalId;
+  late final _title = TextEditingController(text: widget.note?.title ?? '');
   late final _content = TextEditingController(
-    text: widget.entry?['content'] as String? ?? '',
+    text: widget.note?.contentMd ?? '',
   );
-  late final _source = TextEditingController(
-    text: widget.entry?['source_ref'] as String? ?? '用户手动记录',
-  );
-  late final _topic = TextEditingController(
-    text: widget.entry?['topic_name'] as String? ?? '',
-  );
-  late final _aliases = TextEditingController(
-    text: widget.entry?['topic_aliases'] as String? ?? '',
-  );
-  late String _layer = widget.entry?['layer'] as String? ?? 'semantic';
-  late String _certainty = widget.entry?['certainty'] as String? ?? 'stated';
-  late int _importance = widget.entry?['importance'] as int? ?? 50;
-  late DateTime? _expiry = widget.entry?['expires_at'] == null
-      ? null
-      : DateTime.fromMillisecondsSinceEpoch(widget.entry!['expires_at'] as int);
-  final _id = const Uuid().v4();
+  late DateTime? _expiresAt = widget.note?.expiresAt;
   bool _saving = false;
   String? _error;
+
   @override
   void dispose() {
+    _title.dispose();
     _content.dispose();
-    _source.dispose();
-    _topic.dispose();
-    _aliases.dispose();
     super.dispose();
   }
 
-  Future<void> save() async {
+  Future<void> _pickExpiry() async {
+    final now = widget.clock();
+    final picked = await showAppDatePicker(
+      context: context,
+      initialDate: _expiresAt?.toLocal() ?? now.add(const Duration(days: 7)),
+      currentDate: now,
+      firstDate: now,
+      lastDate: DateTime(now.year + 5),
+      title: '选择笔记有效期',
+    );
+    if (picked != null && mounted) {
+      setState(
+        () => _expiresAt = DateTime(
+          picked.year,
+          picked.month,
+          picked.day,
+          23,
+          59,
+          59,
+        ).toUtc(),
+      );
+    }
+  }
+
+  Future<void> _save() async {
     if (_saving) return;
     setState(() {
       _saving = true;
       _error = null;
     });
     try {
-      await RecordScope.maybeOf(context)!.memory!.saveMemory({
-        'id': widget.entry?['id'] ?? _id,
-        'goalId': widget.entry?['goal_id'],
-        'content': _content.text.trim(),
-        'layer': _layer,
-        'certainty': _layer == 'observation' ? 'unverified' : _certainty,
-        'topic': _topic.text.trim().isEmpty
-            ? _content.text.trim()
-            : _topic.text.trim(),
-        'aliases': [
-          for (final alias in _aliases.text.split(RegExp(r'[,，、\s]+')))
-            if (alias.trim().isNotEmpty) alias.trim(),
-        ],
-        'importance': _importance,
-        'sourceKind': widget.entry?['source_kind'] ?? 'manual',
-        'sourceRef': _source.text.trim(),
-        'expiresAt': _expiry?.millisecondsSinceEpoch,
-      }, userEdited: true);
+      await widget.knowledge.writeNote(
+        scopeKind: _scope,
+        goalId: _scope == KnowledgeScopeKind.goal ? _goalId : null,
+        title: _title.text,
+        contentMd: _content.text,
+        origin: NoteOrigin.userManual,
+        actor: KnowledgeActor.userManual,
+        sourceRefs: const ['manual_settings'],
+        expiresAt: _expiresAt,
+        expectedRevision: widget.note?.revision,
+      );
       if (mounted) Navigator.pop(context, true);
     } catch (error) {
       if (mounted) {
         setState(
-          () => _error = userErrorMessage(
-            error,
-            fallback: '保存失败，请检查内容、来源和有效期后重试',
-          ),
+          () => _error = userErrorMessage(error, fallback: '笔记保存失败，请检查输入'),
         );
       }
     } finally {
@@ -771,193 +636,193 @@ class _MemoryEditorState extends State<_MemoryEditor> {
     }
   }
 
-  Future<void> chooseExpiry() async {
-    final now = widget.clock();
-    final picked = await showAppDatePicker(
-      context: context,
-      initialDate: _expiry ?? now,
-      currentDate: now,
-      firstDate: DateTime(2000),
-      lastDate: DateTime(now.year + 20),
-      title: '记忆有效至',
-    );
-    if (picked != null && mounted) {
-      setState(
-        () => _expiry = DateTime(
-          picked.year,
-          picked.month,
-          picked.day,
-          23,
-          59,
-          59,
-          999,
-        ),
-      );
-    }
-  }
-
   @override
-  Widget build(BuildContext context) => PopScope<bool>(
-    canPop: !_saving,
-    child: SafeArea(
+  Widget build(BuildContext context) {
+    final editing = widget.note != null;
+    final text = Theme.of(context).textTheme;
+    return SafeArea(
       top: false,
-      child: Padding(
-        padding: EdgeInsets.only(
-          bottom: MediaQuery.viewInsetsOf(context).bottom,
-        ),
-        child: ConstrainedBox(
-          constraints: BoxConstraints(
-            maxHeight: MediaQuery.sizeOf(context).height * .85,
-          ),
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(AppMetrics.spaceXxl),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final compactActions = constraints.maxWidth < 420;
+          return SingleChildScrollView(
+            padding: EdgeInsets.fromLTRB(
+              AppMetrics.spaceXl,
+              AppMetrics.spaceLg,
+              AppMetrics.spaceXl,
+              MediaQuery.viewInsetsOf(context).bottom + AppMetrics.spaceXl,
+            ),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Text(
-                  widget.entry == null ? '添加记忆' : '更正记忆',
-                  style: Theme.of(context).textTheme.titleLarge,
-                ),
-                const SizedBox(height: AppMetrics.spaceLg),
-                TextField(
-                  key: const Key('memory-content'),
-                  controller: _content,
-                  enabled: !_saving,
-                  minLines: 3,
-                  maxLines: 8,
-                  maxLength: 1000,
-                  decoration: const InputDecoration(labelText: '内容'),
-                ),
-                const SizedBox(height: AppMetrics.spaceMd),
-                AppDropdownFormField<String>(
-                  initialValue: _layer,
-                  decoration: const InputDecoration(labelText: '层级'),
-                  items: [
-                    for (final layer in [
-                      'identity',
-                      'semantic',
-                      'episodic',
-                      'procedural',
-                      'observation',
-                    ])
-                      DropdownMenuItem(
-                        value: layer,
-                        child: Text(_layerText(layer)),
-                      ),
-                  ],
-                  onChanged: _saving
-                      ? null
-                      : (v) => setState(() {
-                          _layer = v!;
-                          if (_layer == 'observation') {
-                            _certainty = 'unverified';
-                          }
-                        }),
-                ),
-                const SizedBox(height: AppMetrics.spaceMd),
-                AppDropdownFormField<String>(
-                  initialValue: _certainty,
-                  decoration: const InputDecoration(labelText: '确认程度'),
-                  items: [
-                    for (final certainty in [
-                      'stated',
-                      'inferred',
-                      'unverified',
-                    ])
-                      DropdownMenuItem(
-                        value: certainty,
-                        child: Text(_certaintyText(certainty)),
-                      ),
-                  ],
-                  onChanged: _saving || _layer == 'observation'
-                      ? null
-                      : (v) => setState(() => _certainty = v!),
-                ),
-                const SizedBox(height: AppMetrics.spaceMd),
-                AppDropdownFormField<int>(
-                  key: const Key('memory-importance'),
-                  initialValue: _importance,
-                  decoration: const InputDecoration(labelText: '重要度（1–100）'),
-                  items: [
-                    for (var value = 1; value <= 100; value++)
-                      DropdownMenuItem(value: value, child: Text('$value')),
-                  ],
-                  onChanged: _saving
-                      ? null
-                      : (value) => setState(() => _importance = value!),
-                ),
-                const SizedBox(height: AppMetrics.spaceMd),
-                TextField(
-                  controller: _topic,
-                  enabled: !_saving,
-                  decoration: const InputDecoration(
-                    labelText: '主题（可选）',
-                    helperText: '留空时使用正文',
-                  ),
-                ),
-                const SizedBox(height: AppMetrics.spaceMd),
-                TextField(
-                  key: const Key('memory-aliases'),
-                  controller: _aliases,
-                  enabled: !_saving,
-                  decoration: const InputDecoration(labelText: '同义别名（逗号分隔，可选）'),
-                ),
-                const SizedBox(height: AppMetrics.spaceMd),
-                AppSectionCard(
-                  padding: EdgeInsets.zero,
-                  child: Column(
-                    children: [
-                      AppSettingsRow(
-                        icon: Icons.event_outlined,
-                        title: '有效期',
-                        value: _expiry == null
-                            ? '长期有效'
-                            : '至 ${_dateLabel(_expiry!)} 当天结束',
-                        enabled: !_saving,
-                        onTap: chooseExpiry,
-                      ),
-                      if (_expiry != null)
-                        AppSettingsRow(
-                          icon: Icons.all_inclusive,
-                          title: '设为长期有效',
-                          enabled: !_saving,
-                          onTap: () => setState(() => _expiry = null),
-                        ),
-                    ],
-                  ),
-                ),
-                AppExpansionTile(
-                  title: const Text('记忆来源'),
+                Row(
                   children: [
-                    TextField(
-                      controller: _source,
-                      enabled: !_saving,
-                      decoration: const InputDecoration(labelText: '来源'),
+                    Expanded(
+                      child: Text(
+                        editing ? '编辑笔记' : '新建笔记',
+                        style: text.titleLarge,
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: '关闭',
+                      onPressed: _saving ? null : () => Navigator.pop(context),
+                      icon: const Icon(
+                        Icons.close_rounded,
+                        size: AppMetrics.iconMd,
+                      ),
                     ),
                   ],
                 ),
-                if (_error != null)
+                const SizedBox(height: AppMetrics.spaceMd),
+                if (!editing) ...[
+                  AppLabeledField(
+                    label: '适用范围',
+                    fieldSemantics: false,
+                    child: Wrap(
+                      spacing: AppMetrics.spaceSm,
+                      runSpacing: AppMetrics.spaceSm,
+                      children: [
+                        ChoiceChip(
+                          label: const Text('个人笔记'),
+                          selected: _scope == KnowledgeScopeKind.personal,
+                          onSelected: (_) => setState(() {
+                            _scope = KnowledgeScopeKind.personal;
+                            _goalId = null;
+                          }),
+                        ),
+                        ChoiceChip(
+                          label: const Text('目标笔记'),
+                          selected: _scope == KnowledgeScopeKind.goal,
+                          onSelected: widget.goals.isEmpty
+                              ? null
+                              : (_) => setState(() {
+                                  _scope = KnowledgeScopeKind.goal;
+                                  _goalId ??= widget.goals.firstOrNull?.id;
+                                }),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (_scope == KnowledgeScopeKind.goal) ...[
+                    const SizedBox(height: AppMetrics.spaceMd),
+                    AppDropdownFormField<String>(
+                      initialValue: _goalId,
+                      label: '所属目标',
+                      items: [
+                        for (final goal in widget.goals)
+                          DropdownMenuItem(
+                            value: goal.id,
+                            child: Text(goal.title),
+                          ),
+                      ],
+                      onChanged: (value) => setState(() => _goalId = value),
+                    ),
+                  ],
+                  const SizedBox(height: AppMetrics.spaceMd),
+                ],
+                AppTextField(
+                  label: '标题',
+                  hint: '例如：复盘时间、做题习惯（按标题定位段落）',
+                  controller: _title,
+                  isRequired: true,
+                  readOnly: editing,
+                  maxLines: 1,
+                ),
+                const SizedBox(height: AppMetrics.spaceMd),
+                AppTextField(
+                  label: 'Markdown 正文',
+                  hint: '写清需要助手记住的偏好、约束或观察',
+                  controller: _content,
+                  isRequired: true,
+                  minLines: 4,
+                  maxLines: 10,
+                ),
+                const SizedBox(height: AppMetrics.spaceMd),
+                Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: AppMetrics.spaceSm,
+                  runSpacing: AppMetrics.spaceXs,
+                  children: [
+                    Text(
+                      _expiresAt == null
+                          ? '期限：长期有效'
+                          : '期限：至 ${_noteDateLabel(_expiresAt!.toLocal())}',
+                      style: text.bodyMedium?.copyWith(
+                        color: context.appColors.textSecondary,
+                      ),
+                    ),
+                    Wrap(
+                      spacing: AppMetrics.spaceXs,
+                      children: [
+                        TextButton(
+                          onPressed: _saving ? null : _pickExpiry,
+                          child: const Text('设置期限'),
+                        ),
+                        if (_expiresAt != null)
+                          TextButton(
+                            onPressed: _saving
+                                ? null
+                                : () => setState(() => _expiresAt = null),
+                            child: const Text('改为长期'),
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
+                if (_error != null) ...[
+                  const SizedBox(height: AppMetrics.spaceSm),
                   Text(
                     _error!,
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(color: context.appColors.error),
+                    style: text.bodySmall?.copyWith(
+                      color: context.appColors.error,
+                    ),
                   ),
+                ],
                 const SizedBox(height: AppMetrics.spaceLg),
-                FilledButton(
-                  key: const Key('memory-save'),
-                  onPressed: _saving ? null : save,
-                  child: Text(_saving ? '正在保存…' : '保存'),
-                ),
-                const SizedBox(height: AppMetrics.spaceSm),
-                OutlinedButton(
-                  onPressed: _saving ? null : () => Navigator.pop(context),
-                  child: const Text('取消'),
-                ),
+                if (compactActions)
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton(
+                          onPressed: _saving
+                              ? null
+                              : () => Navigator.pop(context),
+                          child: const Text('取消'),
+                        ),
+                      ),
+                      const SizedBox(width: AppMetrics.spaceSm),
+                      Expanded(
+                        child: FilledButton(
+                          onPressed: _saving ? null : _save,
+                          child: Text(_saving ? '保存中…' : '保存'),
+                        ),
+                      ),
+                    ],
+                  )
+                else
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [
+                      OutlinedButton(
+                        onPressed: _saving
+                            ? null
+                            : () => Navigator.pop(context),
+                        child: const Text('取消'),
+                      ),
+                      const SizedBox(width: AppMetrics.spaceSm),
+                      FilledButton(
+                        onPressed: _saving ? null : _save,
+                        child: Text(_saving ? '保存中…' : '保存'),
+                      ),
+                    ],
+                  ),
               ],
             ),
-          ),
-        ),
+          );
+        },
       ),
-    ),
-  );
+    );
+  }
 }

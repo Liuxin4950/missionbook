@@ -2,103 +2,7 @@ import 'package:drift/drift.dart';
 
 import 'goal_tables.dart';
 
-/// 记忆条目：layer 独立承担五层语义，certainty 表示确认程度，主题由主题表消解。
-@DataClassName('MemoryItemRow')
-@TableIndex.sql(
-  'CREATE INDEX memory_items_layer ON memory_items(layer, forgotten, updated_at)',
-)
-@TableIndex.sql('CREATE INDEX memory_items_topic ON memory_items(topic_id)')
-@TableIndex.sql('CREATE INDEX memory_items_goal ON memory_items(goal_id)')
-@TableIndex.sql(
-  'CREATE INDEX memory_items_content ON memory_items(forgotten, updated_at)',
-)
-@TableIndex.sql(
-  'CREATE INDEX memory_items_tombstone ON memory_items(forgotten, goal_id, content_hash)',
-)
-class MemoryItems extends Table {
-  TextColumn get id => text()();
-  TextColumn get layer => text().customConstraint(
-    "NOT NULL CHECK (layer IN ('identity', 'semantic', 'episodic', 'procedural', 'observation'))",
-  )();
-  TextColumn get topicId => text().nullable().references(MemoryTopics, #id)();
-  TextColumn get content => text()();
-
-  /// 墓碑哈希：彻底清除后 content 置空，只保留原正文归一化后的 sha256，
-  /// 用于阻止同作用域的同内容被助手立即重新写入。
-  TextColumn get contentHash => text().nullable()();
-  TextColumn get certainty => text().customConstraint(
-    "NOT NULL CHECK (certainty IN ('stated', 'inferred', 'unverified'))",
-  )();
-  IntColumn get importance => integer().customConstraint(
-    'NOT NULL DEFAULT 50 CHECK (importance BETWEEN 1 AND 100)',
-  )();
-  IntColumn get createdAt => integer()();
-  IntColumn get updatedAt => integer()();
-  IntColumn get expiresAt => integer().nullable()();
-  BoolColumn get forgotten => boolean().withDefault(const Constant(false))();
-  BoolColumn get userEdited => boolean().withDefault(const Constant(false))();
-  TextColumn get sourceKind => text().customConstraint(
-    "NOT NULL CHECK (source_kind IN ('user', 'assistant', 'extraction', 'manual', 'reflection'))",
-  )();
-  TextColumn get sourceRef => text().nullable()();
-  TextColumn get goalId => text().nullable().references(Goals, #id)();
-  @override
-  Set<Column> get primaryKey => {id};
-}
-
-/// 稳定主题；同义写法通过别名表归入同一主题，供写入消解与召回使用。
-@DataClassName('MemoryTopicRow')
-@TableIndex.sql(
-  'CREATE INDEX memory_topics_scope ON memory_topics(goal_id, kind)',
-)
-class MemoryTopics extends Table {
-  TextColumn get id => text()();
-  TextColumn get canonicalName => text().customConstraint(
-    'NOT NULL CHECK (length(trim(canonical_name)) > 0)',
-  )();
-  TextColumn get kind => text().customConstraint(
-    "NOT NULL CHECK (kind IN ('preference', 'fact', 'constraint', 'observation', 'identity'))",
-  )();
-  TextColumn get goalId => text().nullable().references(Goals, #id)();
-  IntColumn get createdAt => integer()();
-  @override
-  Set<Column> get primaryKey => {id};
-}
-
-/// 主题别名；normalized_alias 由写入入口按同一规则归一化，带唯一约束防重复。
-@DataClassName('MemoryTopicAliasRow')
-@TableIndex.sql(
-  'CREATE UNIQUE INDEX memory_topic_aliases_normalized ON memory_topic_aliases(normalized_alias, topic_id)',
-)
-class MemoryTopicAliases extends Table {
-  TextColumn get topicId => text().references(MemoryTopics, #id)();
-  TextColumn get alias => text()();
-  TextColumn get normalizedAlias => text()();
-  @override
-  Set<Column> get primaryKey => {topicId, normalizedAlias};
-}
-
-/// 追加式版本历史；每次实际写入在同一事务内记录前后快照。
-/// 条目被彻底清除时，其版本行随正文一并删除，不再保留任何可读历史。
-@DataClassName('MemoryVersionRow')
-@TableIndex.sql(
-  'CREATE INDEX memory_versions_item ON memory_versions(item_id, created_at)',
-)
-class MemoryVersions extends Table {
-  TextColumn get id => text()();
-  TextColumn get itemId => text().references(MemoryItems, #id)();
-  TextColumn get changeKind => text()();
-  TextColumn get beforeJson => text().nullable()();
-  TextColumn get afterJson => text()();
-  TextColumn get reason => text()();
-  TextColumn get operationId => text().nullable()();
-  TextColumn get actor => text()();
-  IntColumn get createdAt => integer()();
-  @override
-  Set<Column> get primaryKey => {id};
-}
-
-/// 少量跨模块设置；键值随备份导出，用于记忆抽取开关等可恢复选项。
+/// 少量跨模块设置；键值随备份导出，用于学习开关与归档标记等可恢复选项。
 @DataClassName('AppSettingRow')
 class AppSettings extends Table {
   TextColumn get key => text()();
@@ -108,33 +12,124 @@ class AppSettings extends Table {
   Set<Column> get primaryKey => {key};
 }
 
-/// 情节记忆的附加信息；摘要正文仍是 memory_items(layer='episodic') 的 content。
-@DataClassName('MemoryEpisodeRow')
-class MemoryEpisodes extends Table {
-  TextColumn get itemId => text().references(MemoryItems, #id)();
-  TextColumn get sourceRefsJson => text()();
+/// 分段 Markdown 笔记：按作用域与规范化标题定位，整本笔记按需拼装。
+/// 忘记时清除标题、正文与来源引用，仅保留 `id + title_hash + forgotten=1` 最小无正文墓碑。
+@DataClassName('AssistantNoteRow')
+@TableIndex.sql(
+  "CREATE UNIQUE INDEX assistant_notes_active_title ON assistant_notes(scope_kind, coalesce(goal_id, ''), normalized_title) WHERE forgotten = 0",
+)
+@TableIndex.sql(
+  'CREATE INDEX assistant_notes_scope ON assistant_notes(forgotten, scope_kind, goal_id, updated_at)',
+)
+@TableIndex.sql(
+  'CREATE INDEX assistant_notes_tombstone ON assistant_notes(forgotten, title_hash)',
+)
+class AssistantNotes extends Table {
+  TextColumn get id => text()();
+  TextColumn get scopeKind => text().customConstraint(
+    "NOT NULL CHECK (scope_kind IN ('personal', 'goal'))",
+  )();
+  TextColumn get goalId => text().nullable().references(Goals, #id)();
+  TextColumn get title => text()();
+  TextColumn get normalizedTitle => text()();
+  TextColumn get titleHash => text()();
+  TextColumn get contentMd => text()();
+  TextColumn get origin => text().customConstraint(
+    "NOT NULL CHECK (origin IN ('user_stated', 'user_manual', 'ai_observed'))",
+  )();
+  IntColumn get revision => integer().withDefault(const Constant(1))();
+  TextColumn get sourceRefsJson => text().withDefault(const Constant('[]'))();
+  IntColumn get expiresAt => integer().nullable()();
+  BoolColumn get forgotten => boolean().withDefault(const Constant(false))();
+  IntColumn get forgottenAt => integer().nullable()();
+  IntColumn get createdAt => integer()();
+  IntColumn get updatedAt => integer()();
+
   @override
-  Set<Column> get primaryKey => {itemId};
+  Set<Column> get primaryKey => {id};
+
+  @override
+  List<String> get customConstraints => [
+    "CHECK ((scope_kind = 'personal' AND goal_id IS NULL) OR (scope_kind = 'goal' AND goal_id IS NOT NULL))",
+  ];
 }
 
-/// 程序性记忆的步骤与触发上下文；标题仍是 memory_items(layer='procedural') 的 content。
-@DataClassName('MemoryProcedureRow')
-class MemoryProcedures extends Table {
-  TextColumn get itemId => text().references(MemoryItems, #id)();
-  TextColumn get stepsJson => text()();
-  TextColumn get triggerContext => text().nullable()();
-  TextColumn get sourceRefsJson => text()();
+/// 独立可复用 Markdown 技能：仅含说明文字，支持试用、修订、停用、锁定保护与上一版回退。
+@DataClassName('AssistantSkillRow')
+@TableIndex.sql(
+  "CREATE UNIQUE INDEX assistant_skills_active_name ON assistant_skills(normalized_name) WHERE status != 'deleted'",
+)
+@TableIndex.sql(
+  'CREATE INDEX assistant_skills_scope ON assistant_skills(status, scope_kind, goal_id, updated_at)',
+)
+@TableIndex.sql(
+  'CREATE INDEX assistant_skills_content_hash ON assistant_skills(status, content_hash)',
+)
+class AssistantSkills extends Table {
+  TextColumn get id => text()();
+  TextColumn get name => text()();
+  TextColumn get normalizedName => text()();
+  TextColumn get nameHash => text()();
+  TextColumn get description => text()();
+  TextColumn get contentMd => text()();
+  TextColumn get contentHash => text()();
+  TextColumn get scopeKind => text().customConstraint(
+    "NOT NULL CHECK (scope_kind IN ('personal', 'goal'))",
+  )();
+  TextColumn get goalId => text().nullable().references(Goals, #id)();
+  TextColumn get ownership => text().customConstraint(
+    "NOT NULL CHECK (ownership IN ('ai', 'user'))",
+  )();
+  TextColumn get status => text().customConstraint(
+    "NOT NULL CHECK (status IN ('trial', 'active', 'disabled', 'deleted'))",
+  )();
+  BoolColumn get locked => boolean().withDefault(const Constant(false))();
+  IntColumn get revision => integer().withDefault(const Constant(1))();
+  TextColumn get previousVersionJson => text().nullable()();
+  TextColumn get pendingSuggestionJson => text().nullable()();
+  TextColumn get evidenceRefsJson => text().withDefault(const Constant('[]'))();
+  TextColumn get expectedOutcome => text().nullable()();
+  IntColumn get createdAt => integer()();
+  IntColumn get updatedAt => integer()();
+
   @override
-  Set<Column> get primaryKey => {itemId};
+  Set<Column> get primaryKey => {id};
+
+  @override
+  List<String> get customConstraints => [
+    "CHECK ((scope_kind = 'personal' AND goal_id IS NULL) OR (scope_kind = 'goal' AND goal_id IS NOT NULL))",
+  ];
 }
 
-/// 召回与注入计数；不在备份指纹与版本快照内，随备份导出恢复。
-@DataClassName('MemoryUsageRow')
-class MemoryUsage extends Table {
-  TextColumn get itemId => text().references(MemoryItems, #id)();
-  IntColumn get recallCount => integer().withDefault(const Constant(0))();
-  IntColumn get injectCount => integer().withDefault(const Constant(0))();
-  IntColumn get lastUsedAt => integer().nullable()();
+/// 实际采纳并关联到任务的技能版本记录；只有用户实际尝试过的任务才用于检验方法效果。
+@DataClassName('AssistantSkillApplicationRow')
+@TableIndex.sql(
+  'CREATE INDEX assistant_skill_apps_skill ON assistant_skill_applications(skill_id, skill_revision, applied_at)',
+)
+@TableIndex.sql(
+  'CREATE INDEX assistant_skill_apps_mission ON assistant_skill_applications(mission_id)',
+)
+@TableIndex.sql(
+  'CREATE INDEX assistant_skill_apps_goal ON assistant_skill_applications(goal_id, applied_at)',
+)
+class AssistantSkillApplications extends Table {
+  TextColumn get id => text()();
+  TextColumn get skillId =>
+      text().references(AssistantSkills, #id, onDelete: KeyAction.cascade)();
+  IntColumn get skillRevision => integer()();
+  // 任务域允许不同步。保留来源编号，评价时必须在本机核实任务与执行事实。
+  TextColumn get missionId => text().nullable()();
+  TextColumn get goalId => text().nullable().references(Goals, #id)();
+  TextColumn get expectedOutcome => text().nullable()();
+  TextColumn get userAdjustmentsJson => text().nullable()();
+  IntColumn get appliedAt => integer()();
+  IntColumn get evaluationVersion => integer().nullable()();
+  TextColumn get outcomeStatus => text().customConstraint(
+    "NOT NULL DEFAULT 'pending' CHECK (outcome_status IN ('pending', 'effective', 'ineffective', 'inconclusive', 'invalidated'))",
+  )();
+  TextColumn get outcomeNote => text().nullable()();
+  IntColumn get evaluatedAt => integer().nullable()();
+
   @override
-  Set<Column> get primaryKey => {itemId};
+  Set<Column> get primaryKey => {id};
 }

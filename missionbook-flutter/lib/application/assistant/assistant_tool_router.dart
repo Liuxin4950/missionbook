@@ -53,6 +53,7 @@ const unifiedWriteResources = <String>{
   'memory',
   'library',
   'persona',
+  'skill',
 };
 
 /// 历史会话中可能已落盘的旧写工具名，仅用于回放展示、权限兼容与结果核对。
@@ -92,6 +93,11 @@ const legacyWriteTools = <String>{
   'startMakeup',
   'saveMemory',
   'manageMemory',
+  'writeNote',
+  'forgetNote',
+  'saveSkill',
+  'manageSkill',
+  'evaluateSkillOutcome',
   'retryAnalysis',
 };
 
@@ -112,6 +118,7 @@ const legacyReadTools = <String>{
   'getMaterial',
   'getRecord',
   'getMemory',
+  'getNotes',
   'getOperation',
   'searchWeb',
   'fetchWeb',
@@ -211,19 +218,7 @@ ResolvedToolCall resolveToolCall(
     case 'planningSchedule':
       return _resolvePlanningSchedule(rawInput);
     case 'skill':
-      final name = rawInput['name'];
-      if (name != null) {
-        return ResolvedToolCall(
-          legacyName: 'loadSkill',
-          input: _pick(rawInput, {'name': name}),
-          readOnly: true,
-        );
-      }
-      return const ResolvedToolCall(
-        legacyName: 'listSkills',
-        input: {},
-        readOnly: true,
-      );
+      return _resolveSkill(rawInput);
     default:
       return ResolvedToolCall(
         legacyName: toolName,
@@ -310,6 +305,7 @@ ResolvedToolCall _resolveGoal(Map<String, Object?> raw) {
             'nodeId',
             'windowStartDate',
             'windowEndDate',
+            'targetPlannedMinutes',
             'offset',
             'limit',
           ],
@@ -562,7 +558,14 @@ ResolvedToolCall _resolveMission(Map<String, Object?> raw) {
           final input = _pick(
             raw,
             {},
-            keys: ['title', 'intent', 'executionBasis', 'basis', 'items'],
+            keys: [
+              'title',
+              'intent',
+              'executionBasis',
+              'basis',
+              'items',
+              'appliedSkill',
+            ],
           );
           _require(input, ['items'], 'mission(post, plan)');
           return ResolvedToolCall(
@@ -924,11 +927,11 @@ ResolvedToolCall _resolveMemory(Map<String, Object?> raw) {
   switch (method) {
     case 'get':
       return ResolvedToolCall(
-        legacyName: 'getMemory',
+        legacyName: 'getNotes',
         input: _pick(
           raw,
           {},
-          keys: ['goalId', 'layer', 'search', 'offset', 'limit', 'fullContent'],
+          keys: ['scope', 'goalId', 'title', 'search', 'fullContent'],
         ),
         readOnly: true,
       );
@@ -938,60 +941,129 @@ ResolvedToolCall _resolveMemory(Map<String, Object?> raw) {
         raw,
         {},
         keys: [
-          'id',
-          'selectionId',
-          'itemId',
-          'content',
-          'layer',
-          'certainty',
-          'topic',
-          'aliases',
-          'importance',
+          'scope',
           'goalId',
+          'title',
+          'content',
+          'origin',
           'basis',
+          'sourceRefs',
           'expiresAt',
+          'expectedRevision',
         ],
       );
-      if (method == 'update') {
-        _require(
-          input,
-          ['id', 'selectionId', 'itemId'],
-          'memory(update)，请引用 memory(get) 读取清单',
-          code: input.containsKey('id')
-              ? 'stale_proposal'
-              : 'invalid_selection',
-        );
-        _require(input, ['content'], 'memory(update)');
-      } else {
-        if (input.containsKey('id') ||
-            input.containsKey('selectionId') ||
-            input.containsKey('itemId')) {
-          throw const ToolRejected(
-            'invalid_selection',
-            '新增记忆不能指定更正对象，请用 update 并提供 id、selectionId、itemId',
-          );
-        }
-        _require(input, ['content', 'layer'], 'memory(post)');
-      }
+      _require(input, ['title', 'content'], 'memory($method)');
       return ResolvedToolCall(
-        legacyName: 'saveMemory',
+        legacyName: 'writeNote',
         input: input,
         readOnly: false,
       );
     case 'delete':
       final input = _pick(
         raw,
-        {'action': raw['mode'] ?? raw['action'] ?? 'forget'},
-        keys: ['selectionId', 'items'],
+        {},
+        keys: ['id', 'scope', 'goalId', 'title'],
       );
-      _require(input, ['action', 'selectionId', 'items'], 'memory(delete)');
+      if (!input.containsKey('id') && !input.containsKey('title')) {
+        throw const ToolRejected(
+          'invalid_input',
+          'memory(delete) 需要提供 title（及 scope/goalId）或 id',
+        );
+      }
       return ResolvedToolCall(
-        legacyName: 'manageMemory',
+        legacyName: 'forgetNote',
         input: input,
         readOnly: false,
       );
     default:
       throw ToolRejected('invalid_input', '不支持的 memory method: $method');
+  }
+}
+
+ResolvedToolCall _resolveSkill(Map<String, Object?> raw) {
+  final method = raw['method'] is String
+      ? (raw['method'] as String).trim()
+      : 'get';
+  switch (method) {
+    case 'get':
+      final name = raw['name'];
+      if (name != null) {
+        return ResolvedToolCall(
+          legacyName: 'loadSkill',
+          input: _pick(raw, {'name': name}),
+          readOnly: true,
+        );
+      }
+      return ResolvedToolCall(
+        legacyName: 'listSkills',
+        input: _pick(raw, {}, keys: ['scope', 'goalId', 'search']),
+        readOnly: true,
+      );
+    case 'post':
+    case 'update':
+      if (raw['scope'] == 'outcome') {
+        final input = _pick(
+          raw,
+          {},
+          keys: ['applicationId', 'outcomeStatus', 'note'],
+        );
+        _require(
+          input,
+          ['applicationId', 'outcomeStatus'],
+          'skill($method, outcome)',
+        );
+        return ResolvedToolCall(
+          legacyName: 'evaluateSkillOutcome',
+          input: input,
+          readOnly: false,
+        );
+      }
+      final input = _pick(
+        raw,
+        {},
+        keys: [
+          'id',
+          'name',
+          'description',
+          'content',
+          'scope',
+          'goalId',
+          'status',
+          'expectedOutcome',
+          'evidenceRefs',
+          'reason',
+          'expectedRevision',
+        ],
+      );
+      if (method == 'post') {
+        _require(
+          input,
+          ['name', 'description', 'content'],
+          'skill(post)',
+        );
+      } else if (!input.containsKey('name') && !input.containsKey('id')) {
+        throw const ToolRejected(
+          'invalid_input',
+          'skill(update) 需要提供 name 或 id',
+        );
+      }
+      return ResolvedToolCall(
+        legacyName: 'saveSkill',
+        input: input,
+        readOnly: false,
+      );
+    case 'delete':
+      final input = _pick(raw, {}, keys: ['id', 'name', 'mode']);
+      if (!input.containsKey('id') && !input.containsKey('name')) {
+        throw const ToolRejected('invalid_input', 'skill(delete) 需要提供 name 或 id');
+      }
+      return ResolvedToolCall(
+        legacyName: 'manageSkill',
+        input: input,
+        readOnly: false,
+      );
+    default:
+      throw ToolRejected('invalid_input', '不支持的 skill method: $method');
   }
 }
 
@@ -1268,7 +1340,6 @@ ResolvedToolCall _resolvePersona(Map<String, Object?> raw) {
       'rolePrompt',
       'replyStylePreset',
       'replyStylePrompt',
-      'skillsMarkdown',
     ],
   );
   // 兼容旧参数名，统一映射到 rolePrompt / replyStylePrompt。
@@ -1427,6 +1498,7 @@ ResolvedToolCall _resolveDevExecute(Map<String, Object?> raw) {
       'projectPath',
       'expectedDeliverables',
       'timeoutMinutes',
+      'executionBasis',
     ],
   );
   _require(input, ['taskTitle', 'instruction'], 'devExecute(post, run)');
@@ -1518,7 +1590,7 @@ String assistantToolActionLabel(
     'manageMissions' => '批量维护任务',
     'getGoal' => '读取目标与分层摘要',
     'getRecord' => '读取记录',
-    'getMemory' => '读取助手记忆',
+    'getMemory' || 'getNotes' => '读取助手笔记',
     'getOperation' => '读取操作回执',
     'saveRecord' => '保存记录',
     'setRecordOwnership' => '设置记录归属',
@@ -1526,8 +1598,11 @@ String assistantToolActionLabel(
     'reportExecution' => '补记执行情况',
     'correctExecutionTime' => '更正实际日期与时段',
     'startMakeup' => '现在补做并保留原排期',
-    'saveMemory' => '保存助手记忆',
-    'manageMemory' => '清理所选记忆',
+    'saveMemory' || 'writeNote' => '写入助手笔记',
+    'manageMemory' || 'forgetNote' => '忘记助手笔记',
+    'saveSkill' => '保存独立技能',
+    'manageSkill' => '停用或删除技能',
+    'evaluateSkillOutcome' => '记录技能实测结果',
     'retryAnalysis' => '更新分析摘要',
     'completeHistory' => '批量补记历史完成',
     'createGoalOutline' => '创建目标与分层大纲',

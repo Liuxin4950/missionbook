@@ -2,7 +2,6 @@ import '../../domain/calendar_date.dart';
 import '../../domain/rules/mission_edit.dart';
 import '../errors/user_error_message.dart';
 import '../../domain/entities/mission_entities.dart';
-import '../../domain/repositories/repositories.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
@@ -11,11 +10,13 @@ import 'package:agent_core/agent_core.dart';
 import 'package:timezone/timezone.dart' as tz;
 import 'package:uuid/uuid.dart';
 
+import '../../domain/entities/assistant_knowledge.dart';
 import '../../domain/entities/execution_entities.dart';
 import '../../domain/entities/goal_entities.dart';
 import '../../domain/entities/record_entities.dart';
 import '../../domain/rules/mission_misc_rules.dart';
 import '../goals/goal_service.dart';
+import '../memory/assistant_knowledge_service.dart';
 import 'assistant_ports.dart';
 import 'planning_library.dart';
 import 'assistant_settings.dart';
@@ -70,7 +71,8 @@ class AssistantTools {
     required AssistantCallResolver resolveCall,
     List<AgentTool> extraTools = const [],
     Map<String, ToolHandler> missionExtras = const {},
-    MemoryRepository? memory,
+    AssistantKnowledgeService? knowledge,
+    this.defaultGoalId,
     String Function()? userStatement,
     DateTime Function()? clock,
     String timeZone = defaultScheduleTimeZone,
@@ -85,7 +87,11 @@ class AssistantTools {
     this.readPersonaHistory,
     this.savePersona,
     this.onGoalOutlineCreated,
-  }) : _memory = memory,
+    int? Function(String? sessionId, String skillId)? loadedSkillRevision,
+    void Function()? onSkillApplicationRecorded,
+  }) : _knowledge = knowledge,
+       _loadedSkillRevision = loadedSkillRevision,
+       _onSkillApplicationRecorded = onSkillApplicationRecorded,
        _userStatement = userStatement ?? (() => ''),
        _unifiedReader = unifiedReader,
        _missions = missions,
@@ -123,7 +129,10 @@ class AssistantTools {
   final Future<List<AssistantPersonaRevision>> Function()? readPersonaHistory;
   final Future<void> Function(AssistantPersona, {String source})? savePersona;
   final UnifiedReader _unifiedReader;
-  final MemoryRepository? _memory;
+  final AssistantKnowledgeService? _knowledge;
+  final int? Function(String? sessionId, String skillId)? _loadedSkillRevision;
+  final void Function()? _onSkillApplicationRecorded;
+  final String? Function()? defaultGoalId;
   // 本轮最后一条真实用户消息；END 依据逐字校验用，与 contextTools 同一来源。
   final String Function() _userStatement;
   static const _offsetSchema = {
@@ -227,8 +236,6 @@ class AssistantTools {
       customRole: customRole,
       replyStyle: replyStyle,
       customReplyStyle: customReplyStyle,
-      skillsMarkdown:
-          (input['skillsMarkdown'] as String?)?.trim() ?? old.skillsMarkdown,
       avatar: old.avatar,
       customAvatarBase64: old.customAvatarBase64,
     );

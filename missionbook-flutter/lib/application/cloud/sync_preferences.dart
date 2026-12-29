@@ -28,9 +28,9 @@ enum SyncScopeCategory {
     dependsOnGoals: false,
   ),
   memory(
-    label: 'AI 记忆',
-    shortLabel: 'AI 记忆',
-    description: 'AI 日记本长期记忆、主题与历史版本',
+    label: '笔记与技能',
+    shortLabel: '笔记技能',
+    description: '个人笔记、目标笔记与 AI 独立技能',
     dependsOnGoals: true,
   ),
   analysis(

@@ -728,11 +728,33 @@ List<AggregateMergeOutcome> _mergeAggregate({
         r: r,
         choices: choices,
       );
+    case SyncAggregateKind.assistantNote:
+      return [
+        _mergeAssistantNote(
+          catalog: catalog,
+          groupKey: groupKey,
+          label: label,
+          b: b,
+          l: l,
+          r: r,
+          choices: choices,
+        ),
+      ];
+    case SyncAggregateKind.assistantSkill:
+      return [
+        _mergeAssistantSkill(
+          catalog: catalog,
+          groupKey: groupKey,
+          label: label,
+          b: b,
+          l: l,
+          r: r,
+          choices: choices,
+        ),
+      ];
     case SyncAggregateKind.mission:
     case SyncAggregateKind.goal:
     case SyncAggregateKind.record:
-    case SyncAggregateKind.memoryItem:
-    case SyncAggregateKind.memoryTopic:
     case SyncAggregateKind.setting:
       return [
         _mergeGeneral(
@@ -747,6 +769,161 @@ List<AggregateMergeOutcome> _mergeAggregate({
         ),
       ];
   }
+}
+
+/// 笔记合并规则：
+/// 1. 忘记/删除优先于过期自动观察写入；
+/// 2. 用户明确更正/手工维护优先于 AI 观察；
+/// 3. 两端均人工修改则保留冲突供用户处理。
+AggregateMergeOutcome _mergeAssistantNote({
+  required SyncCatalog catalog,
+  required String groupKey,
+  required String label,
+  required AggregateRows? b,
+  required AggregateRows? l,
+  required AggregateRows? r,
+  required Map<String, SyncChoiceSide> choices,
+}) {
+  const kind = SyncAggregateKind.assistantNote;
+  final aggregateId = syncAggregateId(kind, groupKey);
+  final lRow = l?.tables['assistant_notes']?.values.firstOrNull;
+  final rRow = r?.tables['assistant_notes']?.values.firstOrNull;
+  bool isUserAuth(SyncRow? row) =>
+      row != null &&
+      (row['origin'] == 'user_stated' || row['origin'] == 'user_manual');
+  bool isForgotten(SyncRow? row) => row != null && row['forgotten'] == 1;
+
+  AggregateRows? winner;
+  if (lRow != null && rRow != null) {
+    final lForgotten = isForgotten(lRow);
+    final rForgotten = isForgotten(rRow);
+    if (lForgotten && rForgotten) {
+      final lRev = (lRow['revision'] as num?)?.toInt() ?? 0;
+      final rRev = (rRow['revision'] as num?)?.toInt() ?? 0;
+      winner = lRev >= rRev ? l : r;
+    } else if (lForgotten && !isUserAuth(rRow)) {
+      winner = l;
+    } else if (rForgotten && !isUserAuth(lRow)) {
+      winner = r;
+    } else if (!lForgotten && !rForgotten) {
+      if (isUserAuth(lRow) && !isUserAuth(rRow)) {
+        winner = l;
+      } else if (isUserAuth(rRow) && !isUserAuth(lRow)) {
+        winner = r;
+      }
+    }
+  } else if (lRow == null && rRow != null && !isUserAuth(rRow)) {
+    winner = l;
+  } else if (rRow == null && lRow != null && !isUserAuth(lRow)) {
+    winner = r;
+  }
+
+  if (winner != null || (lRow == null && rRow != null && !isUserAuth(rRow)) ||
+      (rRow == null && lRow != null && !isUserAuth(lRow))) {
+    return _outcomeFromChosen(
+      kind: kind,
+      groupKey: groupKey,
+      aggregateId: aggregateId,
+      b: b,
+      l: l,
+      r: r,
+      chosen: winner,
+    );
+  }
+  return _mergeGeneral(
+    catalog: catalog,
+    kind: kind,
+    groupKey: groupKey,
+    label: label,
+    b: b,
+    l: l,
+    r: r,
+    choices: choices,
+  );
+}
+
+/// 独立技能合并规则：
+/// 1. 删除优先于过期 AI 自动写入；
+/// 2. 用户编写/锁定/停用优先于 AI 自动修订；
+/// 3. 两端均人工修改则保留冲突供用户处理。
+AggregateMergeOutcome _mergeAssistantSkill({
+  required SyncCatalog catalog,
+  required String groupKey,
+  required String label,
+  required AggregateRows? b,
+  required AggregateRows? l,
+  required AggregateRows? r,
+  required Map<String, SyncChoiceSide> choices,
+}) {
+  const kind = SyncAggregateKind.assistantSkill;
+  final aggregateId = syncAggregateId(kind, groupKey);
+  final bRow = b?.tables['assistant_skills']?.values.firstOrNull;
+  final lRow = l?.tables['assistant_skills']?.values.firstOrNull;
+  final rRow = r?.tables['assistant_skills']?.values.firstOrNull;
+  bool isUserProtected(SyncRow? row) =>
+      row != null && (row['ownership'] == 'user' || row['locked'] == 1);
+  bool isDeleted(SyncRow? row) => row != null && row['status'] == 'deleted';
+  bool isNewlyDisabled(SyncRow? row) =>
+      row != null &&
+      row['status'] == 'disabled' &&
+      bRow?['status'] != 'disabled';
+
+  AggregateRows? winner;
+  var resolved = false;
+  if (lRow != null && rRow != null) {
+    if (isDeleted(lRow) && isDeleted(rRow)) {
+      final lRev = (lRow['revision'] as num?)?.toInt() ?? 0;
+      final rRev = (rRow['revision'] as num?)?.toInt() ?? 0;
+      winner = lRev >= rRev ? l : r;
+      resolved = true;
+    } else if (isDeleted(lRow) && !isUserProtected(rRow)) {
+      winner = l;
+      resolved = true;
+    } else if (isDeleted(rRow) && !isUserProtected(lRow)) {
+      winner = r;
+      resolved = true;
+    } else if (isNewlyDisabled(lRow) && !isUserProtected(rRow) && !isNewlyDisabled(rRow)) {
+      winner = l;
+      resolved = true;
+    } else if (isNewlyDisabled(rRow) && !isUserProtected(lRow) && !isNewlyDisabled(lRow)) {
+      winner = r;
+      resolved = true;
+    } else if (isUserProtected(lRow) && !isUserProtected(rRow)) {
+      winner = l;
+      resolved = true;
+    } else if (isUserProtected(rRow) && !isUserProtected(lRow)) {
+      winner = r;
+      resolved = true;
+    }
+  } else if (lRow == null && rRow != null && !isUserProtected(rRow)) {
+    winner = l;
+    resolved = true;
+  } else if (rRow == null && lRow != null && !isUserProtected(lRow)) {
+    winner = r;
+    resolved = true;
+  }
+
+  if (resolved) {
+    return _outcomeFromChosen(
+      kind: kind,
+      groupKey: groupKey,
+      aggregateId: aggregateId,
+      b: b,
+      l: l,
+      r: r,
+      chosen: winner,
+    );
+  }
+  return _mergeGeneral(
+    catalog: catalog,
+    kind: kind,
+    groupKey: groupKey,
+    label: label,
+    b: b,
+    l: l,
+    r: r,
+    choices: choices,
+  );
 }
 
 AggregateMergeOutcome _mergeGeneral({
@@ -1448,10 +1625,10 @@ String _aggregateLabel(
       );
     case SyncAggregateKind.session:
       return text(firstRow('assistant_sessions')?['title'], fallback);
-    case SyncAggregateKind.memoryItem:
-      return text(firstRow('memory_items')?['content'], fallback);
-    case SyncAggregateKind.memoryTopic:
-      return text(firstRow('memory_topics')?['canonical_name'], fallback);
+    case SyncAggregateKind.assistantNote:
+      return text(firstRow('assistant_notes')?['title'], fallback);
+    case SyncAggregateKind.assistantSkill:
+      return text(firstRow('assistant_skills')?['name'], fallback);
     case SyncAggregateKind.analysis:
       return '分析结果 $fallback';
     case SyncAggregateKind.receipt:

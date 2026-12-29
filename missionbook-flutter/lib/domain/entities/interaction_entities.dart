@@ -199,6 +199,8 @@ class InteractionAnswer {
     required this.version,
     this.optionIds = const [],
     this.input,
+    this.selectedLabel,
+    this.questionContext,
   });
 
   final String requestId;
@@ -206,11 +208,21 @@ class InteractionAnswer {
   final List<String> optionIds;
   final InteractionInput? input;
 
+  /// 用户实际选中的选项文案或输入摘要（仅代表用户真实表达，不含 AI 提问假设）。
+  final String? selectedLabel;
+
+  /// 原问题上下文，仅供理解回答语境，绝不当作用户陈述。
+  final String? questionContext;
+
   Map<String, Object?> toJson() => {
     'requestId': requestId,
     'version': version,
     if (optionIds.isNotEmpty) 'optionIds': List<String>.from(optionIds),
     if (input != null) 'input': input!.toJson(),
+    if (selectedLabel != null && selectedLabel!.trim().isNotEmpty)
+      'selectedLabel': selectedLabel!.trim(),
+    if (questionContext != null && questionContext!.trim().isNotEmpty)
+      'questionContext': questionContext!.trim(),
   };
 }
 

@@ -356,7 +356,6 @@ class _AssistantOperationCardState extends State<AssistantOperationCard> {
       'rolePrompt': '角色定位',
       'replyStylePreset': '预设风格',
       'replyStylePrompt': '回答风格',
-      'skillsMarkdown': '个人技能',
       'title': '名称',
       'scheduledDate': '新日期',
       'plannedMinutes': '计划分钟',
@@ -384,8 +383,9 @@ class _AssistantOperationCardState extends State<AssistantOperationCard> {
       'completed': '用户完成报告',
       'evidenceDeadlineAt': '补做材料截止',
       'desireLevel': '希望程度',
-      'kind': '记忆类型',
-      'certainty': '确认性质',
+      'origin': '来源权威',
+      'expectedOutcome': '预期变化',
+      'outcomeStatus': '验证结果',
       'expiresAt': '适用期限',
       'closing': '阶段收尾总结',
     };
@@ -395,7 +395,7 @@ class _AssistantOperationCardState extends State<AssistantOperationCard> {
       if (label != null && value != null && value is! List) {
         final display = switch (entry.key) {
           'rolePrompt' || 'replyStylePrompt' when value == '' => '恢复预设',
-          'userAddress' || 'skillsMarkdown' when value == '' => '清空',
+          'userAddress' when value == '' => '清空',
           'rolePreset' =>
             AssistantRole.values
                     .where((role) => role.name == value)

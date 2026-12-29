@@ -1,5 +1,8 @@
-import '../repositories/drift_memory_repository.dart';
+import '../../domain/entities/execution_entities.dart';
+import '../../domain/entities/mission_evaluation.dart';
+import '../../domain/entities/proactive_inbox.dart';
 import '../../domain/entities/record_entities.dart';
+import '../local/database_schema_helpers.dart';
 import 'dart:convert';
 import 'dart:math';
 import 'package:drift/drift.dart';
@@ -11,8 +14,11 @@ import '../repositories/drift_record_repository.dart';
 import '../repositories/drift_mission_repository.dart';
 
 class DriftAnalysisStore implements AnalysisStore {
-  DriftAnalysisStore(this.db) : records = DriftRecordRepository(db);
+  DriftAnalysisStore(this.db, {DateTime Function()? clock})
+    : _clock = clock ?? DateTime.now,
+      records = DriftRecordRepository(db, clock: clock);
   final AppDatabase db;
+  final DateTime Function() _clock;
   final DriftRecordRepository records;
   @override
   Future<void> recover() async {
@@ -33,58 +39,44 @@ class DriftAnalysisStore implements AnalysisStore {
     Set<AnalysisScope>? automaticScopes,
   }) => db.transaction(() async {
     await records.lock();
-    final now = DateTime.now().millisecondsSinceEpoch;
+    final now = _clock().millisecondsSinceEpoch;
     final rows = await records.rows(
       "SELECT * FROM analysis_jobs WHERE scope!='record' AND ((status IN ('pending','failed') AND ${automaticScopes == null
           ? '1=1'
           : automaticScopes.isEmpty
           ? '0=1'
-          : 'scope IN (${List.filled(automaticScopes.length, '?').join(',')})'}) OR status IN ('manual_pending','manual_failed')) AND attempts<5 AND available_at<=? AND (scope!='mission' OR EXISTS(SELECT 1 FROM execution_events e WHERE e.mission_id=analysis_jobs.target_id AND e.type='END')) ORDER BY CASE scope WHEN 'mission' THEN 0 WHEN 'node' THEN 1 WHEN 'goal' THEN 2 ELSE 3 END, available_at LIMIT 1",
+          : 'scope IN (${List.filled(automaticScopes.length, '?').join(',')})'}) OR status IN ('manual_pending','manual_failed')) AND attempts<5 AND available_at<=? AND (scope!='mission' OR EXISTS(SELECT 1 FROM execution_events e WHERE e.mission_id=analysis_jobs.target_id AND e.type='END')) ORDER BY CASE scope WHEN 'mission' THEN 0 WHEN 'node' THEN 1 WHEN 'goal' THEN 2 ELSE 3 END, available_at",
       [...?automaticScopes?.map((scope) => scope.name), now],
     );
-    if (rows.isEmpty) return null;
-    final r = rows.single;
-    final manual = (r['status'] as String).startsWith('manual_');
-    await db.customStatement(
-      'UPDATE analysis_jobs SET status=? WHERE scope=? AND target_id=?',
-      [manual ? 'manual_running' : 'running', r['scope'], r['target_id']],
-    );
-    return AnalysisWork(
-      AnalysisScope.parse(r['scope'] as String),
-      r['target_id'] as String,
-      r['source_version'] as int,
-      r['closing'] == 1,
-      r['attempts'] as int,
-      manual,
-    );
+    final missionsRepo = DriftMissionRepository(db);
+    for (final r in rows) {
+      final scope = AnalysisScope.parse(r['scope'] as String);
+      final targetId = r['target_id'] as String;
+      final manual = (r['status'] as String).startsWith('manual_');
+      // 自动验收先等必选/待补材料提交完成，避免在 evidencePending 阶段过早评价或阻塞后续任务。
+      if (!manual && scope == AnalysisScope.mission) {
+        final detail = await missionsRepo.findDetail(targetId);
+        if (detail != null && detail.phase == MissionPhase.evidencePending) {
+          continue;
+        }
+      }
+      await db.customStatement(
+        'UPDATE analysis_jobs SET status=? WHERE scope=? AND target_id=?',
+        [manual ? 'manual_running' : 'running', scope.name, targetId],
+      );
+      return AnalysisWork(
+        scope,
+        targetId,
+        r['source_version'] as int,
+        r['closing'] == 1,
+        r['attempts'] as int,
+        manual,
+      );
+    }
+    return null;
   });
   @override
   Future<AnalysisInput> input(AnalysisWork w) async {
-    if (w.scope == AnalysisScope.reflection) {
-      return AnalysisInput(
-        await DriftMemoryRepository(db).reflectionInput(),
-        const [],
-      );
-    }
-    if (w.scope == AnalysisScope.memory) {
-      final payload = await records.rows(
-        'SELECT data,timestamp FROM assistant_session_records WHERE session_id=? AND sequence=?',
-        _memorySource(w.id),
-      );
-      return AnalysisInput({
-        'source': w.id,
-        'sourceTimeZone': defaultScheduleTimeZone,
-        'sourceAt': payload.isEmpty
-            ? null
-            : DateTime.fromMillisecondsSinceEpoch(
-                payload.single['timestamp'] as int,
-                isUtc: true,
-              ).toIso8601String(),
-        'userMessage': payload.isEmpty
-            ? ''
-            : _userText(payload.single['data'] as String),
-      }, const []);
-    }
     if (w.scope == AnalysisScope.mission) {
       final d = await DriftMissionRepository(db).findDetail(w.id);
       if (d == null) {
@@ -128,10 +120,13 @@ class DriftAnalysisStore implements AnalysisStore {
           'id': d.mission.id,
           'title': d.mission.title,
           if (d.ownershipInfo case final owner?) ...{
+            'goalId': owner.goal.id,
             'goalTitle': owner.goal.title,
+            'goalStatus': owner.goal.status.name,
             'nodePath': owner.label,
           },
           'policy': d.mission.verificationPolicy.name,
+          'evidencePending': d.phase == MissionPhase.evidencePending,
           'objective': d.executionPlan.objective,
           'steps': d.executionPlan.steps,
           'criteria': d.executionPlan.verificationCriteria,
@@ -145,6 +140,7 @@ class DriftAnalysisStore implements AnalysisStore {
           'failures': d.failures
               .map(
                 (f) => {
+                  'id': f.id,
                   'trigger': f.trigger,
                   'occurredAt': f.occurredAt.toIso8601String(),
                   'category': f.userReasonCategory,
@@ -225,21 +221,6 @@ class DriftAnalysisStore implements AnalysisStore {
       'DELETE FROM analysis_jobs WHERE scope=? AND target_id=? AND source_version=? AND status=?',
       [w.scope.name, w.id, w.version, w.manual ? 'manual_running' : 'running'],
     );
-  }
-
-  String _userText(String encoded) {
-    final message =
-        (jsonDecode(encoded) as Map<String, dynamic>)['message']
-            as Map<String, dynamic>;
-    if (message['role'] != 'user') throw const FormatException('记忆来源不是用户陈述');
-    final text = (message['content'] as List<dynamic>)
-        .whereType<Map<String, dynamic>>()
-        .where((b) => b['type'] == 'text')
-        .map((b) => b['text'])
-        .join()
-        .split('MissionBook 文本附件')
-        .first;
-    return text.length > 8000 ? text.substring(0, 8000) : text;
   }
 
   /// 批量读取同一层级的摘要和展示事实，避免每个子项触发三次 SQL。
@@ -330,65 +311,13 @@ class DriftAnalysisStore implements AnalysisStore {
   }
 
   @override
-  Future<void> ensureReflectionJob() async {
-    await db.customStatement(
-      'INSERT INTO analysis_jobs(scope,target_id,source_version,status,attempts,available_at) '
-      "VALUES('reflection','global',1,'pending',0,?) "
-      'ON CONFLICT(scope,target_id) DO NOTHING',
-      [
-        DateTime.now().millisecondsSinceEpoch +
-            const Duration(minutes: 5).inMilliseconds,
-      ],
-    );
-  }
-
-  @override
-  Future<bool> completeReflection(AnalysisWork w, String json) async {
-    final decoded = jsonDecode(json);
-    final rawActions = decoded is Map ? decoded['actions'] : null;
-    final actions = rawActions is List
-        ? [
-            for (final raw in rawActions)
-              if (raw is Map) Map<String, Object?>.from(raw),
-          ]
-        : const <Map<String, Object?>>[];
-    return db.transaction(() async {
-      await records.lock();
-      final job = await records.rows(
-        'SELECT source_version,status FROM analysis_jobs WHERE scope=? AND target_id=?',
-        [w.scope.name, w.id],
-      );
-      if (job.isEmpty ||
-          job.single['source_version'] != w.version ||
-          job.single['status'] != (w.manual ? 'manual_running' : 'running')) {
-        return false;
-      }
-      await DriftMemoryRepository(db).applyReflection(
-        actions,
-        operationId:
-            'reflection:${w.id}:${DateTime.now().millisecondsSinceEpoch}',
-      );
-      await db.customStatement(
-        "UPDATE analysis_jobs SET status='pending',source_version=source_version+1,"
-        "attempts=0,error=NULL,available_at=? WHERE scope=? AND target_id=?",
-        [
-          DateTime.now().millisecondsSinceEpoch +
-              const Duration(hours: 6).inMilliseconds,
-          w.scope.name,
-          w.id,
-        ],
-      );
-      return true;
-    });
-  }
-
-  @override
   Future<bool> publish(
     AnalysisWork w,
     String content,
     List<Map<String, Object?>> sources,
-    int coverage,
-  ) => db.transaction(() async {
+    int coverage, {
+    String? structuredJson,
+  }) => db.transaction(() async {
     await records.lock();
     final rows = await records.rows(
       'SELECT source_version,status FROM analysis_jobs WHERE scope=? AND target_id=?',
@@ -399,6 +328,18 @@ class DriftAnalysisStore implements AnalysisStore {
         rows.single['status'] != (w.manual ? 'manual_running' : 'running')) {
       return false;
     }
+    MissionDetail? missionDetail;
+    if (w.scope == AnalysisScope.mission) {
+      missionDetail = await DriftMissionRepository(db).findDetail(w.id);
+      if (missionDetail == null || missionDetail.endEvent == null) {
+        return false;
+      }
+      if (structuredJson != null &&
+          MissionEvaluation.tryParse(structuredJson) == null) {
+        throw const FormatException('结构化任务评价 JSON 无效');
+      }
+    }
+    final now = _clock().millisecondsSinceEpoch;
     await db
         .into(db.analysisVersions)
         .insert(
@@ -410,7 +351,8 @@ class DriftAnalysisStore implements AnalysisStore {
             content: content,
             sourcesJson: jsonEncode(sources),
             coverage: coverage,
-            createdAt: DateTime.now().millisecondsSinceEpoch,
+            structuredJson: Value(structuredJson),
+            createdAt: now,
             closing: Value(w.closing),
           ),
         );
@@ -418,9 +360,223 @@ class DriftAnalysisStore implements AnalysisStore {
       "UPDATE analysis_jobs SET status='ready',error=NULL,closing=0 WHERE scope=? AND target_id=?",
       [w.scope.name, w.id],
     );
+    if (missionDetail != null) {
+      await db.customStatement(
+        "UPDATE assistant_skill_applications "
+        "SET outcome_status='invalidated', "
+        "outcome_note='关联任务材料或评价已更新，原结论已失效，待重新检验' "
+        "WHERE mission_id=? AND outcome_status IN ('effective','ineffective') "
+        'AND (evaluation_version IS NULL OR evaluation_version<>?)',
+        [w.id, w.version],
+      );
+    }
     await parents(w.scope, w.id);
+    if (missionDetail != null) {
+      await _enqueueProactiveReview(missionDetail, w.version, now);
+    }
     return true;
   });
+
+  /// 与任务评价同事务落盘主动复查待办；进程在提交后退出也不会丢失复查。
+  Future<void> _enqueueProactiveReview(
+    MissionDetail detail,
+    int analysisVersion,
+    int now,
+  ) async {
+    final end = detail.endEvent!;
+    final blocked =
+        detail.failures.isNotEmpty ||
+        end.userReportedResult == UserReportedResult.notCompleted;
+    final goalId = detail.mission.goalId;
+    const defaultLifetimeMs = 72 * 60 * 60 * 1000;
+    const undoCondition =
+        "NOT (coalesce(question,'') LIKE '已自动调整后续排期：%' AND coalesce(quick_replies_json,'')='[\"撤销本次调整\"]')";
+
+    if (goalId != null && goalId.trim().isNotEmpty) {
+      final goalRows = await records.rows(
+        '''SELECT g.status, g.updated_at,
+                  EXISTS (SELECT 1 FROM app_settings a WHERE a.key = 'goal.archive.' || g.id) AS archived
+           FROM goals g WHERE g.id=?''',
+        [goalId],
+      );
+      if (goalRows.isEmpty) return;
+      final goalStatus = goalRows.single['status'] as String?;
+      final archived = goalRows.single['archived'] == 1;
+      if (goalStatus != 'ACTIVE' || archived) {
+        // 目标已暂停、已达成、已放弃或已归档：停止主动推进并失效旧待办。
+        await db.customStatement(
+          "UPDATE $proactiveInboxTableName SET status='expired', updated_at=? "
+          "WHERE goal_id=? AND status IN ('pending','generating','ready','seen','failed') "
+          'AND $undoCondition',
+          [now, goalId],
+        );
+        return;
+      }
+
+      final kind = blocked ? ProactiveInboxKind.recover : ProactiveInboxKind.plan;
+      final goalUpdatedAt = goalRows.single['updated_at'] as int;
+      final existingPending = await records.rows(
+        "SELECT id, kind, context_json FROM $proactiveInboxTableName "
+        "WHERE goal_id=? AND status='pending' "
+        "AND CASE WHEN json_valid(context_json) THEN json_extract(context_json, '\$.reviewType') ELSE NULL END='goal_review' "
+        'ORDER BY created_at DESC LIMIT 1',
+        [goalId],
+      );
+      if (existingPending.isNotEmpty) {
+        final row = existingPending.single;
+        final existingId = row['id'] as String;
+        final existingKind = ProactiveInboxKind.parse(row['kind'] as String);
+        final mergedKind =
+            (existingKind == ProactiveInboxKind.recover || blocked)
+            ? ProactiveInboxKind.recover
+            : ProactiveInboxKind.plan;
+        final context = _decodeContextMap(row['context_json']);
+        final bound = <String, int>{};
+        final rawBound = context['boundAnalysisVersions'];
+        if (rawBound is Map) {
+          for (final entry in rawBound.entries) {
+            final boundMissionId = entry.key.toString();
+            final boundVersion = entry.value;
+            if (boundVersion is! int) continue;
+            // 合并入箱前剔除已经因更正/撤销而失效的旧任务版本，避免污染新复查。
+            final check = await records.rows(
+              '''SELECT
+                   EXISTS (SELECT 1 FROM missions m WHERE m.id=? AND m.cancelled_at IS NULL) AS mission_exists,
+                   EXISTS (SELECT 1 FROM execution_events e WHERE e.mission_id=? AND e.type='END') AS has_end,
+                   j.source_version AS job_version,
+                   j.status AS job_status
+                 FROM (SELECT 1) AS _seed
+                 LEFT JOIN analysis_jobs j ON j.scope='mission' AND j.target_id=?''',
+              [boundMissionId, boundMissionId, boundMissionId],
+            );
+            final r = check.single;
+            if (r['mission_exists'] == 1 &&
+                r['has_end'] == 1 &&
+                r['job_version'] == boundVersion &&
+                (r['job_status'] == 'ready' ||
+                    r['job_status'] == 'manual_ready')) {
+              bound[boundMissionId] = boundVersion;
+            }
+          }
+        }
+        bound[detail.mission.id] = analysisVersion;
+        final updatedContext = jsonEncode({
+          'reviewType': 'goal_review',
+          'goalId': goalId,
+          'latestMissionId': detail.mission.id,
+          'boundAnalysisVersions': bound,
+          'goalUpdatedAt': goalUpdatedAt,
+        });
+        await db.customStatement(
+          'UPDATE $proactiveInboxTableName '
+          'SET kind=?, mission_id=?, analysis_version=?, context_json=?, updated_at=? '
+          'WHERE id=?',
+          [
+            mergedKind.code,
+            detail.mission.id,
+            analysisVersion,
+            updatedContext,
+            now,
+            existingId,
+          ],
+        );
+        return;
+      }
+
+      // 已有新作答评价发布时，立即取消该目标下冗余的待执行定时检查，提前进入复查。
+      await db.customStatement(
+        "UPDATE $proactiveInboxTableName SET status='expired', updated_at=? "
+        "WHERE goal_id=? AND kind='check_in' AND status IN ('pending','failed') "
+        'AND $undoCondition',
+        [now, goalId],
+      );
+
+      // 旧版本目标复查若正在生成或已展示，新评价发布后立即让其失效，避免重复打扰。
+      await db.customStatement(
+        "UPDATE $proactiveInboxTableName SET status='expired', updated_at=? "
+        "WHERE goal_id=? AND status IN ('generating','ready','seen','failed') "
+        "AND CASE WHEN json_valid(context_json) THEN json_extract(context_json, '\$.reviewType') ELSE NULL END='goal_review' "
+        'AND $undoCondition',
+        [now, goalId],
+      );
+
+      final id = 'goal-review:$goalId:${detail.mission.id}:$analysisVersion';
+      final contextJson = jsonEncode({
+        'reviewType': 'goal_review',
+        'goalId': goalId,
+        'latestMissionId': detail.mission.id,
+        'boundAnalysisVersions': {detail.mission.id: analysisVersion},
+        'goalUpdatedAt': goalUpdatedAt,
+      });
+      await db.customStatement(
+        'INSERT INTO $proactiveInboxTableName '
+        '(id, kind, mission_id, goal_id, analysis_version, dedupe_key, status, '
+        'question, quick_replies_json, draft_plan_json, context_json, error, attempts, '
+        'available_at, created_at, updated_at, expires_at, consumed_at) '
+        "VALUES (?,?,?,?,?,?,'pending',NULL,NULL,NULL,?,NULL,0,0,?,?,?,NULL) "
+        'ON CONFLICT(dedupe_key) DO NOTHING',
+        [
+          id,
+          kind.code,
+          detail.mission.id,
+          goalId,
+          analysisVersion,
+          id,
+          contextJson,
+          now,
+          now,
+          now + defaultLifetimeMs,
+        ],
+      );
+      return;
+    }
+
+    // 独立任务：不虚构目标，保留任务级复盘/恢复。
+    final kind = blocked ? ProactiveInboxKind.recover : ProactiveInboxKind.review;
+    await db.customStatement(
+      "UPDATE $proactiveInboxTableName SET status='expired', updated_at=? "
+      "WHERE mission_id=? AND goal_id IS NULL AND analysis_version<? "
+      "AND status IN ('pending','generating','ready','seen','failed') "
+      "AND CASE WHEN json_valid(context_json) THEN json_extract(context_json, '\$.reviewType') ELSE NULL END='mission_review' "
+      'AND $undoCondition',
+      [now, detail.mission.id, analysisVersion],
+    );
+    final dedupeKey = '${detail.mission.id}:$analysisVersion';
+    final id = '$dedupeKey:${kind.code}';
+    final contextJson = jsonEncode({
+      'reviewType': 'mission_review',
+      'boundAnalysisVersions': {detail.mission.id: analysisVersion},
+    });
+    await db.customStatement(
+      'INSERT INTO $proactiveInboxTableName '
+      '(id, kind, mission_id, goal_id, analysis_version, dedupe_key, status, '
+      'question, quick_replies_json, draft_plan_json, context_json, error, attempts, '
+      'available_at, created_at, updated_at, expires_at, consumed_at) '
+      "VALUES (?,?,?,NULL,?,?,'pending',NULL,NULL,NULL,?,NULL,0,0,?,?,?,NULL) "
+      'ON CONFLICT(dedupe_key) DO NOTHING',
+      [
+        id,
+        kind.code,
+        detail.mission.id,
+        analysisVersion,
+        dedupeKey,
+        contextJson,
+        now,
+        now,
+        now + defaultLifetimeMs,
+      ],
+    );
+  }
+
+  static Map<String, Object?> _decodeContextMap(Object? raw) {
+    if (raw is! String || raw.trim().isEmpty) return const {};
+    try {
+      final decoded = jsonDecode(raw);
+      return decoded is Map ? Map<String, Object?>.from(decoded) : const {};
+    } on FormatException {
+      return const {};
+    }
+  }
   Future<void> parents(AnalysisScope scope, String id) async {
     List<Map<String, Object?>> targets = [];
     if (scope == AnalysisScope.mission) {
@@ -450,7 +606,7 @@ class DriftAnalysisStore implements AnalysisStore {
     bool blocked = false,
     bool interrupted = false,
   }) async {
-    final next = DateTime.now()
+    final next = _clock()
         .add(
           Duration(
             seconds: interrupted ? 5 : 30 * pow(2, min(5, w.attempts)).toInt(),
@@ -501,65 +657,5 @@ class DriftAnalysisStore implements AnalysisStore {
       "INSERT INTO analysis_jobs(scope,target_id,source_version,status,attempts,available_at,closing) VALUES(?,?,1,?,0,0,?) ON CONFLICT(scope,target_id) DO UPDATE SET source_version=source_version+1,status=excluded.status,attempts=0,available_at=0,error=NULL,closing=MAX(closing,excluded.closing)",
       [scope.name, id, manual ? 'manual_pending' : 'pending', closing ? 1 : 0],
     );
-  }
-
-  List<Object> _memorySource(String id) {
-    final pos = id.lastIndexOf(':');
-    return [id.substring(0, pos), int.parse(id.substring(pos + 1))];
-  }
-
-  @override
-  Future<void> saveMemoryCandidates(AnalysisWork w, String json) async {
-    final decoded = jsonDecode(json) as Map<String, dynamic>;
-    final entries = decoded['entries'] as List;
-    final sourceInput = await input(w);
-    final userText = sourceInput.facts['userMessage'] as String;
-    await db.transaction(() async {
-      final current = await records.rows(
-        'SELECT source_version FROM analysis_jobs WHERE scope=? AND target_id=?',
-        [w.scope.name, w.id],
-      );
-      if (current.single['source_version'] != w.version) return;
-      for (final raw in entries.take(5)) {
-        if (raw is! Map) continue;
-        final e = Map<String, Object?>.from(raw);
-        final quote = e['quote'] as String?;
-        final content = e['content'] as String?;
-        final topic = e['topic'] as String?;
-        final layer = e['layer'] as String? ?? 'semantic';
-        // 抽取候选必须有明确主题；空主题不能借助仓储回退正文，避免把
-        // malformed 模型输出伪装成稳定主题，同时不影响同批其他候选。
-        if (e['certainty'] != 'stated' ||
-            quote == null ||
-            quote.trim().isEmpty ||
-            content == null ||
-            content.trim().isEmpty ||
-            topic == null ||
-            topic.trim().isEmpty ||
-            !userText.contains(quote) ||
-            !['identity', 'semantic', 'procedural'].contains(layer)) {
-          continue;
-        }
-        e['id'] = const Uuid().v5(Namespace.url.value, 'memory:${w.id}:$topic');
-        e['layer'] = layer;
-        e['topic'] = topic;
-        e['aliases'] = (e['aliases'] as List?)?.cast<String>() ?? const [];
-        e['sourceKind'] = 'extraction';
-        e['sourceRef'] = 'conversation:${w.id}';
-        e['importance'] = 50;
-        final expiresAt = e['expiresAt'];
-        e['expiresAt'] = expiresAt is int
-            ? expiresAt
-            : expiresAt is String
-            ? DateTime.tryParse(expiresAt)?.millisecondsSinceEpoch
-            : null;
-        try {
-          await DriftMemoryRepository(db).saveMemory(e);
-        } on ArgumentError {
-          // 模型给出的约束缺少有效期限等内容不合规时，跳过该条而不是放弃整批。
-          continue;
-        }
-      }
-    });
   }
 }

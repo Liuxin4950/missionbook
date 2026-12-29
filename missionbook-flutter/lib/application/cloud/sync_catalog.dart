@@ -9,8 +9,8 @@ enum SyncAggregateKind {
   goal,
   record,
   session,
-  memoryItem,
-  memoryTopic,
+  assistantNote,
+  assistantSkill,
   analysis,
   receipt,
   setting,
@@ -65,7 +65,7 @@ class SyncCatalog {
       SyncScopeCategory.tasks,
     SyncAggregateKind.record => SyncScopeCategory.records,
     SyncAggregateKind.session => SyncScopeCategory.sessions,
-    SyncAggregateKind.memoryItem || SyncAggregateKind.memoryTopic =>
+    SyncAggregateKind.assistantNote || SyncAggregateKind.assistantSkill =>
       SyncScopeCategory.memory,
     SyncAggregateKind.analysis => SyncScopeCategory.analysis,
   };

@@ -46,7 +46,7 @@
 
 | 文件 | 职责 |
 | --- | --- |
-| [local/app_database.dart](../../../missionbook-flutter/lib/data/local/app_database.dart) | 连接、`schemaVersion = 21`、旧版拒绝打开、BUSY 重试事务包装 |
+| [local/app_database.dart](../../../missionbook-flutter/lib/data/local/app_database.dart) | 连接、`schemaVersion = 22`、旧版拒绝打开、BUSY 重试事务包装 |
 | [local/tables/mission_tables.dart](../../../missionbook-flutter/lib/data/local/tables/mission_tables.dart) | 任务六表：`missions`、`mission_schedule_revisions`、`execution_plans`、`execution_events`、`failure_records`、`evidence_records` |
 | [repositories/drift_mission_repository.dart](../../../missionbook-flutter/lib/data/repositories/drift_mission_repository.dart) | 仓储外观：连接、`clock`、`_acquireWrite`/`_acquireGlobalWrite`，组合各业务方法 |
 | [repositories/mission_queries.dart](../../../missionbook-flutter/lib/data/repositories/mission_queries.dart) | 查询装配、`findDetail`、分页、统计事实、候选筛选 |

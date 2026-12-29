@@ -29,6 +29,7 @@ class BackupScopePage extends StatefulWidget {
 }
 
 class _BackupScopePageState extends State<BackupScopePage> {
+  late bool _includeMemory = widget.initial.includeMemory;
   late AssistantScope _assistant = widget.initial.assistant;
   late bool _settings = widget.initial.development.includeSettings;
   late bool _logs = widget.initial.development.includeSessionLogs;
@@ -49,6 +50,7 @@ class _BackupScopePageState extends State<BackupScopePage> {
   void _submit() => Navigator.pop(
     context,
     BackupScope(
+      includeMemory: _includeMemory,
       assistant: _assistant,
       development: DevelopmentScope(
         includeSettings: _settings,
@@ -102,7 +104,7 @@ class _BackupScopePageState extends State<BackupScopePage> {
       onConfirm: _submit,
       children: [
         scopeCard('业务数据', [
-          Text('任务、目标、记录、正式材料、长期记忆与助手会话索引。', style: text.bodyLarge),
+          Text('任务、目标、记录、正式材料与助手会话索引。', style: text.bodyLarge),
           const SizedBox(height: AppMetrics.spaceXs),
           Text('当前估算：导出时统计。始终包含。', style: text.bodyMedium),
           const SizedBox(height: AppMetrics.spaceXs),
@@ -111,6 +113,14 @@ class _BackupScopePageState extends State<BackupScopePage> {
             style: text.bodyMedium?.copyWith(
               color: context.appColors.textSecondary,
             ),
+          ),
+          const SizedBox(height: AppMetrics.spaceSm),
+          _option(
+            'memory',
+            '包含个人笔记与自建技能',
+            _includeMemory,
+            (value) => _includeMemory = value,
+            hint: '取消勾选后，备份不包含个人笔记、自建技能与学习偏好设置。',
           ),
         ], key: const Key('backup-scope-business')),
         scopeCard(

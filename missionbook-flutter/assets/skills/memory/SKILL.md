@@ -1,18 +1,26 @@
 ---
 name: memory
-description: 跨会话回忆、保存、更正和清理长期记忆
+description: 读写与忘记分段 Markdown 笔记，维护并实测可复用方法技能
 ---
 
-# 跨会话回忆、保存、更正和清理长期记忆
+# 笔记与方法技能
 
-- 记忆分五层：`identity`（核心身份与偏好）、`semantic`（一般事实）、`procedural`（习惯流程）、`episodic`（跨会话经历）、`observation`（待验证观察，固定 `unverified`）。只有 `stated` 可当作事实。
-- 所有保存与更正（`stated`/`inferred`/`unverified`）均必须提供 `basis`，逐字引用当前用户消息中的连续原文，保留标点换行，不可改写或拼接。
-- 稳定 `topic` 与 `aliases`（同义说法）同时用于检索和上下文自动命中。同一主题已有事实时不静默覆盖；明确更正需先 `memory(method="get")` 固定原条目，再带 `id`、`selectionId`、`itemId` 和原话提交。
-- 闲聊、讨论或仅查看记忆不代表删除授权；清理需先展示清单并经用户明确指定。
+## 个人与目标笔记（`memory`）
 
-## 统一工具速查（`memory`）
+按 `scope`（`personal` 跨目标长期偏好 / `goal` 绑定当前目标的难点、已试方法与待验证点）+ 段落 `title` 唯一定位读写，正文写简洁 Markdown；具体耗时、完成报告与材料回查任务记录，不存笔记。
 
-- **`method="get"`**：按 `goalId`/`layer`/`search`/`offset`/`limit`/`fullContent` 分页检索，返回固定清单 `selectionId` 与条目 `itemId`。
-- **`method="post"`**：新增单条记忆（`content`+`layer`+`basis`，可选 `certainty`/`topic`/`aliases`/`importance`/`goalId`/`expiresAt`）。
-- **`method="update"`**：仅用于用户明确陈述的更正（必填 `id`+`selectionId`+`itemId`+`content`+`basis`，省略 `layer` 继承原值，`aliases` 是最多 10 个字符串的数组，且 `certainty` 必须为 `"stated"`）。`observation` 层固定 `unverified`，不能通过 `update` 改写，如需记录新观察请用 `memory(method="post")`。
-- **`method="delete"`**：按已查询清单永久遗忘指定条目（`mode="forget"`、`selectionId`、`items: [{itemId}]`），不可恢复。
+- **读**：`memory(method="get", scope="personal"|"goal")` 看目录，加 `title` 读正文（支持 `search`/`fullContent=true`）。
+- **写/更正**：`memory(method="post"|"update", scope=..., title=..., content=..., origin=...)`。
+  - `origin="user_stated"`：用户明确陈述或更正，**`basis` 须逐字来自本轮原话**，按同标题覆盖旧结论；临时例外传 `expiresAt`（含时区 ISO 8601）或留当次安排，不覆盖长期偏好。
+  - `origin="ai_observed"`：助手观察，不可覆盖用户声明或锁定段落；默认留 `goal`，多场景印证才提炼到 `personal`。
+- **遗忘**：`memory(method="delete", scope=..., title=...)`（或 `id`），仅在用户明确要求忘记时调用并由用户确认；闲聊或查看不代表授权。
+
+## 可复用方法技能（`skill`）
+
+沉淀通用方法（适用场景、步骤、停止条件、预期变化），纯说明文字，不含个人事实或权限扩展；内置指南只读。
+
+- **发现与阅读**：`skill(method="get")` 看内置与独立技能目录，加 `name` 读正文及近期应用记录。
+- **创建与修订**：`skill(method="post", name=..., description=..., content=..., scope="personal"|"goal")` 新建技能（默认 `trial`，可按把握程度自选 `trial`/`active`）；重复方法用 `update` 修订原项（保留上一版，可选 `expectedOutcome`/`evidenceRefs`/`reason`/`expectedRevision`）。用户手写或锁定技能仅提建议不覆盖。
+- **绑定采纳**：规划会话中实际采用已读正文的技能时，在 `mission(method="post", scope="plan")` 附 `appliedSkill: {"name":"...","itemIds":["..."],"expectedOutcome":"可选"}`（本轮改过该技能时不填）。
+- **实测评价**：`skill(method="update", scope="outcome", applicationId=..., outcomeStatus="effective|ineffective|inconclusive|invalidated", note=...)`。任务完成不等于技能有效；判定 `effective`/`ineffective` 须有有效结构化任务评价及具体 `note` 依据，证据不足保持 `inconclusive`；材料或评价更正导致旧结论变为 `invalidated` 时按最新评价重评。
+- **停用与删除**：`skill(method="delete", name=..., mode="disable"|"delete")`（优先 `disable`，停用后 AI 不可自动恢复；版本回退由用户在技能管理页操作）。

@@ -58,7 +58,7 @@ class OperationReceipts extends Table {
 class ProactiveInbox extends Table {
   TextColumn get id => text()();
   TextColumn get kind => text()();
-  TextColumn get missionId => text()();
+  TextColumn get missionId => text().nullable()();
   TextColumn get goalId => text().nullable()();
   IntColumn get analysisVersion => integer()();
 
@@ -68,6 +68,7 @@ class ProactiveInbox extends Table {
   TextColumn get question => text().nullable()();
   TextColumn get quickRepliesJson => text().nullable()();
   TextColumn get draftPlanJson => text().nullable()();
+  TextColumn get contextJson => text().nullable()();
   TextColumn get error => text().nullable()();
   IntColumn get attempts => integer().withDefault(const Constant(0))();
 
@@ -83,8 +84,9 @@ class ProactiveInbox extends Table {
 
   @override
   List<String> get customConstraints => [
-    "CHECK (kind IN ('review','recover','plan'))",
+    "CHECK (kind IN ('review','recover','plan','check_in'))",
     "CHECK (status IN ('pending','generating','ready','seen','consumed','dismissed','failed','expired'))",
     'CHECK (attempts >= 0)',
+    'CHECK (mission_id IS NOT NULL OR goal_id IS NOT NULL)',
   ];
 }

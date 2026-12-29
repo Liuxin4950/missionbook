@@ -55,12 +55,15 @@ extension AssistantConfiguration on AssistantController {
 
   AgentRuntime _buildRuntime() {
     final configuration = _configuration;
+    final hasUnifiedSkill = _tools.tools.any(
+      (tool) => tool.definition.name == 'skill',
+    );
     return AgentRuntime(
       configuration: configuration,
       store: _sessionStore,
       credentials: _settingsStore.resolveCredential,
       tools: _tools.tools,
-      skills: skills,
+      skills: hasUnifiedSkill ? null : skills,
       authorize: _operationCoordinator._authorize,
       modelOverrides: _overridesFor(configuration),
     );

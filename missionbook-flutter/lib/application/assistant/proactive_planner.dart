@@ -2,14 +2,19 @@ import 'dart:convert';
 
 import 'package:timezone/timezone.dart' as tz;
 
+import '../../domain/calendar_date.dart';
+import '../../domain/entities/assistant_knowledge.dart';
 import '../../domain/entities/proactive_inbox.dart';
 import '../../domain/entities/mission_entities.dart';
+import '../../domain/rules/effective_execution_record.dart';
 import '../../domain/rules/mission_misc_rules.dart';
 import '../goals/goal_service.dart';
+import '../missions/mission_schedulers.dart';
 import '../missions/mission_service.dart';
 import 'assistant_planning_scope.dart';
 import 'assistant_settings.dart';
 import 'assistant_ports.dart';
+import 'proactive_diagnostics.dart';
 
 enum FlexibleFollowUpStage { evening, morning }
 
@@ -36,7 +41,9 @@ class FlexibleFollowUpIdentity {
       '$_prefix${base64Url.encode(utf8.encode(jsonEncode([missionId, scheduleId, stage.name])))}';
 
   static FlexibleFollowUpIdentity? fromItem(ProactiveInboxItem item) {
-    if (!item.id.startsWith(_prefix) ||
+    final missionId = item.missionId;
+    if (missionId == null ||
+        !item.id.startsWith(_prefix) ||
         item.kind != ProactiveInboxKind.recover ||
         item.dedupeKey != item.id) {
       return null;
@@ -46,13 +53,13 @@ class FlexibleFollowUpIdentity {
       final decoded = jsonDecode(utf8.decode(base64Url.decode(encoded)));
       if (decoded is! List ||
           decoded.length != 3 ||
-          decoded[0] != item.missionId ||
+          decoded[0] != missionId ||
           decoded[1] is! String ||
           decoded[2] is! String) {
         return null;
       }
       return FlexibleFollowUpIdentity(
-        missionId: item.missionId,
+        missionId: missionId,
         scheduleId: decoded[1] as String,
         stage: FlexibleFollowUpStage.values.byName(decoded[2] as String),
       );
@@ -93,27 +100,177 @@ class FlexibleFollowUpIdentity {
 /// - microQuestion：仅当缺失关键分支信息时抛出 1 个聚焦短问句
 enum ProactiveDecision { none, directPlan, microQuestion }
 
-/// 主动建议的生成结果；`plan` 与带目标的 `recover` 可附带草案 JSON。
+/// 后台规划可选的笔记更新意图；由应用层统一写入口校验并执行。
+final class ProactiveNoteUpdate {
+  const ProactiveNoteUpdate({
+    required this.scopeKind,
+    required this.title,
+    this.contentMd,
+    this.action = 'upsert',
+    this.expiresAt,
+  });
+
+  final KnowledgeScopeKind scopeKind;
+  final String title;
+  final String? contentMd;
+  final String action;
+  final DateTime? expiresAt;
+}
+
+/// 后台规划可选的技能创建、修订或状态调整意图。
+final class ProactiveSkillUpdate {
+  const ProactiveSkillUpdate({
+    required this.name,
+    this.description,
+    this.contentMd,
+    this.scopeKind = KnowledgeScopeKind.goal,
+    this.status,
+    this.expectedOutcome,
+    this.reason,
+  });
+
+  final String name;
+  final String? description;
+  final String? contentMd;
+  final KnowledgeScopeKind scopeKind;
+  final SkillStatus? status;
+  final String? expectedOutcome;
+  final String? reason;
+}
+
+/// 后台规划对已实际采用技能的检验结果。
+final class ProactiveSkillOutcomeUpdate {
+  const ProactiveSkillOutcomeUpdate({
+    required this.applicationId,
+    required this.status,
+    this.note,
+  });
+
+  final String applicationId;
+  final SkillOutcomeStatus status;
+  final String? note;
+}
+
+/// 草案所采用的技能声明；仅在草案实际落库采纳后才记录为实测样本。
+final class ProactiveAppliedSkill {
+  const ProactiveAppliedSkill({
+    required this.name,
+    this.itemIds = const [],
+    this.expectedOutcome,
+  });
+  final List<String> itemIds;
+
+  final String name;
+  final String? expectedOutcome;
+
+  Map<String, Object?> toJson() => {
+    'name': name,
+    'itemIds': itemIds,
+    if (expectedOutcome != null && expectedOutcome!.trim().isNotEmpty)
+      'expectedOutcome': expectedOutcome!.trim(),
+  };
+}
+
+/// Astra 自主安排的下一次目标级检查；由应用校验时间边界（最短 2 小时、最长 30 天）防循环。
+final class ProactiveNextCheckIn {
+  const ProactiveNextCheckIn({
+    this.afterHours,
+    this.at,
+    this.purpose = '',
+    this.expectedChange,
+    this.cancel = false,
+  });
+
+  static const minDelay = Duration(hours: 2);
+  static const maxDelay = Duration(days: 30);
+
+  final double? afterHours;
+  final DateTime? at;
+  final String purpose;
+  final String? expectedChange;
+  final bool cancel;
+
+  /// 将模型提出的检查时间钳制在安全区间 [now + 2h, now + 30d] 内。
+  DateTime resolveAvailableAt(DateTime nowUtc) {
+    final earliest = nowUtc.add(minDelay);
+    final latest = nowUtc.add(maxDelay);
+    DateTime candidate;
+    if (at != null) {
+      candidate = at!.toUtc();
+    } else if (afterHours != null && afterHours!.isFinite) {
+      candidate = nowUtc.add(Duration(minutes: (afterHours! * 60).round()));
+    } else {
+      candidate = nowUtc.add(const Duration(hours: 24));
+    }
+    if (candidate.isBefore(earliest)) return earliest;
+    if (candidate.isAfter(latest)) return latest;
+    return candidate;
+  }
+}
+
+/// 主动建议的生成结果；`plan` 与带目标的 `recover`/`check_in` 可附带草案 JSON、本轮绑定的原始依据、可选学习更新与下次检查安排。
 class ProactiveGenerationResult {
   const ProactiveGenerationResult({
     required this.question,
     required this.quickReplies,
     this.draftPlanJson,
+    this.contextJson,
+    this.knowledgeRevision,
+    this.noteUpdates = const [],
+    this.skillUpdates = const [],
+    this.skillOutcomes = const [],
+    this.appliedSkill,
+    this.nextCheckIn,
     this.decision = ProactiveDecision.microQuestion,
   });
 
-  const ProactiveGenerationResult.noAction()
-    : question = '',
-      quickReplies = const [],
-      draftPlanJson = null,
-      decision = ProactiveDecision.none;
+  const ProactiveGenerationResult.noAction({
+    this.knowledgeRevision,
+    this.noteUpdates = const [],
+    this.skillUpdates = const [],
+    this.skillOutcomes = const [],
+    this.nextCheckIn,
+  }) : question = '',
+       quickReplies = const [],
+       draftPlanJson = null,
+       contextJson = null,
+       appliedSkill = null,
+       decision = ProactiveDecision.none;
 
   final String question;
   final List<String> quickReplies;
   final String? draftPlanJson;
+  final String? contextJson;
+  final String? knowledgeRevision;
+  final List<ProactiveNoteUpdate> noteUpdates;
+  final List<ProactiveSkillUpdate> skillUpdates;
+  final List<ProactiveSkillOutcomeUpdate> skillOutcomes;
+  final ProactiveAppliedSkill? appliedSkill;
+  final ProactiveNextCheckIn? nextCheckIn;
   final ProactiveDecision decision;
 
   bool get isNoAction => decision == ProactiveDecision.none;
+  bool get hasKnowledgeUpdates =>
+      noteUpdates.isNotEmpty ||
+      skillUpdates.isNotEmpty ||
+      skillOutcomes.isNotEmpty;
+
+  ProactiveGenerationResult withDecisionMeta({
+    String? nextContextJson,
+    String? nextKnowledgeRevision,
+  }) => ProactiveGenerationResult(
+    question: question,
+    quickReplies: quickReplies,
+    draftPlanJson: draftPlanJson,
+    contextJson: nextContextJson ?? contextJson,
+    knowledgeRevision: nextKnowledgeRevision ?? knowledgeRevision,
+    noteUpdates: noteUpdates,
+    skillUpdates: skillUpdates,
+    skillOutcomes: skillOutcomes,
+    appliedSkill: appliedSkill,
+    nextCheckIn: nextCheckIn,
+    decision: decision,
+  );
 }
 
 /// 模型输出不符合严格 JSON 契约时的可读失败；Orchestrator 据此写 failed。
@@ -135,10 +292,17 @@ class ProactivePlanner {
     required Future<String> Function(String prompt, {bool json}) model,
     DateTime Function()? clock,
     Future<String?> Function(String? goalId)? memoryContext,
-    Future<Map<String, Object?>?> Function(String? goalId, String? topic)?
+    Future<Map<String, Object?>?> Function(
+      String? goalId,
+      String? topic, {
+      int? targetPlannedMinutes,
+      bool includeGoalTelemetry,
+      Set<String> requestedSkillNames,
+    })?
     planningProfile,
     this.customRole = _defaultRole,
     this.loadPersona,
+    this.diagnostics,
   }) : _missions = missions,
        _goals = goals,
        _unifiedReader = unifiedReader,
@@ -150,6 +314,7 @@ class ProactivePlanner {
   static bool _defaultRole() => false;
   final bool Function() customRole;
   final Future<AssistantPersona> Function()? loadPersona;
+  final ProactiveDiagnostics? diagnostics;
 
   static const _maxQuestionLength = 500;
   static const _maxQuickReplies = 3;
@@ -163,6 +328,12 @@ class ProactivePlanner {
     'question',
     'quickReplies',
     'draftPlan',
+    'noteUpdates',
+    'skillUpdates',
+    'skillOutcomes',
+    'appliedSkill',
+    'nextCheckIn',
+    'requestSkills',
   };
   static final _datePattern = RegExp(r'^\d{4}-\d{2}-\d{2}$');
 
@@ -172,18 +343,34 @@ class ProactivePlanner {
   final Future<String> Function(String prompt, {bool json}) _model;
   final DateTime Function() _clock;
   final Future<String?> Function(String? goalId)? _memoryContext;
-  final Future<Map<String, Object?>?> Function(String? goalId, String? topic)?
+  final Future<Map<String, Object?>?> Function(
+    String? goalId,
+    String? topic, {
+    int? targetPlannedMinutes,
+    bool includeGoalTelemetry,
+    Set<String> requestedSkillNames,
+  })?
   _planningProfile;
 
-  Future<ProactiveGenerationResult> generate(ProactiveInboxItem item) async {
+  Future<ProactiveGenerationResult> generate(
+    ProactiveInboxItem item, {
+    bool silent = false,
+  }) async {
     final initialPersona = loadPersona == null ? null : await loadPersona!();
     final useCustomRole = initialPersona != null
         ? (initialPersona.customRole != null ||
               initialPersona.role == AssistantRole.reviewer)
         : customRole();
-    final detail = await _missions.findDetail(missionId: item.missionId);
-    if (detail == null) {
+    final missionId = item.missionId;
+    final hasMission = missionId != null && missionId.trim().isNotEmpty;
+    final detail = hasMission
+        ? await _missions.findDetail(missionId: missionId)
+        : null;
+    if (hasMission && detail == null) {
       throw const ProactiveGenerationException('关联任务已删除，无法生成主动建议');
+    }
+    if (!hasMission && (item.goalId == null || item.goalId!.trim().isEmpty)) {
+      throw const ProactiveGenerationException('缺少关联任务或目标，无法生成主动建议');
     }
     final followUp = FlexibleFollowUpIdentity.fromItem(item);
     final triggerSignal =
@@ -197,72 +384,46 @@ class ProactivePlanner {
               : null)
         : null;
     final generatedAt = _clock().toUtc();
-    if (followUp != null && !followUp.isCurrent(detail, generatedAt)) {
+    if (followUp != null &&
+        (detail == null || !followUp.isCurrent(detail, generatedAt))) {
       return const ProactiveGenerationResult.noAction();
     }
-    final mission = await _unifiedReader.getMission(mission: item.missionId);
-    final times = detail.timesAt(generatedAt);
-    final endEvent = detail.endEvent;
-    final today = _dateInZone(generatedAt, detail.schedule.timeZone);
-    final horizonEnd = AssistantPlanningScope.addDays(
-      today,
-      13,
-      detail.schedule.timeZone,
-    );
+    final hasGoal = item.goalId != null && item.goalId!.trim().isNotEmpty;
+    final needsPlanningReview =
+        hasGoal &&
+        (item.kind == ProactiveInboxKind.plan ||
+            item.kind == ProactiveInboxKind.checkIn ||
+            item.kind == ProactiveInboxKind.recover);
+    final timeZone = detail?.schedule.timeZone ?? defaultScheduleTimeZone;
+    final today = _dateInZone(generatedAt, timeZone);
+    final horizonEnd = AssistantPlanningScope.addDays(today, 13, timeZone);
+    final targetPlannedMinutes = detail?.schedule.plannedDurationMinutes;
     final facts = <String, Object?>{
       'today': today,
       'horizonEnd': horizonEnd,
-      'kind': item.kind.name,
+      'kind': item.kind.code,
       'triggerSignal': ?triggerSignal,
       if (followUp != null) 'followUpStage': followUp.stage.name,
-      'mission': mission,
-      'phase': detail.phase.name,
-      'hasStartRecord': detail.hasStarted,
-      'hasEndRecord': endEvent != null,
-      'executionRecordCount': detail.events.length,
-      'scheduledDate': detail.schedule.scheduledDate,
-      'timeZone': detail.schedule.timeZone,
-      'scheduleChangeReason': detail.schedule.changeReason,
-      'scheduleChangedAt': detail.schedule.changedAt.toIso8601String(),
-      'plannedDurationMinutes': detail.schedule.plannedDurationMinutes,
-      'actualFocusMinutes': times.focus.inMinutes,
-      'pausedMinutes': times.paused.inMinutes,
-      'completedAt': endEvent?.occurredAt.toIso8601String(),
-      'completionReport': endEvent?.userReportedResult?.name,
-      'completionReportReason': endEvent?.reason,
-      'failureCount': detail.failures.length,
-      'failures': [
-        for (final failure in detail.failures.take(10))
-          {
-            'category': failure.userReasonCategory,
-            'text': failure.userReasonText,
-          },
-      ],
-      'evidenceCount': detail.effectiveEvidence.length,
-      'evidenceDeadlineAt': detail.schedule.evidenceDeadlineAt
-          ?.toIso8601String(),
+      if (item.kind == ProactiveInboxKind.checkIn && item.context != null)
+        'checkInContext': {
+          if (item.context!['purpose'] != null)
+            'purpose': item.context!['purpose'],
+          if (item.context!['expectedChange'] != null)
+            'expectedChange': item.context!['expectedChange'],
+          if (item.context!['scheduledFor'] != null)
+            'scheduledFor': item.context!['scheduledFor'],
+        },
+      'timeZone': timeZone,
     };
-    if (_planningProfile != null) {
-      final profile = await _planningProfile(item.goalId, detail.mission.title);
-      if (profile != null && profile.isNotEmpty) {
-        facts['userProfile'] = profile;
-      }
-    } else if (item.kind == ProactiveInboxKind.recover) {
-      final memory = await _memoryContext?.call(item.goalId);
-      if (memory != null && memory.trim().isNotEmpty) {
-        facts['memory'] = memory;
-      }
-    }
-    final hasGoal = item.goalId != null && item.goalId!.trim().isNotEmpty;
-    if (item.kind == ProactiveInboxKind.plan ||
-        (item.kind == ProactiveInboxKind.recover && hasGoal)) {
-      final goalId = item.goalId;
-      if (goalId == null) {
-        throw const ProactiveGenerationException('缺少关联目标，无法规划下一步');
-      }
+
+    Map<String, Object?>? decisionContextMap;
+    Map<String, Object?>? triggerAnalysisFromReview;
+    if (needsPlanningReview) {
+      final goalId = item.goalId!.trim();
       final goal = await _goals.reader.findById(goalId);
       if (goal == null) {
-        if (item.kind == ProactiveInboxKind.plan) {
+        if (item.kind == ProactiveInboxKind.plan ||
+            item.kind == ProactiveInboxKind.checkIn) {
           throw const ProactiveGenerationException('关联目标已删除，无法生成主动建议');
         }
       } else {
@@ -272,31 +433,244 @@ class ProactivePlanner {
           'description': goal.description,
           'why': goal.why,
         };
-        facts['planningReview'] = await _unifiedReader.planningReview(
+        final review = await _unifiedReader.planningReview(
           goalId: goalId,
           windowStartDate: today,
           windowEndDate: horizonEnd,
+          targetPlannedMinutes: targetPlannedMinutes,
           limit: 20,
         );
+        facts['planningReview'] = review;
+        final boundVersions = <String, int>{};
+        final existingBound = item.context?['boundAnalysisVersions'];
+        if (existingBound is Map) {
+          for (final entry in existingBound.entries) {
+            if (entry.value is int) {
+              boundVersions[entry.key.toString()] = entry.value as int;
+            }
+          }
+        }
+        final reviewMissionIds = <String>[];
+        final recentEnded = review['recentEnded'] is Map
+            ? (review['recentEnded'] as Map)['items']
+            : null;
+        if (recentEnded is List) {
+          for (final rawEntry in recentEnded) {
+            if (rawEntry is! Map) continue;
+            final entry = Map<String, Object?>.from(rawEntry);
+            final id = entry['missionId'];
+            if (id is! String || id.isEmpty) continue;
+            reviewMissionIds.add(id);
+            final analysis = entry['analysis'];
+            if (analysis is Map) {
+              final analysisMap = Map<String, Object?>.from(analysis);
+              if (id == missionId) {
+                triggerAnalysisFromReview = analysisMap;
+              }
+              final version = analysisMap['source_version'];
+              if (entry['basisUsable'] == true && version is int) {
+                boundVersions[id] = version;
+              }
+            }
+          }
+        }
+        decisionContextMap = <String, Object?>{
+          ...?item.context,
+          'goalId': goalId,
+          'goalUpdatedAt': goal.updatedAt.millisecondsSinceEpoch,
+          if (boundVersions.isNotEmpty) 'boundAnalysisVersions': boundVersions,
+          'reviewMissionIds': reviewMissionIds,
+          if (review['window'] is Map) 'planningWindow': review['window'],
+        };
       }
     }
-    final raw = await _model(
-      _prompt(item, facts, useCustomRole: useCustomRole),
-      json: true,
+
+    if (detail != null) {
+      // 已通过 planningReview 获取该目标下全部任务与评价时直接复用，避免重复查库。
+      final Map<String, Object?>? missionOverview;
+      final Object? missionAnalysis;
+      if (triggerAnalysisFromReview != null) {
+        final projected = missionProjection(detail, generatedAt)
+          ..remove('materials')
+          ..remove('materialsTruncated');
+        projected['analysis'] = triggerAnalysisFromReview;
+        missionOverview = projected;
+        missionAnalysis = triggerAnalysisFromReview;
+      } else {
+        final loaded = await _unifiedReader.getMission(mission: missionId);
+        missionOverview = loaded;
+        missionAnalysis = loaded['analysis'];
+      }
+      final effective = effectiveExecutionRecordOf(detail, now: generatedAt);
+      final endEvent = detail.endEvent;
+      facts.addAll({
+        'mission': missionOverview,
+        'missionAnalysis': ?missionAnalysis,
+        'phase': detail.phase.name,
+        'hasStartRecord': detail.hasStarted,
+        'hasEndRecord': endEvent != null,
+        'executionRecordCount': detail.events.length,
+        'scheduledDate': detail.schedule.scheduledDate,
+        'scheduleChangeReason': detail.schedule.changeReason,
+        'scheduleChangedAt': detail.schedule.changedAt.toIso8601String(),
+        'plannedDurationMinutes': detail.schedule.plannedDurationMinutes,
+        'actualFocusMinutes': effective?.effectiveFocusMinutes,
+        'pausedMinutes': effective?.pausedMinutes,
+        if (effective != null) ...{
+          'durationSource': effective.durationSource.code,
+          'effectiveOccurrenceDate': effective.effectiveOccurrenceDate,
+          'isRetrospective': effective.isRetrospective,
+          'hasUserTimeCorrection': effective.hasUserTimeCorrection,
+          'hasEvidenceCorrection': effective.hasEvidenceCorrection,
+        },
+        'completedAt': endEvent?.occurredAt.toIso8601String(),
+        'completionReport': endEvent?.userReportedResult?.name,
+        'completionReportReason': endEvent?.reason,
+        'failureCount': detail.failures.length,
+        'failures': [
+          for (final failure in detail.failures.take(10))
+            {
+              'category': failure.userReasonCategory,
+              'text': failure.userReasonText,
+            },
+        ],
+        'evidenceCount': detail.effectiveEvidence.length,
+        'evidenceDeadlineAt': detail.schedule.evidenceDeadlineAt
+            ?.toIso8601String(),
+      });
+    }
+
+    String? knowledgeRevision;
+    List<String> unreadSkills = const [];
+    Map<Object?, Object?>? noteRevisions, skillRevisions, loadedSkills;
+    Set<String> applicationIds = const {};
+    void attachProfile(Map<String, Object?> profile) {
+      final visible = Map.of(profile);
+      knowledgeRevision = visible.remove('knowledgeRevision') as String?;
+      noteRevisions = visible.remove('noteRevisions') as Map<Object?, Object?>?;
+      skillRevisions =
+          visible.remove('skillRevisions') as Map<Object?, Object?>?;
+      loadedSkills = visible.remove('loadedSkills') as Map<Object?, Object?>?;
+      unreadSkills =
+          (visible.remove('unreadSkills') as List?)?.cast<String>() ?? const [];
+      final knowledge = visible['knowledge'];
+      final applications = knowledge is Map
+          ? knowledge['skillApplications']
+          : null;
+      applicationIds = {
+        if (applications is List)
+          for (final app in applications.whereType<Map<String, Object?>>())
+            if (app['id'] is String) app['id'] as String,
+      };
+      facts['userProfile'] = visible;
+    }
+
+    if (_planningProfile != null) {
+      // planningReview 已携带同目标估时汇总时，不再二次全量加载目标任务。
+      final profile = await _planningProfile(
+        item.goalId,
+        detail?.mission.title,
+        targetPlannedMinutes: targetPlannedMinutes,
+        includeGoalTelemetry: !facts.containsKey('planningReview'),
+        requestedSkillNames: const {},
+      );
+      if (profile != null && profile.isNotEmpty) {
+        attachProfile(profile);
+      }
+    } else if (item.kind == ProactiveInboxKind.recover) {
+      final memory = await _memoryContext?.call(item.goalId);
+      if (memory != null && memory.trim().isNotEmpty) {
+        facts['memory'] = memory;
+      }
+    }
+
+    final firstPrompt = _prompt(
+      item,
+      facts,
+      useCustomRole: useCustomRole,
+      silent: silent,
     );
+    diagnostics?.recordProactiveModelCall(promptChars: firstPrompt.length);
+    var raw = await _model(firstPrompt, json: true);
+
+    // 若后台规划需要未载入的独立技能正文，最多补读一次，绝不猜测技能正文或无限循环。
+    final requested = _extractSkillRequests(raw, unreadSkills);
+    if (requested.isNotEmpty && _planningProfile != null) {
+      final enrichedProfile = await _planningProfile(
+        item.goalId,
+        detail?.mission.title,
+        targetPlannedMinutes: targetPlannedMinutes,
+        includeGoalTelemetry: !facts.containsKey('planningReview'),
+        requestedSkillNames: requested,
+      );
+      if (enrichedProfile != null && enrichedProfile.isNotEmpty) {
+        attachProfile(enrichedProfile);
+      }
+      final reloadPrompt = _prompt(
+        item,
+        facts,
+        useCustomRole: useCustomRole,
+        allowSkillRequest: false,
+        silent: silent,
+      );
+      diagnostics?.recordProactiveModelCall(
+        promptChars: reloadPrompt.length,
+        isSkillReload: true,
+      );
+      raw = await _model(reloadPrompt, json: true);
+    }
+
     if (loadPersona != null && initialPersona != null) {
       final latestPersona = await loadPersona!();
       if (!initialPersona.sameBehavior(latestPersona)) {
         return const ProactiveGenerationResult.noAction();
       }
     }
-    if (followUp != null) {
-      final current = await _missions.findDetail(missionId: item.missionId);
+    if (followUp != null && hasMission) {
+      final current = await _missions.findDetail(missionId: missionId);
       if (current == null || !followUp.isCurrent(current, _clock().toUtc())) {
         return const ProactiveGenerationResult.noAction();
       }
     }
-    final result = _parse(item, raw);
+    final result = _parse(item, raw, silent: silent);
+    if (decisionContextMap != null ||
+        knowledgeRevision != null ||
+        result.appliedSkill != null) {
+      final applied = silent ? null : result.appliedSkill;
+      final skillId = applied == null ? null : loadedSkills?[applied.name];
+      final revision = skillRevisions?[skillId];
+      final mergedContext = <String, Object?>{
+        ...?item.context,
+        ...?decisionContextMap,
+        'noteRevisions': ?noteRevisions,
+        'skillRevisions': ?skillRevisions,
+        if (applicationIds.isNotEmpty)
+          'applicationIds': applicationIds.toList(),
+        if (!silent &&
+            result.draftPlanJson != null &&
+            applied != null &&
+            applied.itemIds.isNotEmpty &&
+            skillId is String &&
+            revision is int)
+          'pendingAppliedSkill': {
+            'skillId': skillId,
+            'revision': revision,
+            ...applied.toJson(),
+          },
+      };
+      final contextJson = jsonEncode(mergedContext);
+      final enriched = result.withDecisionMeta(
+        nextContextJson: contextJson,
+        nextKnowledgeRevision: knowledgeRevision,
+      );
+      if (!silent && followUp != null) {
+        return _safeFollowUpResult(enriched, followUp.stage).withDecisionMeta(
+          nextContextJson: contextJson,
+          nextKnowledgeRevision: knowledgeRevision,
+        );
+      }
+      return enriched;
+    }
     if (result.isNoAction) return result;
     if (followUp != null) {
       return _safeFollowUpResult(result, followUp.stage);
@@ -304,18 +678,68 @@ class ProactivePlanner {
     return result;
   }
 
+  Set<String> _extractSkillRequests(String raw, List<String> unreadSkills) {
+    if (unreadSkills.isEmpty) return const {};
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return const {};
+      final req = decoded['requestSkills'];
+      if (req is! List || req.isEmpty) return const {};
+      final allowed = {
+        for (final name in unreadSkills) normalizeSkillName(name): name,
+      };
+      final out = <String>{};
+      for (final item in req.take(3)) {
+        if (item is! String) continue;
+        final match = allowed[normalizeSkillName(item)];
+        if (match != null) out.add(match);
+      }
+      return out;
+    } on FormatException {
+      return const {};
+    }
+  }
+
   String _prompt(
     ProactiveInboxItem item,
     Map<String, Object?> facts, {
     required bool useCustomRole,
+    bool allowSkillRequest = true,
+    bool silent = false,
   }) {
     final hasGoal = item.goalId != null && item.goalId!.trim().isNotEmpty;
     final followUp = FlexibleFollowUpIdentity.fromItem(item);
+    final scopeHint = hasGoal ? 'personal|goal' : 'personal';
+    final learningSpec =
+        '可选自主学习字段（即使 decision="none" 也可携带，不需要时省略）：\n'
+        '- noteUpdates: [{"scope":"$scopeHint","title":"标题","content":"Markdown正文","action":"upsert|forget","expiresAt":"可选ISO8601"}]（最多 4 项；${hasGoal ? '观察默认留在当前 goal，' : ''}不得冒充用户声明）\n'
+        '- skillUpdates: [{"name":"技能名","description":"简介","content":"Markdown正文","scope":"$scopeHint","status":"trial|active|disabled","expectedOutcome":"预期变化","reason":"原因"}]（最多 2 项；可按把握程度自选 trial 或 active，用户/锁定技能自动转为建议）\n'
+        '${hasGoal ? '- skillOutcomes: [{"applicationId":"已采纳记录ID","outcomeStatus":"effective|ineffective|inconclusive|invalidated","note":"具体报告/评价依据"}]（仅针对 userProfile.knowledge.skillApplications 中用户实际尝试过的记录，含因材料更正而失效需重评的 invalidated 记录。任务完成不等于技能有效，必须结合执行报告、任务评价与用户是否实际按该版本方法执行的证据判断；证据不足或仅凭推测时必须保持 inconclusive，不得靠主观推测强化自己的方法）\n' : ''}'
+        '${!silent && hasGoal && followUp == null ? '- appliedSkill: {"name":"已读正文的技能名","itemIds":["确实使用此方法的草案条目编号"],"expectedOutcome":"预期变化"}（仅附带 draftPlan 时可选，不含 SKIP；若本轮同时修改了该技能，不要填写 appliedSkill）\n' : ''}'
+        '${!silent && hasGoal && followUp == null ? '- nextCheckIn: {"afterHours":48,"purpose":"下次检查要核实什么","expectedChange":"预期看到的变化"} 或 {"cancel":true}（为当前目标安排唯一一次未来检查，最短 2 小时、最长 30 天；也可指定 at ISO8601）\n' : ''}'
+        '${allowSkillRequest ? '- 若 userProfile.knowledge.skillCatalog 中有你需要先阅读正文再决定的技能，可仅输出 {"requestSkills":["技能名"]} 补读（最多一次），不要猜测未读技能内容。' : ''}';
+
+    if (silent) {
+      return '当前处于静默复盘学习模式（用户已关闭主动联系）。\n'
+          '请基于下面的客观事实与任务评价，仅决定是否需要补充/纠正笔记、更新技能或记录技能实测效果。'
+          '不要生成追问（question）、快捷回复（quickReplies）、排期草案（draftPlan）、appliedSkill 或下次检查（nextCheckIn）。\n'
+          '硬性事实边界：\n'
+          '- 不得编造事实，不得调用工具，不得改写用户完成报告；任务完成报告与目标达成依据分开看。\n'
+          '- 未知耗时为 null，不得按 0 计算。\n'
+          '- 输出 {"decision":"none"} 并在确有依据时附带可选学习字段；无需更新时只输出 {"decision":"none"}。\n'
+          '$learningSpec\n'
+          '事实（JSON）：${jsonEncode(facts)}\n'
+          '只输出一个 JSON 对象，不要输出 Markdown 或额外说明。';
+    }
+
     final header =
-        '${useCustomRole ? '先检查角色正文是否明确承担此类主动跟进。若没有、用户偏好保持安静或不确定，直接输出 {"decision":"none","question":"","quickReplies":[]}。下列场景规则仅在角色允许主动跟进时适用。\n' : ''}'
-        '评估是否需要跟进，最小化提问，'
-        '充分利用自身领域知识库、userProfile（历史日均专注容量/耗时偏差/五层记忆）、'
-        '已提交材料与未来 1–2 周排期事实进行判断。不要调用工具，不要编造事实。\n'
+        '${useCustomRole ? '先检查角色正文是否明确承担此类主动跟进。若没有、用户偏好保持安静或不确定，直接输出 {"decision":"none","question":"","quickReplies":[]}。下列输出格式仅在角色允许主动跟进时适用。\n' : ''}'
+        '你是用户目标推进的主导规划者。请基于下面的客观事实，自行判断当前离目标还差什么、证据是否足够、是否需要打扰用户以及下一步最合适的行动。\n'
+        '硬性事实边界：\n'
+        '- 不得编造事实，不得调用工具，不得改写用户完成报告；任务完成报告与目标达成依据分开看。\n'
+        '- 未知耗时为 null，不得按 0 计算；参考估时数据时注意样本量（sampleCount/sampleStatus）与相近工作量（goalDurationEstimate/goalDurationByWorkload）。\n'
+        '- 可自主选择保持安静（decision="none"）、提 1 个真正影响下一步判断的聚焦问题（decision="micro_question"），或给出具体排期调整草案（decision="direct_plan"）。\n'
+        '${followUp == null ? '$learningSpec\n' : ''}'
         '事实（JSON）：${jsonEncode(facts)}\n'
         '只输出一个 JSON 对象，不要输出 Markdown 或额外说明。';
     const draftSpec =
@@ -329,8 +753,8 @@ class ProactivePlanner {
         '"objective":"可选具体目标",'
         '"steps":["可选步骤"],'
         '"goalNodeId":"可选所属节点ID",'
-        '"reason":"仅 SKIP 可选：如已被本次提交内容覆盖"'
-        '}]}；CREATE 必须填正整数 plannedMinutes（结合 durationBiasRatio 估算）；items 1–$_maxDraftItems 项。';
+        '"reason":"仅 SKIP 可选：说明跳过原因"'
+        '}]}；CREATE 必须填正整数 plannedMinutes；items 1–$_maxDraftItems 项。';
 
     if (item.kind == ProactiveInboxKind.recover && followUp != null) {
       final phaseLabel = followUp.stage == FlexibleFollowUpStage.evening
@@ -339,69 +763,63 @@ class ProactivePlanner {
       return '$header\n场景：$phaseLabel。排期已到或已过，但没有 START 和 END 记录。'
           '无开始记录不代表任务未完成，不得声称用户没有做，也不得推断任务已完成。\n'
           '输出要求：\n'
-          '1. 键只能是 decision、question、quickReplies，禁止 draftPlan。\n'
-          '2. 若当前角色设定不允许主动跟进或用户偏好保持安静，直接输出 {"decision":"none","question":"","quickReplies":[]}。\n'
+          '1. 允许字段仅为 decision、question、quickReplies；禁止 draftPlan 与自主学习字段。\n'
+          '2. 若当前角色设定不允许主动跟进或判断无需打扰，输出 {"decision":"none","question":"","quickReplies":[]}。\n'
           '3. 若适合确认，用简短自然的问题核实任务是否实际完成；未完成时再询问是否改期或遇到卡点。\n'
           '4. 决定跟进时，快捷选项必须包含“已完成，补记记录”和“尚未完成，重新安排”，'
           '可再提供一个说明卡点的选项。\n'
-          '5. 若当前排期带有 changeReason，只能把它作为最近一次变更原因，'
-          '不能据此推断延期次数；避免重复给出相同顺延建议。';
+          '5. 若当前排期带有 changeReason，只能把它作为最近一次变更原因，不能据此推断延期次数。';
     }
 
     final triggerHint = switch (facts['triggerSignal']) {
-      'execution_stuck' => '\n触发线索：当前执行周期内暂停/延长多次（若当前角色设定不允许主动打扰或无需跟进，仍输出 none）。',
-      'evidence_near_deadline' => '\n触发线索：举证材料临近截止（若当前角色设定不允许主动打扰或无需跟进，仍输出 none）。',
-      'evidence_failed' => '\n触发线索：存在失败或材料超时记录（若当前角色设定不允许主动打扰或无需跟进，仍输出 none）。',
+      'execution_stuck' => '\n触发线索：当前执行周期内暂停/延长多次。',
+      'evidence_near_deadline' => '\n触发线索：举证材料临近截止。',
+      'evidence_failed' => '\n触发线索：存在失败或材料超时记录。',
       _ => '',
     };
 
     return switch (item.kind) {
       ProactiveInboxKind.review =>
         '$header\n场景：独立任务已结束且用户报告完成。\n输出要求：\n'
-            '1. 键只能是 decision、question、quickReplies，禁止 draftPlan。\n'
-            '2. 若执行正常且无需额外追问，输出 {"decision":"none","question":"","quickReplies":[]}。\n'
-            '3. 仅当确实有复盘或下一步建议价值时，decision 设为 "micro_question"，'
-            'question 用一句话复盘并提出 1 个确认问句（不超过 $_maxQuestionLength 字），'
-            'quickReplies 为 1–$_maxQuickReplies 个选项（每项不超过 $_maxQuickReplyLength 字）。',
+            '1. 核心交互键为 decision、question、quickReplies，可附带上述可选 personal 学习字段（noteUpdates/skillUpdates）；禁止 draftPlan、appliedSkill、nextCheckIn。\n'
+            '2. 判断无需打扰时，输出 {"decision":"none","question":"","quickReplies":[]}（可附带学习字段）。\n'
+            '3. 若有值得确认或跟进的问题，decision 设为 "micro_question"，'
+            'question 不超过 $_maxQuestionLength 字，quickReplies 为 1–$_maxQuickReplies 个选项（每项不超过 $_maxQuickReplyLength 字）。',
       ProactiveInboxKind.recover when !hasGoal =>
-        '$header\n场景：任务未完成或有失败记录，需要先诊断卡点。事实中的 '
-            'actualFocusMinutes/pausedMinutes/plannedDurationMinutes 是实际专注、'
-            '暂停与计划时长；failures 是失败原因；evidenceCount/evidenceDeadlineAt '
-            '是材料数量与截止；userProfile/memory 是相关只读记忆与历史习惯。\n输出要求：\n'
-            '1. 键只能是 decision、question、quickReplies，禁止 draftPlan。\n'
-            '2. 若当前角色设定不承担主动督促或无需打扰，输出 {"decision":"none","question":"","quickReplies":[]}。\n'
-            '3. 否则 question 只提出 1 个具体卡点短问句，可引用事实中的时长/失败原因；'
-            '非空且不超过 $_maxQuestionLength 字。\n'
-            '4. quickReplies 为 2–3 个具体、可执行的恢复动作，'
-            '每项不超过 $_maxQuickReplyLength 字。\n'
-            '5. 禁止泛泛安慰，禁止直接排新周计划。$triggerHint',
+        '$header\n场景：独立任务未完成或有失败记录。\n输出要求：\n'
+            '1. 核心交互键为 decision、question、quickReplies，可附带上述可选 personal 学习字段（noteUpdates/skillUpdates）；禁止 draftPlan、appliedSkill、nextCheckIn。\n'
+            '2. 判断无需打扰时，输出 {"decision":"none","question":"","quickReplies":[]}（可附带学习字段）。\n'
+            '3. 若需跟进，question 提出 1 个聚焦问题（不超过 $_maxQuestionLength 字），'
+            'quickReplies 为 2–3 个具体选项（每项不超过 $_maxQuickReplyLength 字）。$triggerHint',
       ProactiveInboxKind.recover =>
-        '$header\n场景：目标下的任务未完成或遇到卡点（已附带 failures 与未来 1–2 周 planningReview）。\n输出要求：\n'
-            '1. 键只能是 decision、question、quickReplies、draftPlan。\n'
-            '2. 优先少提问、直接给出可执行排期：\n'
-            '   - 若已有明确失败原因（如时间不够、临时有事、太难），decision 设为 "direct_plan"，'
-            'question 用一句话说明调整方案（不反问用户），quickReplies 可为空数组 []，'
-            '并直接给出 draftPlan（例如：用 CREATE 安排拆分后的下一步或重做任务，并用 RESCHEDULE/UPDATE 顺延受影响的后几天任务）。\n'
-            '   - 仅当完全缺少原因且无法判断是拆小难度还是延后时间时，decision 设为 "micro_question"，'
-            'question 只问 1 个最关键的选择题，quickReplies 为 2–3 个具体、可执行的恢复动作。\n'
-            '3. 禁止泛泛安慰。\n'
-            '4. $draftSpec$triggerHint',
+        '$header\n场景：目标下的任务未完成或遇到卡点。\n输出要求：\n'
+            '1. 核心交互键为 decision、question、quickReplies、draftPlan，可附带上述可选自主学习与 nextCheckIn 字段。\n'
+            '2. 自主判断是否需要保持安静（none）、追问 1 个关键问题（micro_question，附 1–$_maxQuickReplies 个选项），'
+            '或提出排期调整方案（direct_plan，附 draftPlan 与简短说明，quickReplies 可为空数组 []）。\n'
+            '3. $draftSpec$triggerHint',
+      ProactiveInboxKind.checkIn =>
+        '$header\n场景：目标级主动检查（目标当前可能还没有关联任务）。\n输出要求：\n'
+            '1. 核心交互键为 decision、question、quickReplies、draftPlan，可附带上述可选自主学习与 nextCheckIn 字段。\n'
+            '2. 自主判断保持安静（none，可附带 nextCheckIn 安排下次检查或说明等待条件）、提出下一步草案（direct_plan，附 draftPlan），'
+            '或提出 1 个影响下一步方向的聚焦问题（micro_question，优先给 2 个最有区分度的选项，必要时最多 $_maxQuickReplies 个，系统会附带补充入口与跳过）。\n'
+            '3. $draftSpec',
       ProactiveInboxKind.plan =>
-        '$header\n场景：目标下的任务已完成，请结合 recentEnded[].evidencePreview、目标大纲 nodes、'
-            'future 未来排期步骤与 userProfile 实时评估并编排未来 1–2 周任务。\n输出要求：\n'
-            '1. 键只能是 decision、question、quickReplies、draftPlan。\n'
-            '2. 置信度门控与少提问原则：\n'
-            '   - 若刚完成的任务按计划推进、未超前覆盖未来任务且 future 中仍有至少 3 天以上已排任务无需调整：'
-            '输出 {"decision":"none","question":"","quickReplies":[]}（零打扰）。\n'
-            '   - 若提交内容已明显覆盖或掌握了 future 中某些未开始任务，或因进度变化/剩余排期不足需要续排下 1–2 周：'
-            'decision 设为 "direct_plan"，直接生成 draftPlan（覆盖的旧任务用 SKIP，可提前或整合的任务用 RESCHEDULE/UPDATE，缺口用 CREATE 补齐近期 7–14 天），'
-            'question 用一句话简洁说明你做了什么调整（不超过 $_maxQuestionLength 字），quickReplies 可为空数组 []。\n'
-            '   - 仅当遇到重大分叉（必须由用户决定方向）时，才将 decision 设为 "micro_question"，给 1 个短问句和 1–$_maxQuickReplies 个选项。\n'
+        '$header\n场景：目标下有任务完成并产生了最新评价，请综合 missionAnalysis.structured、'
+            'planningReview（含近期已结束任务、未来排期、目标大纲与估时样本）及 userProfile 自主决定下一步。\n输出要求：\n'
+            '1. 核心交互键为 decision、question、quickReplies、draftPlan，可附带上述可选自主学习与 nextCheckIn 字段。\n'
+            '2. 自主在三种结果中择一：\n'
+            '   - decision="none"：当前安排合适或无需额外打扰，输出 {"decision":"none","question":"","quickReplies":[]}（可附带学习或 nextCheckIn）。\n'
+            '   - decision="direct_plan"：依据充分，直接给出针对性的 draftPlan 与简短原因说明（不超过 $_maxQuestionLength 字），quickReplies 可为空数组 []。\n'
+            '   - decision="micro_question"：缺少会改变下一步方向或难度的关键信息时，提出 1 个聚焦短问题，优先提供 2 个最有区分度的选项（最多 $_maxQuickReplies 个）。\n'
             '3. $draftSpec',
     };
   }
 
-  ProactiveGenerationResult _parse(ProactiveInboxItem item, String raw) {
+  ProactiveGenerationResult _parse(
+    ProactiveInboxItem item,
+    String raw, {
+    bool silent = false,
+  }) {
     final Object? decoded;
     try {
       decoded = jsonDecode(raw);
@@ -428,17 +846,49 @@ class ProactivePlanner {
 
     final rawDraft = decoded['draftPlan'];
     final hasGoal = item.goalId != null && item.goalId!.trim().isNotEmpty;
+    final followUp = FlexibleFollowUpIdentity.fromItem(item);
     final draftAllowed =
-        item.kind == ProactiveInboxKind.plan ||
-        (item.kind == ProactiveInboxKind.recover &&
-            hasGoal &&
-            FlexibleFollowUpIdentity.fromItem(item) == null);
+        !silent &&
+        (item.kind == ProactiveInboxKind.plan ||
+            item.kind == ProactiveInboxKind.checkIn ||
+            (item.kind == ProactiveInboxKind.recover &&
+                hasGoal &&
+                followUp == null));
+
+    final noteUpdates = followUp != null
+        ? const <ProactiveNoteUpdate>[]
+        : _parseNoteUpdates(decoded['noteUpdates']);
+    final skillUpdates = followUp != null
+        ? const <ProactiveSkillUpdate>[]
+        : _parseSkillUpdates(decoded['skillUpdates']);
+    final skillOutcomes = followUp != null
+        ? const <ProactiveSkillOutcomeUpdate>[]
+        : _parseSkillOutcomes(decoded['skillOutcomes']);
+
+    // 静默复盘学习模式：彻底忽略联系、草案与下次检查字段，不因未使用的交互字段丢弃学习结果。
+    if (silent) {
+      return ProactiveGenerationResult.noAction(
+        noteUpdates: noteUpdates,
+        skillUpdates: skillUpdates,
+        skillOutcomes: skillOutcomes,
+      );
+    }
+
+    final appliedSkill = _parseAppliedSkill(decoded['appliedSkill']);
+    final nextCheckIn = hasGoal && followUp == null
+        ? _parseNextCheckIn(decoded['nextCheckIn'])
+        : null;
 
     if (explicitDecision == ProactiveDecision.none) {
       if (rawDraft != null) {
         throw const ProactiveGenerationException('decision=none 时不允许附带计划草案');
       }
-      return const ProactiveGenerationResult.noAction();
+      return ProactiveGenerationResult.noAction(
+        noteUpdates: noteUpdates,
+        skillUpdates: skillUpdates,
+        skillOutcomes: skillOutcomes,
+        nextCheckIn: nextCheckIn,
+      );
     }
 
     String? draftPlanJson;
@@ -497,7 +947,209 @@ class ProactivePlanner {
       question: question,
       quickReplies: List.unmodifiable(quickReplies),
       draftPlanJson: draftPlanJson,
+      noteUpdates: noteUpdates,
+      skillUpdates: skillUpdates,
+      skillOutcomes: skillOutcomes,
+      appliedSkill: draftPlanJson == null ? null : appliedSkill,
+      nextCheckIn: nextCheckIn,
       decision: decision,
+    );
+  }
+
+  List<ProactiveNoteUpdate> _parseNoteUpdates(Object? raw) {
+    if (raw == null) return const [];
+    if (raw is! List) {
+      throw const ProactiveGenerationException('noteUpdates 必须是数组');
+    }
+    final out = <ProactiveNoteUpdate>[];
+    for (final entry in raw.take(4)) {
+      if (entry is! Map) {
+        throw const ProactiveGenerationException('noteUpdates 条目必须是对象');
+      }
+      final title = entry['title'];
+      if (title is! String || title.trim().isEmpty) {
+        throw const ProactiveGenerationException('noteUpdates 条目缺少 title');
+      }
+      final scope = entry['scope'] is String
+          ? KnowledgeScopeKind.parse(entry['scope'])
+          : KnowledgeScopeKind.goal;
+      final action = entry['action'] == 'forget' ? 'forget' : 'upsert';
+      final content = entry['content'];
+      if (action == 'upsert' &&
+          (content is! String || content.trim().isEmpty)) {
+        throw const ProactiveGenerationException('noteUpdates 条目缺少 content');
+      }
+      DateTime? expiresAt;
+      final rawExpiresAt = entry['expiresAt'];
+      if (rawExpiresAt != null) {
+        if (rawExpiresAt is! String || rawExpiresAt.trim().isEmpty) {
+          continue;
+        }
+        try {
+          expiresAt = parseZonedInstant(rawExpiresAt.trim(), '笔记有效期');
+        } on ArgumentError {
+          // 跳过单条无效过期时间的临时笔记，既不静默转为永久笔记，也不拖累整轮决策重试。
+          continue;
+        }
+      }
+      out.add(
+        ProactiveNoteUpdate(
+          scopeKind: scope,
+          title: title.trim(),
+          contentMd: content is String ? content.trim() : null,
+          action: action,
+          expiresAt: expiresAt,
+        ),
+      );
+    }
+    return List.unmodifiable(out);
+  }
+
+  List<ProactiveSkillUpdate> _parseSkillUpdates(Object? raw) {
+    if (raw == null) return const [];
+    if (raw is! List) {
+      throw const ProactiveGenerationException('skillUpdates 必须是数组');
+    }
+    final out = <ProactiveSkillUpdate>[];
+    final seenNames = <String>{};
+    for (final entry in raw.take(2)) {
+      if (entry is! Map) {
+        throw const ProactiveGenerationException('skillUpdates 条目必须是对象');
+      }
+      final name = entry['name'];
+      if (name is! String || name.trim().isEmpty) {
+        throw const ProactiveGenerationException('skillUpdates 条目缺少 name');
+      }
+      if (!seenNames.add(normalizeSkillName(name))) {
+        throw const ProactiveGenerationException('同一次决策不能重复修改同一技能');
+      }
+      final scope = entry['scope'] is String
+          ? KnowledgeScopeKind.parse(entry['scope'])
+          : KnowledgeScopeKind.goal;
+      final status = entry['status'] is String
+          ? SkillStatus.parse(entry['status'])
+          : null;
+      if (status == SkillStatus.deleted) {
+        throw const ProactiveGenerationException(
+          'skillUpdates 不允许使用 deleted 状态，如需停用请使用 disabled',
+        );
+      }
+      out.add(
+        ProactiveSkillUpdate(
+          name: name.trim(),
+          description: entry['description'] is String
+              ? (entry['description'] as String).trim()
+              : null,
+          contentMd: entry['content'] is String
+              ? (entry['content'] as String).trim()
+              : null,
+          scopeKind: scope,
+          status: status,
+          expectedOutcome: entry['expectedOutcome'] is String
+              ? (entry['expectedOutcome'] as String).trim()
+              : null,
+          reason: entry['reason'] is String
+              ? (entry['reason'] as String).trim()
+              : null,
+        ),
+      );
+    }
+    return List.unmodifiable(out);
+  }
+
+  List<ProactiveSkillOutcomeUpdate> _parseSkillOutcomes(Object? raw) {
+    if (raw == null) return const [];
+    if (raw is! List) {
+      throw const ProactiveGenerationException('skillOutcomes 必须是数组');
+    }
+    final out = <ProactiveSkillOutcomeUpdate>[];
+    for (final entry in raw.take(4)) {
+      if (entry is! Map) {
+        throw const ProactiveGenerationException('skillOutcomes 条目必须是对象');
+      }
+      final appId = entry['applicationId'];
+      if (appId is! String || appId.trim().isEmpty) {
+        throw const ProactiveGenerationException(
+          'skillOutcomes 缺少 applicationId',
+        );
+      }
+      out.add(
+        ProactiveSkillOutcomeUpdate(
+          applicationId: appId.trim(),
+          status: SkillOutcomeStatus.parse(entry['outcomeStatus']),
+          note: entry['note'] is String
+              ? (entry['note'] as String).trim()
+              : null,
+        ),
+      );
+    }
+    return List.unmodifiable(out);
+  }
+
+  ProactiveAppliedSkill? _parseAppliedSkill(Object? raw) {
+    if (raw == null) return null;
+    if (raw is! Map) {
+      throw const ProactiveGenerationException('appliedSkill 必须是对象');
+    }
+    final name = raw['name'];
+    if (name is! String || name.trim().isEmpty) return null;
+    return ProactiveAppliedSkill(
+      name: name.trim(),
+      itemIds: [
+        if (raw['itemIds'] is List)
+          for (final id in (raw['itemIds'] as List).whereType<String>().take(
+            _maxDraftItems,
+          ))
+            if (id.trim().isNotEmpty) id.trim(),
+      ],
+      expectedOutcome: raw['expectedOutcome'] is String
+          ? (raw['expectedOutcome'] as String).trim()
+          : null,
+    );
+  }
+
+  ProactiveNextCheckIn? _parseNextCheckIn(Object? raw) {
+    if (raw == null) return null;
+    if (raw is! Map) {
+      throw const ProactiveGenerationException('nextCheckIn 必须是对象');
+    }
+    if (raw['cancel'] == true) {
+      return const ProactiveNextCheckIn(cancel: true);
+    }
+    final purpose = raw['purpose'];
+    if (purpose is! String || purpose.trim().isEmpty) {
+      throw const ProactiveGenerationException('nextCheckIn 缺少 purpose');
+    }
+    final cleanPurpose = purpose.trim();
+    if (cleanPurpose.length > 200) {
+      throw const ProactiveGenerationException('nextCheckIn.purpose 过长');
+    }
+    double? afterHours;
+    final rawHours = raw['afterHours'];
+    if (rawHours is num && rawHours.isFinite && rawHours > 0) {
+      afterHours = rawHours.toDouble();
+    }
+    DateTime? at;
+    final rawAt = raw['at'];
+    if (rawAt is String && rawAt.trim().isNotEmpty) {
+      at = DateTime.tryParse(rawAt.trim())?.toUtc();
+      if (at == null) {
+        throw const ProactiveGenerationException('nextCheckIn.at 时间格式无效');
+      }
+    }
+    if (afterHours == null && at == null) {
+      throw const ProactiveGenerationException(
+        'nextCheckIn 必须提供 afterHours 或 at',
+      );
+    }
+    final expected = raw['expectedChange'];
+    return ProactiveNextCheckIn(
+      afterHours: afterHours,
+      at: at,
+      purpose: cleanPurpose,
+      expectedChange: expected is String && expected.trim().isNotEmpty
+          ? expected.trim()
+          : null,
     );
   }
 

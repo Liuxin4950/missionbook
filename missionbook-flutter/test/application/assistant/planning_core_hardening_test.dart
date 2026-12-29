@@ -98,7 +98,7 @@ class _CountingInboxStore implements ProactiveInboxStore {
   int claimCalls = 0;
 
   @override
-  Future<ProactiveInboxItem?> claimNext({required int now}) async {
+  Future<ProactiveInboxItem?> claimNext({required int now, bool reviewsOnly = false}) async {
     claimCalls++;
     return null;
   }

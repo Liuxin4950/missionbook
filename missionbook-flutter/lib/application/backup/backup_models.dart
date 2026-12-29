@@ -8,6 +8,7 @@ import 'backup_service.dart';
 /// 一个可独立导出与替换的数据分区。`rows` 只在导出侧统计，恢复不依赖它。
 enum BackupSection {
   business('business', 'database.json'),
+  memory('memory', 'database.json'),
   assistant('assistant', 'database.json'),
   assistantReadable('assistantReadable', 'assistant-conversations.json'),
   developmentSettings(
@@ -128,11 +129,13 @@ final class DevelopmentScope {
 /// 导出范围整体。业务数据始终全量导出，因此永远不为空。
 final class BackupScope {
   const BackupScope({
+    this.includeMemory = true,
     this.assistant = const AssistantScope(),
     this.development = const DevelopmentScope(),
     this.resources = defaultBackupResources,
   });
 
+  final bool includeMemory;
   final AssistantScope assistant;
   final DevelopmentScope development;
   final Set<BackupResource> resources;

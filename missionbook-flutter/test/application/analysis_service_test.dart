@@ -65,8 +65,9 @@ class _Store implements AnalysisStore {
     AnalysisWork work,
     String content,
     List<Map<String, Object?>> sources,
-    int coverage,
-  ) async {
+    int coverage, {
+    String? structuredJson,
+  }) async {
     writes.add('publish');
     return true;
   }

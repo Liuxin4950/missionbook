@@ -321,7 +321,10 @@ void main() {
       model: (prompt, {imageKey, mime, json = false}) async {
         calls.add(imageKey);
         prompts.add(prompt);
-        return imageKey == null ? '评价完成' : '可见练习截图';
+        if (imageKey != null) return '可见练习截图';
+        return json
+            ? '{"summary":"评价完成","evidenceStatus":"evidence_backed","criteriaChecks":[],"missingInfo":[],"refIds":["report"]}'
+            : '评价完成';
       },
     );
     try {

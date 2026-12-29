@@ -1,4 +1,5 @@
 import '../../../core/theme/colors.dart';
+import '../../../domain/entities/mission_evaluation.dart';
 import '../../../domain/entities/record_entities.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
@@ -52,10 +53,12 @@ class AnalysisPanel extends StatefulWidget {
     required this.scope,
     required this.id,
     this.initiallyExpanded = false,
+    this.waitingForEvidence = false,
   });
   final AnalysisScope scope;
   final String id;
   final bool initiallyExpanded;
+  final bool waitingForEvidence;
   @override
   State<AnalysisPanel> createState() => _AnalysisPanelState();
 }
@@ -207,10 +210,19 @@ class _AnalysisPanelState extends State<AnalysisPanel> {
         final automatic = scope.analysis.automaticFor(widget.scope);
         final mode = manual ? '手动总结' : '自动总结';
         final running = state == 'running';
-        final queued = state == 'pending' && (manual || automatic);
+        final isWaitingEvidence =
+            widget.scope == AnalysisScope.mission &&
+            (widget.waitingForEvidence || a?['waitingForEvidence'] == true);
+        final waitingForMaterials =
+            isWaitingEvidence && !running && (missing || a?['stale'] == true);
+        final queued =
+            !waitingForMaterials && state == 'pending' && (manual || automatic);
         final stale = !missing && a?['stale'] == true;
         final failed = state == 'failed';
         final busy = _requesting || running || (manual && state == 'pending');
+        final evaluation = widget.scope == AnalysisScope.mission
+            ? MissionEvaluation.tryParse(a?['structured'])
+            : null;
         final savedAt = a?['created_at'] as int?;
         final date = savedAt == null
             ? null
@@ -222,6 +234,8 @@ class _AnalysisPanelState extends State<AnalysisPanel> {
             ? '读取失败，请重试'
             : a == null
             ? '正在读取总结状态'
+            : waitingForMaterials
+            ? '等待材料 · 提交后自动验收'
             : switch (state) {
                 'ready' =>
                   updated.isEmpty
@@ -237,14 +251,19 @@ class _AnalysisPanelState extends State<AnalysisPanel> {
                 'blocked' => '$mode暂停 · 请检查模型配置',
                 _ => '尚未触发总结',
               };
-        final status = stale ? '$statusBase · 有新变化待更新' : statusBase;
+        final status = stale && !waitingForMaterials
+            ? '$statusBase · 有新变化待更新'
+            : statusBase;
         final rawError = a?['error'] as String?;
         final showErrorNotice =
             rawError != null &&
             !(state == 'pending' && !automatic && rawError.contains('自动总结已关闭'));
         final items = <Widget>[
           if (running) const LinearProgressIndicator(),
-          if (stale) _statusNotice(context, '以下是上次总结，尚未包含最新变化', isError: false),
+          if (waitingForMaterials)
+            _statusNotice(context, '材料尚未提交，提交后将自动开始验收', isError: false),
+          if (stale && !waitingForMaterials)
+            _statusNotice(context, '以下是上次总结，尚未包含最新变化', isError: false),
           if (scope.analysis.startupError case final startupError?)
             Row(
               children: [
@@ -273,6 +292,12 @@ class _AnalysisPanelState extends State<AnalysisPanel> {
           if (s.hasError)
             TextButton(onPressed: load, child: const Text('摘要读取失败，点击重试')),
           if (a?['content'] != null) _SummaryContent(a!['content'] as String),
+          if (evaluation != null && evaluation.missingInfo.isNotEmpty)
+            _statusNotice(
+              context,
+              '待确认：${evaluation.missingInfo.join('；')}',
+              isError: false,
+            ),
           if (showErrorNotice)
             _statusNotice(
               context,
