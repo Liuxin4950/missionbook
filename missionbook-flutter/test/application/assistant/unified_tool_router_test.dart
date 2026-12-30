@@ -18,7 +18,8 @@ import 'package:mission_book/data/analysis/drift_analysis_store.dart';
 import 'package:mission_book/data/assistant/drift_unified_reader.dart';
 import 'package:mission_book/data/local/app_database.dart';
 import 'package:mission_book/data/repositories/drift_goal_repository.dart';
-import 'package:mission_book/data/repositories/drift_memory_repository.dart';
+import 'package:mission_book/application/memory/assistant_knowledge_service.dart';
+import 'package:mission_book/data/repositories/drift_assistant_knowledge_repository.dart';
 import 'package:mission_book/data/repositories/drift_mission_repository.dart';
 import 'package:mission_book/data/repositories/drift_record_repository.dart';
 import 'package:mission_book/domain/entities/goal_entities.dart';
@@ -33,24 +34,26 @@ void main() {
     final missions = MissionService(DriftMissionRepository(db));
     final goals = goalServiceForTest(DriftGoalRepository(db));
     final records = RecordService(DriftRecordRepository(db), missions);
-    final memory = DriftMemoryRepository(db);
     final analysis = DriftAnalysisStore(db);
     final web = _FakeWebService();
     final usage = _FakeUsageService();
     addTearDown(missions.dispose);
     addTearDown(goals.dispose);
 
+    final knowledge = DriftAssistantKnowledgeRepository(db);
+    addTearDown(knowledge.close);
     final factory = AssistantToolFactory(
       unifiedReader: DriftUnifiedReader(db),
       missions: missions,
       goals: goals,
       records: records,
-      memory: memory,
+      knowledge: AssistantKnowledgeService(knowledge),
       analysis: analysis,
       web: web,
       usage: usage,
     );
     final bound = factory.bind(
+      builtinSkills: planningSkills(hasContextTools: true),
       library: _FakeLibrary(),
       planningVision: (_, _, _) async => 'ok',
       planningDelegate: (_, _, _, _, _, _) async => {'ok': true},
@@ -62,11 +65,7 @@ void main() {
       userMessageId: () => null,
       analyze: (_, {imageKey, mime, json = false}) async => '',
     );
-    final skills = planningSkills(
-      hasContextTools: true,
-      personal: () => '# 技能',
-    );
-    final allTools = [...bound.tools, ...skills.tools];
+    final allTools = bound.tools;
     final names = allTools.map((t) => t.definition.name).toSet();
 
     expect(allTools, hasLength(9));
@@ -114,7 +113,7 @@ void main() {
     expect(
       bound.isWriteTool('memory', {
         'method': 'post',
-        'layer': 'semantic',
+        'title': '个人偏好',
         'content': 'a',
         'basis': 'a',
       }),
@@ -180,12 +179,14 @@ void main() {
     addTearDown(missions.dispose);
     addTearDown(goals.dispose);
     final library = _RecordingLibrary();
+    final knowledge = DriftAssistantKnowledgeRepository(db);
+    addTearDown(knowledge.close);
     final factory = AssistantToolFactory(
       unifiedReader: DriftUnifiedReader(db),
       missions: missions,
       goals: goals,
       records: RecordService(DriftRecordRepository(db), missions),
-      memory: DriftMemoryRepository(db),
+      knowledge: AssistantKnowledgeService(knowledge),
       analysis: DriftAnalysisStore(db),
       web: _FakeWebService(),
       usage: _FakeUsageService(),
@@ -662,7 +663,6 @@ void main() {
     final goalRepo = DriftGoalRepository(db);
     final goals = goalServiceForTest(goalRepo);
     final records = RecordService(DriftRecordRepository(db), missions);
-    final memory = DriftMemoryRepository(db);
     final analysis = DriftAnalysisStore(db);
     addTearDown(missions.dispose);
     addTearDown(goals.dispose);
@@ -675,12 +675,14 @@ void main() {
     );
     await goals.createNode(firstNode);
 
+    final knowledge = DriftAssistantKnowledgeRepository(db);
+    addTearDown(knowledge.close);
     final factory = AssistantToolFactory(
       unifiedReader: DriftUnifiedReader(db),
       missions: missions,
       goals: goals,
       records: records,
-      memory: memory,
+      knowledge: AssistantKnowledgeService(knowledge),
       analysis: analysis,
       web: _FakeWebService(),
       usage: _FakeUsageService(),

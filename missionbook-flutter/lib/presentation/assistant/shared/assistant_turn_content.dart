@@ -10,6 +10,7 @@ import '../../../application/assistant/assistant_controller.dart';
 import '../../../application/assistant/assistant_tool_router.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
+import '../../../domain/entities/interaction_entities.dart';
 import '../../../domain/rules/interaction_rules.dart';
 import '../../widgets/app_chrome.dart';
 import '../../widgets/app_sheets.dart';
@@ -30,6 +31,7 @@ typedef AssistantReplyBuilder =
       AssistantMarkdownSlice? slice,
       bool first,
       bool last,
+      Widget? interaction,
     );
 
 class AssistantTurnContent extends StatelessWidget {
@@ -170,7 +172,6 @@ class AssistantTurnContent extends StatelessWidget {
       AssistantMessage message,
       String key, {
       bool streaming = false,
-      InterruptedModelAttempt? interrupted,
     }) {
       if (streaming && message.content.isEmpty) {
         pendingKey ??= key;
@@ -195,6 +196,28 @@ class AssistantTurnContent extends StatelessWidget {
         }
         return;
       }
+      // 协议块可能跨 TextBlock，按完整消息解析，控件只交给最后一个正文分片。
+      final views = streaming || message.toolCalls.isNotEmpty
+          ? const <AssistantInteractionView>[]
+          : controller.interactionsFor(message);
+      final interaction = views.isEmpty
+          ? null
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (final view in views)
+                  AssistantInteractionCard(
+                    key: ValueKey((view.request.id, view.request.version)),
+                    controller: controller,
+                    view: view,
+                  ),
+              ],
+            );
+      final structured = message.text.contains('```$interactionBlockInfo');
+      var remainingTextBlocks = structured
+          ? message.content.whereType<TextBlock>().length
+          : 0;
       final sections = assistantTurnSections(message, key);
       for (final section in sections) {
         final content = <Widget>[];
@@ -251,13 +274,13 @@ class AssistantTurnContent extends StatelessWidget {
                     ),
             );
           } else if (block is TextBlock) {
-            final displayText = stripInteractionBlocks(
-              block.text,
-              hostAuthored:
-                  message.provider == 'mission_book' &&
-                  message.model == 'proactive',
-            );
-            if (displayText.trim().isEmpty) continue;
+            if (structured && --remainingTextBlocks > 0) continue;
+            final displayText = !structured
+                ? block.text
+                : streaming
+                ? streamingReplyText(message.text)
+                : controller.displayTextFor(message);
+            if (displayText.trim().isEmpty && interaction == null) continue;
             final blockForRender = displayText == block.text
                 ? block
                 : TextBlock(text: displayText);
@@ -276,6 +299,7 @@ class AssistantTurnContent extends StatelessWidget {
                     slices[index],
                     index == 0,
                     index == slices.length - 1,
+                    index == slices.length - 1 ? interaction : null,
                   ),
                 );
               }
@@ -296,6 +320,7 @@ class AssistantTurnContent extends StatelessWidget {
                             null,
                             true,
                             true,
+                            interaction,
                           ) ??
                           AssistantMarkdown(
                             key: ValueKey(blockKey),
@@ -314,6 +339,7 @@ class AssistantTurnContent extends StatelessWidget {
                 null,
                 true,
                 true,
+                null,
               ),
             );
           }
@@ -344,51 +370,58 @@ class AssistantTurnContent extends StatelessWidget {
           }
         }
       }
-      if (!streaming &&
-          message.provider != 'streaming' &&
-          message.provider != 'interrupted') {
-        for (final view in controller.interactionsFor(message)) {
-          addNonProcess(
-            Padding(
-              padding: const EdgeInsets.only(bottom: AppMetrics.spaceSm),
-              child: AssistantInteractionCard(
-                controller: controller,
-                view: view,
-              ),
-            ),
-          );
-        }
-      }
-      if (interrupted != null) {
-        addNonProcess(
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: AppMetrics.spaceSm),
-            child: Text(
-              '本次输出未完成 · ${interrupted.message}${interrupted.willRetry ? '（已安排重试）' : ''}',
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
-          ),
-        );
+      // 入口小气泡本身就是回复容器，无主聊天消息构造器。
+      if (replyBuilder == null && interaction != null) {
+        addNonProcess(interaction);
       }
     }
 
+    // 中断尝试属于诊断记录，不是助手答复。只在原位置保留一个折叠入口，
+    // 不提供消息操作，也不从未提交的文本创建可点击的链接或交互。
+    final byPosition = <int, List<InterruptedModelAttempt>>{};
+    for (final attempt in attempts) {
+      (byPosition[attempt.messageIndex] ??= []).add(attempt);
+    }
     for (var index = 0; index <= messages.length; index++) {
-      for (final attempt in attempts.where(
-        (item) => item.messageIndex == index,
-      )) {
-        final key = '$identity:request:${requestIndex++}';
-        collectRequest(
-          AssistantMessage(
-            content: [
-              if (attempt.thinking.isNotEmpty)
-                ThinkingBlock(text: attempt.thinking),
-              if (attempt.text.isNotEmpty) TextBlock(text: attempt.text),
+      if (byPosition[index] case final failed?) {
+        addNonProcess(
+          AssistantProcess(
+            key: ValueKey('$identity:interrupted:$index'),
+            running: false,
+            needsAttention: false,
+            label: failed.length == 1
+                ? '查看未完成的输出'
+                : '查看未完成的输出（${failed.length} 次）',
+            operationCount: 0,
+            children: [
+              for (final attempt in failed)
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    vertical: AppMetrics.spaceXs,
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (attempt.thinking.isNotEmpty)
+                        AssistantThinking(
+                          text: attempt.thinking,
+                          streaming: false,
+                        ),
+                      if (streamingReplyText(attempt.text) case final partial
+                          when partial.isNotEmpty)
+                        Text(
+                          partial,
+                          style: Theme.of(context).textTheme.bodyLarge,
+                        ),
+                      Text(
+                        attempt.message,
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                    ],
+                  ),
+                ),
             ],
-            provider: 'interrupted',
-            model: 'interrupted',
           ),
-          key,
-          interrupted: attempt,
         );
       }
       if (index < messages.length) {

@@ -2,6 +2,7 @@ import 'package:mission_book/presentation/missions/execution/execution_widgets.d
 import 'dart:async';
 import '../../assistant/entry/assistant_launcher.dart';
 import '../../assistant/entry/assistant_scope.dart';
+import '../../assistant/shared/assistant_display_widgets.dart';
 
 import 'package:flutter/material.dart';
 import '../../widgets/detail_pane.dart';
@@ -499,9 +500,8 @@ class _MissionExecutionPageState
   Widget _proactiveBanner(BuildContext context) {
     final controller = AssistantScope.maybeOf(context)?.controller;
     if (controller == null) return const SizedBox.shrink();
-    return ValueListenableBuilder<List<ProactiveInboxItem>>(
-      valueListenable: controller.proactiveInboxListenable,
-      builder: (context, items, _) {
+    return PageFollowUps(
+      builder: (context, items) {
         ProactiveInboxItem? match;
         for (final item in items) {
           if (item.missionId == widget.detail.mission.id &&
@@ -523,7 +523,6 @@ class _MissionExecutionPageState
     ProactiveInboxItem item,
   ) {
     final question = item.question?.trim() ?? '';
-    final theme = Theme.of(context);
     return Padding(
       padding: const EdgeInsets.only(bottom: AppMetrics.spaceLg),
       child: MaterialBanner(
@@ -537,26 +536,16 @@ class _MissionExecutionPageState
           mainAxisSize: MainAxisSize.min,
           children: [
             Text(
-              question.isEmpty ? '当前任务似乎遇到卡点，要现在处理吗？' : question,
-              style: theme.textTheme.bodyMedium,
+              question.isEmpty
+                  ? AssistantProactiveHintPanel.fallbackText(item.kind)
+                  : question,
+              style: AppTypography.proseStyle(context),
             ),
-            if (item.quickReplies.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.only(top: AppMetrics.spaceXs),
-                child: Wrap(
-                  spacing: AppMetrics.spaceSm,
-                  runSpacing: AppMetrics.spaceXs,
-                  children: [
-                    for (final reply in item.quickReplies)
-                      ActionChip(
-                        key: Key('mission-proactive-reply-${item.id}-$reply'),
-                        label: Text(reply),
-                        onPressed: () =>
-                            unawaited(_openProactive(item, quickReply: reply)),
-                      ),
-                  ],
-                ),
-              ),
+            ProactiveReplyOptions(
+              item: item,
+              onReply: (reply) =>
+                  unawaited(_openProactive(item, quickReply: reply)),
+            ),
           ],
         ),
         actions: [
@@ -620,7 +609,7 @@ class _MissionExecutionPageState
         children: [
           MissionHeading(detail: detail),
           const SizedBox(height: AppMetrics.spaceLg),
-          _proactiveBanner(context),
+          if (reviewSection == null) _proactiveBanner(context),
           Container(
             padding: const EdgeInsets.all(AppMetrics.spaceXl),
             decoration: BoxDecoration(

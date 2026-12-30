@@ -68,6 +68,7 @@ class _PagedReader implements UnifiedReader {
     String? nodeId,
     String? windowStartDate,
     String? windowEndDate,
+    int? targetPlannedMinutes,
     int offset = 0,
     int limit = 10,
   }) async => {

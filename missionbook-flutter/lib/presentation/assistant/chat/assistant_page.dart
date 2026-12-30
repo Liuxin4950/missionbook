@@ -14,6 +14,7 @@ import 'planning_queue_bar.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart' as url_launcher;
 import '../../../application/assistant/assistant_controller.dart';
+import '../../../application/assistant/pending_request_service.dart';
 
 import '../../../application/assistant/development_mode_controller.dart';
 import '../../../application/assistant/development_runtime.dart';
@@ -152,6 +153,25 @@ class _AssistantPageState extends State<AssistantPage> {
   String? _voiceInputError;
   String? _selectedConversationText;
   ValueChanged<bool>? _conversationVisibilityCallback;
+  PendingRequestService? _pending;
+  String _followUpVersion = '';
+
+  List<PendingRequestSummary> get _followUps => [
+    if (_pending case final pending?)
+      for (final item in pending.summaries)
+        if (_isFollowUp(item) && widget.controller.matchesConversation(item))
+          item,
+  ];
+
+  void _pendingChanged() {
+    final next = _followUps
+        .map((item) => '${item.id}:${item.version}')
+        .join('|');
+    if (_followUpVersion == next) return;
+    _followUpVersion = next;
+    _scroll.output(changed: next.isNotEmpty);
+  }
+
   void _controllerChanged() {
     if (_developmentModeSelected) {
       _development.updateModelConfig(widget.controller.providerCatalog);
@@ -289,11 +309,10 @@ class _AssistantPageState extends State<AssistantPage> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     final scope = AssistantScope.maybeOf(context);
-    final visibilityCallback = scope?.onAssistantConversationVisibilityChanged;
-    if (visibilityCallback != _conversationVisibilityCallback) {
-      _conversationVisibilityCallback?.call(false);
-      _conversationVisibilityCallback = visibilityCallback;
-      _conversationVisibilityCallback?.call(true);
+    if (_pending != scope?.pendingRequests) {
+      _pending?.removeListener(_pendingChanged);
+      _pending = scope?.pendingRequests;
+      _pending?.addListener(_pendingChanged);
     }
     final voice = scope?.voice;
     _readAloud = scope?.readAloud;
@@ -374,6 +393,7 @@ class _AssistantPageState extends State<AssistantPage> {
 
   @override
   void dispose() {
+    _pending?.removeListener(_pendingChanged);
     _conversationVisibilityCallback?.call(false);
     widget.controller.removeListener(_controllerChanged);
     widget.controller.liveActivity.removeListener(_liveActivityChanged);
@@ -401,6 +421,20 @@ class _AssistantPageState extends State<AssistantPage> {
   @override
   Widget build(BuildContext context) {
     final controller = widget.controller;
+    final visible =
+        (ModalRoute.isCurrentOf(context) ?? true) &&
+        !_showingSidebarUtility &&
+        !_developmentModeSelected;
+    final callback = visible
+        ? AssistantScope.maybeOf(
+            context,
+          )?.onAssistantConversationVisibilityChanged
+        : null;
+    if (callback != _conversationVisibilityCallback) {
+      _conversationVisibilityCallback?.call(false);
+      _conversationVisibilityCallback = callback;
+      callback?.call(true);
+    }
     return CallbackShortcuts(
       bindings: _pageShortcuts(controller),
       child: Scaffold(
@@ -602,6 +636,7 @@ class _AssistantPageState extends State<AssistantPage> {
 
   Widget _buildPlanningConversation(AssistantController controller) {
     final padding = AppLayout.assistantReadingPadding(context);
+    final pending = AssistantScope.maybeOf(context)?.pendingRequests;
     return DesktopDropOverlay(
       onDropFiles: (paths, {required pasteAsText}) =>
           unawaited(_ingestFilePaths(paths, pasteTextIntoInput: pasteAsText)),
@@ -678,7 +713,9 @@ class _AssistantPageState extends State<AssistantPage> {
                 ),
               Expanded(
                 child: ListenableBuilder(
-                  listenable: controller,
+                  listenable: pending == null
+                      ? controller
+                      : Listenable.merge([controller, pending]),
                   builder: (context, _) {
                     if (controller.initializing &&
                         controller.transcript.isEmpty) {
@@ -688,7 +725,7 @@ class _AssistantPageState extends State<AssistantPage> {
                         ),
                       );
                     }
-                    return _buildConversation(controller);
+                    return _buildConversation(controller, _followUps);
                   },
                 ),
               ),
@@ -699,17 +736,19 @@ class _AssistantPageState extends State<AssistantPage> {
                     onNewSession: controller.isBusy ? null : _newSession,
                   ),
                 ),
-              if (AssistantScope.maybeOf(context)?.pendingRequests == null)
+              if (pending == null)
                 _ProactiveInboxBanner(controller: controller, padding: padding),
-              if (AssistantScope.maybeOf(context)?.pendingRequests != null)
+              if (pending != null)
                 Padding(
                   padding: EdgeInsets.symmetric(horizontal: padding),
                   child: PendingRequestStrip(
-                    service: AssistantScope.of(context).pendingRequests!,
-                    matches: controller.matchesConversation,
+                    service: pending,
+                    matches: (item) =>
+                        !_isFollowUp(item) &&
+                        controller.matchesConversation(item),
                     onOpen: () => _openPendingCenter(context),
-                    onAct: (request, spec) =>
-                        _actPendingRequest(context, request, spec),
+                    onReview: (item) =>
+                        unawaited(_openPendingTarget(context, item)),
                   ),
                 ),
               if (controller.executionProgressListenable case final exec?)
@@ -1497,7 +1536,12 @@ class _AssistantPageState extends State<AssistantPage> {
     AssistantMarkdownSlice? slice,
     bool first,
     bool last,
+    Widget? interaction,
   ) => _MessageBubble(
+    interaction: interaction,
+    replyText: interaction == null
+        ? null
+        : widget.controller.readableReply(message),
     key: ValueKey(key),
     message: message,
     imageCache: _imageCache,
@@ -1587,12 +1631,7 @@ class _AssistantPageState extends State<AssistantPage> {
       return;
     }
     if (choice == 'download_txt' || choice == 'download_md') {
-      final text = message.content
-          .whereType<TextBlock>()
-          .where((block) => AssistantAttachment.textFile(block) == null)
-          .map((block) => block.text)
-          .join('\n')
-          .trim();
+      final text = _messageText(message);
       await _downloadTextAsFile(
         text,
         extension: choice == 'download_md' ? 'md' : 'txt',
@@ -1727,11 +1766,21 @@ class _AssistantPageState extends State<AssistantPage> {
     unawaited(exportLibraryFileWithFeedback(context, library, fileId));
   }
 
+  String _messageText(AgentMessage message) {
+    if (message is AssistantMessage) {
+      return widget.controller.readableReply(message);
+    }
+    return stripInteractionAnswerEnvelope(
+      message.content
+          .whereType<TextBlock>()
+          .where((block) => AssistantAttachment.textFile(block) == null)
+          .map((block) => block.text)
+          .join('\n'),
+    );
+  }
+
   Future<void> _copyMessageText(AgentMessage message) async {
-    final text = message.content
-        .whereType<TextBlock>()
-        .map((block) => block.text)
-        .join('\n');
+    final text = _messageText(message);
     if (text.isEmpty) {
       return;
     }
@@ -1748,11 +1797,7 @@ class _AssistantPageState extends State<AssistantPage> {
   }
 
   Future<void> _editUserMessage(UserMessage message) async {
-    final originalText = message.content
-        .whereType<TextBlock>()
-        .where((block) => AssistantAttachment.textFile(block) == null)
-        .map((block) => block.text)
-        .join('\n');
+    final originalText = _messageText(message);
     final text = await showAppDialog<String>(
       context: context,
       builder: (_) => _EditMessageDialog(initialText: originalText),
@@ -1959,13 +2004,22 @@ class _AssistantPageState extends State<AssistantPage> {
     );
   }
 
-  Widget _buildConversation(AssistantController controller) {
+  bool _isFollowUp(PendingRequestSummary item) =>
+      item.source == PendingRequestSource.proactive ||
+      item.source == PendingRequestSource.supervision;
+
+  Widget _buildConversation(
+    AssistantController controller,
+    List<PendingRequestSummary> followUps,
+  ) {
     final padding = AppLayout.assistantReadingPadding(context);
     final entries = <_ConversationEntry>[];
     void addWidget(Widget widget, {bool tightJoin = false}) => entries.add(
       _ConversationEntry(builder: (_) => widget, tightJoin: tightJoin),
     );
-    if (controller.transcript.isEmpty && controller.localSchedule == null) {
+    if (controller.transcript.isEmpty &&
+        controller.localSchedule == null &&
+        followUps.isEmpty) {
       return KeyedSubtree(
         key: const Key('assistant-conversation-list'),
         child: _Welcome(
@@ -2043,6 +2097,31 @@ class _AssistantPageState extends State<AssistantPage> {
         ),
       );
     }
+    // 跟进由待办队列持有，不写入伪造的模型消息；问题随列表滚动。
+    for (final item in followUps) {
+      addWidget(
+        Material(
+          key: ValueKey(('follow-up', item.id, item.version)),
+          color: Theme.of(context).colorScheme.surfaceContainerLow,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(AppMetrics.radiusLg),
+            side: BorderSide(color: context.appColors.hairline),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppMetrics.spaceLg,
+              vertical: AppMetrics.spaceMd,
+            ),
+            child: PendingRequestPrompt(
+              summary: item,
+              inConversation: true,
+              onAct: (request, spec) =>
+                  _actPendingRequest(context, request, spec),
+            ),
+          ),
+        ),
+      );
+    }
     return NotificationListener<AssistantExpansionNotification>(
       onNotification: (notification) {
         _scroll.expansionChanged(notification.expanded);
@@ -2050,67 +2129,71 @@ class _AssistantPageState extends State<AssistantPage> {
       },
       child: NotificationListener<UserScrollNotification>(
         onNotification: _scroll.userScrolled,
-        child: Stack(
+        child: Column(
           children: [
-            SelectionArea(
-              onSelectionChanged: (content) {
-                _selectedConversationText = content?.plainText;
-              },
-              contextMenuBuilder: (context, state) {
-                final items = state.contextMenuButtonItems
-                    .where((item) => item.type == ContextMenuButtonType.copy)
-                    .toList();
-                final selected = _selectedConversationText?.trim() ?? '';
-                if (selected.isNotEmpty) {
-                  items.add(
-                    ContextMenuButtonItem(
-                      label: '下载',
-                      onPressed: () {
-                        ContextMenuController.removeAny();
-                        unawaited(
-                          _downloadTextAsFile(selected, extension: 'txt'),
-                        );
-                      },
-                    ),
+            Expanded(
+              child: SelectionArea(
+                onSelectionChanged: (content) {
+                  _selectedConversationText = content?.plainText;
+                },
+                contextMenuBuilder: (context, state) {
+                  final items = state.contextMenuButtonItems
+                      .where((item) => item.type == ContextMenuButtonType.copy)
+                      .toList();
+                  final selected = _selectedConversationText?.trim() ?? '';
+                  if (selected.isNotEmpty) {
+                    items.add(
+                      ContextMenuButtonItem(
+                        label: '下载',
+                        onPressed: () {
+                          ContextMenuController.removeAny();
+                          unawaited(
+                            _downloadTextAsFile(selected, extension: 'txt'),
+                          );
+                        },
+                      ),
+                    );
+                  }
+                  return AdaptiveTextSelectionToolbar.buttonItems(
+                    anchors: state.contextMenuAnchors,
+                    buttonItems: items,
                   );
-                }
-                return AdaptiveTextSelectionToolbar.buttonItems(
-                  anchors: state.contextMenuAnchors,
-                  buttonItems: items,
-                );
-              },
-              child: ListView.separated(
-                key: const Key('assistant-conversation-list'),
-                controller: _scroll,
-                keyboardDismissBehavior:
-                    ScrollViewKeyboardDismissBehavior.onDrag,
-                padding: EdgeInsets.fromLTRB(
-                  padding,
-                  AppMetrics.spaceLg,
-                  padding,
-                  AppMetrics.spaceXl,
+                },
+                child: ListView.separated(
+                  key: const Key('assistant-conversation-list'),
+                  controller: _scroll,
+                  keyboardDismissBehavior:
+                      ScrollViewKeyboardDismissBehavior.onDrag,
+                  padding: EdgeInsets.fromLTRB(
+                    padding,
+                    AppMetrics.spaceLg,
+                    padding,
+                    AppMetrics.spaceXl,
+                  ),
+                  itemCount: entries.length,
+                  separatorBuilder: (_, index) => entries[index + 1].tightJoin
+                      ? const SizedBox.shrink()
+                      : const SizedBox(height: AppMetrics.spaceMd),
+                  itemBuilder: (context, index) =>
+                      entries[index].builder(context),
                 ),
-                itemCount: entries.length,
-                separatorBuilder: (_, index) => entries[index + 1].tightJoin
-                    ? const SizedBox.shrink()
-                    : const SizedBox(height: AppMetrics.spaceMd),
-                itemBuilder: (context, index) =>
-                    entries[index].builder(context),
               ),
             ),
             if (_scroll.showJump)
-              Positioned(
-                right: padding,
-                bottom: AppMetrics.spaceMd,
-                child: Semantics(
-                  button: true,
-                  label: '回到最新消息',
-                  child: IconButton.filledTonal(
-                    key: const Key('assistant-jump-to-latest'),
-                    tooltip: '回到最新消息',
-                    style: AppTheme.surfaceIconButtonStyle(context),
-                    onPressed: () => _scroll.follow(animateIn: context),
-                    icon: const Icon(Icons.south_rounded),
+              Align(
+                alignment: AlignmentDirectional.centerEnd,
+                child: Padding(
+                  padding: EdgeInsetsDirectional.only(end: padding),
+                  child: Semantics(
+                    button: true,
+                    label: '回到最新消息',
+                    child: IconButton.filledTonal(
+                      key: const Key('assistant-jump-to-latest'),
+                      tooltip: '回到最新消息',
+                      style: AppTheme.surfaceIconButtonStyle(context),
+                      onPressed: () => _scroll.follow(animateIn: context),
+                      icon: const Icon(Icons.south_rounded),
+                    ),
                   ),
                 ),
               ),

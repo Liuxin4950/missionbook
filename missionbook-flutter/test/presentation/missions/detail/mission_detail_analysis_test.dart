@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -55,9 +57,37 @@ void main() {
     analysis = AnalysisService(
       store: DriftAnalysisStore(database),
       mainBusy: () => false,
-      model: (prompt, {imageKey, mime, json = false}) async => json
-          ? '{"summary":"根据执行报告生成的任务评价","evidenceStatus":"self_report_accepted","criteriaChecks":[],"missingInfo":[],"refIds":["report"]}'
-          : '根据执行报告生成的任务评价',
+      model: (prompt, {imageKey, mime, json = false}) async {
+        const summary = '根据执行报告生成的任务评价';
+        if (!json) return summary;
+        final ids =
+            jsonDecode(
+                  RegExp(
+                    r'"availableRefIds":(\[[^\]]+\])',
+                  ).firstMatch(prompt)!.group(1)!,
+                )
+                as List;
+        final material = ids
+            .where((id) => id != 'report' && id != 'criteria')
+            .firstOrNull;
+        final refs = [material ?? 'report'];
+        return jsonEncode({
+          'summary': summary,
+          'evidenceStatus': material == null
+              ? 'self_report_accepted'
+              : 'evidence_backed',
+          'criteriaChecks': [
+            {
+              'criterion': '完成练习',
+              'basis': '已提交',
+              'status': 'supported',
+              'refIds': refs,
+            },
+          ],
+          'missingInfo': <String>[],
+          'refIds': refs,
+        });
+      },
     );
     final local = tz.TZDateTime.from(now, tz.getLocation('Asia/Shanghai'));
     date =

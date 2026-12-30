@@ -180,7 +180,9 @@ void main() {
           isA<ModelException>().having(
             (error) => error.code,
             'code',
-            'invalid_response',
+            entry.key == '工具输入不是对象'
+                ? 'invalid_tool_arguments'
+                : 'invalid_response',
           ),
         ),
       );

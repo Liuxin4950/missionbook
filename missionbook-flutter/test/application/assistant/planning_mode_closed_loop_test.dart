@@ -12,8 +12,11 @@ import 'package:mission_book/application/assistant/proactive_orchestrator.dart';
 import 'package:mission_book/application/assistant/proactive_planner.dart';
 import 'package:mission_book/application/assistant/user_planning_profile.dart';
 import 'package:mission_book/application/goals/goal_service.dart';
-import 'package:mission_book/application/memory/memory_context.dart';
+import 'package:mission_book/application/memory/assistant_knowledge_service.dart';
+import 'package:mission_book/data/repositories/drift_assistant_knowledge_repository.dart';
+import 'package:mission_book/domain/entities/assistant_knowledge.dart';
 import 'package:mission_book/application/missions/mission_service.dart';
+import 'package:mission_book/data/analysis/drift_analysis_store.dart';
 import 'package:mission_book/data/assistant/drift_proactive_inbox_store.dart';
 import 'package:mission_book/data/assistant/drift_session_store.dart';
 import 'package:mission_book/data/assistant/drift_unified_reader.dart';
@@ -24,28 +27,10 @@ import 'package:mission_book/domain/entities/execution_entities.dart';
 import 'package:mission_book/domain/entities/mission_entities.dart';
 import 'package:mission_book/domain/entities/interaction_entities.dart';
 import 'package:mission_book/domain/entities/proactive_inbox.dart';
-import 'package:mission_book/domain/entities/record_entities.dart';
 import 'package:mission_book/domain/rules/interaction_rules.dart';
-import 'package:mission_book/domain/repositories/repositories.dart';
 
 import '../../support/assistant_fakes.dart';
 import '../../support/service_fixtures.dart';
-
-class _UnusedMemoryRepo implements MemoryRepository {
-  @override
-  dynamic noSuchMethod(Invocation invocation) =>
-      throw StateError('不应调用 ${invocation.memberName}');
-}
-
-class _StubMemoryAssembler extends MemoryContextAssembler {
-  _StubMemoryAssembler(this.resultText) : super(memory: _UnusedMemoryRepo());
-
-  final String resultText;
-
-  @override
-  Future<MemoryContextResult> assemble({String? goalId, String? topic}) async =>
-      MemoryContextResult(resultText, const []);
-}
 
 class _FailOnceConsumeInboxStore extends DriftProactiveInboxStore {
   _FailOnceConsumeInboxStore(super.db);
@@ -189,6 +174,33 @@ void main() {
     controller = assistant;
     await assistant.initialize();
     return assistant;
+  }
+
+  Future<AnalysisWork> publishReview(MissionDetail detail) async {
+    final analysis = DriftAnalysisStore(db, clock: () => now);
+    final work = (await analysis.claim())!;
+    expect(work.id, detail.mission.id);
+    expect(await analysis.publish(work, '完成阶段复盘', const [], 100), isTrue);
+    return work;
+  }
+
+  Future<ProactiveInboxItem> generateReview(
+    ProactiveOrchestrator orchestrator,
+    MissionDetail detail,
+  ) async {
+    await orchestrator.start();
+    await orchestrator.onAnalysisPublished(await publishReview(detail));
+    for (var attempt = 0; attempt < 200; attempt++) {
+      final item = (await inbox.list()).singleWhere(
+        (i) => i.kind == ProactiveInboxKind.plan,
+      );
+      if (item.status != ProactiveInboxStatus.pending &&
+          item.status != ProactiveInboxStatus.generating) {
+        return item;
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+    fail('等待目标复盘生成超时');
   }
 
   Future<ProactiveInboxItem> enqueueReadyDraft({
@@ -359,14 +371,24 @@ void main() {
       failureText: '临时有事打断',
     );
 
+    final notes = DriftAssistantKnowledgeRepository(db, clock: () => now);
+    addTearDown(notes.close);
+    final knowledge = AssistantKnowledgeService(notes, clock: () => now);
+    await knowledge.writeNote(
+      scopeKind: KnowledgeScopeKind.personal,
+      title: '时段偏好',
+      contentMd: '偏好在晚上专注学习',
+      origin: NoteOrigin.userStated,
+      actor: KnowledgeActor.userStated,
+    );
     final builder = UserPlanningProfileBuilder(
       missions: missions,
-      memory: _StubMemoryAssembler('偏好在晚上专注学习'),
+      knowledge: knowledge,
       clock: () => now,
     );
 
     final profile = await builder.build(goalId: goal.id, topic: '系统设计');
-    expect(profile['memory'], '偏好在晚上专注学习');
+    expect(jsonEncode(profile['knowledge']), contains('偏好在晚上专注学习'));
     final telemetry = profile['telemetry'] as Map<String, Object?>;
     expect(telemetry['recentEndedCount'], 2);
     expect(telemetry['completedCount'], 1);
@@ -427,9 +449,16 @@ void main() {
       missions: missions,
       goals: goals,
       unifiedReader: DriftUnifiedReader(db),
-      planningProfile: (goalId, topic) async => {
-        'telemetry': {'completionRate': 0.5},
-      },
+      planningProfile:
+          (
+            goalId,
+            topic, {
+            targetPlannedMinutes,
+            includeGoalTelemetry = true,
+            requestedSkillNames = const <String>{},
+          }) async => {
+            'telemetry': {'completionRate': 0.5},
+          },
       model: (prompt, {bool json = false}) async {
         capturedPrompts.add(prompt);
         return jsonEncode({
@@ -517,14 +546,8 @@ void main() {
       );
       addTearDown(orchestrator.dispose);
 
-      await orchestrator.start();
-      await orchestrator.onAnalysisPublished(
-        AnalysisWork(AnalysisScope.mission, completed.mission.id, 1, false),
-      );
-
-      final item = await inbox.findById('${completed.mission.id}:1:plan');
-      expect(item, isNotNull);
-      expect(item!.status, ProactiveInboxStatus.expired);
+      final item = await generateReview(orchestrator, completed);
+      expect(item.status, ProactiveInboxStatus.expired);
     },
   );
 
@@ -595,14 +618,8 @@ void main() {
     );
     addTearDown(orchestrator.dispose);
 
-    await orchestrator.start();
-    await orchestrator.onAnalysisPublished(
-      AnalysisWork(AnalysisScope.mission, completed.mission.id, 1, false),
-    );
-
-    final item = await inbox.findById('${completed.mission.id}:1:plan');
-    expect(item, isNotNull);
-    expect(item!.status, ProactiveInboxStatus.ready);
+    final item = await generateReview(orchestrator, completed);
+    expect(item.status, ProactiveInboxStatus.ready);
     expect(item.question, '检测到基础已掌握，已跳过冗余任务并前移联调任务。');
     expect(item.quickReplies, isEmpty);
     expect(item.draftPlanJson, isNotEmpty);
@@ -794,12 +811,14 @@ void main() {
           },
         ],
       });
-      final item1 = await enqueueReadyDraft(
-        id: '${finished.mission.id}:1:plan',
-        missionId: finished.mission.id,
-        goalId: goal.id,
+      final work = await publishReview(finished);
+      final item1 = (await inbox.claimNext(now: nowMs))!;
+      expect(item1.context?['boundAnalysisVersions'], {work.id: work.version});
+      await inbox.completeGeneration(
+        item1.id,
+        now: nowMs,
         question: '要直接加上明天的真题套卷吗？',
-        quickReplies: const ['换到周六'],
+        quickRepliesJson: jsonEncode(['换到周六']),
         draftPlanJson: draftJson1,
       );
 

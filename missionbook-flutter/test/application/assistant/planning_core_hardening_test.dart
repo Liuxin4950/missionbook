@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:typed_data';
 
 import 'package:drift/native.dart';
 import 'package:flutter/foundation.dart';
@@ -96,10 +95,19 @@ class _LiveAdapter implements PendingRequestAdapter {
 
 class _CountingInboxStore implements ProactiveInboxStore {
   int claimCalls = 0;
+  final firstClaim = Completer<void>();
+  final secondClaim = Completer<void>();
+  Completer<void>? pauseClaim;
 
   @override
-  Future<ProactiveInboxItem?> claimNext({required int now, bool reviewsOnly = false}) async {
+  Future<ProactiveInboxItem?> claimNext({
+    required int now,
+    bool reviewsOnly = false,
+  }) async {
     claimCalls++;
+    if (claimCalls == 1) firstClaim.complete();
+    if (claimCalls == 2) secondClaim.complete();
+    await pauseClaim?.future;
     return null;
   }
 
@@ -121,8 +129,10 @@ class _CountingInboxStore implements ProactiveInboxStore {
 
 class _NoopPlanner implements ProactivePlanner {
   @override
-  Future<ProactiveGenerationResult> generate(ProactiveInboxItem item) async =>
-      const ProactiveGenerationResult.noAction();
+  Future<ProactiveGenerationResult> generate(
+    ProactiveInboxItem item, {
+    bool silent = false,
+  }) async => const ProactiveGenerationResult.noAction();
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -294,9 +304,20 @@ void main() {
       maintenanceInterval: const Duration(minutes: 10),
     );
     await orchestrator.start();
-    final initialClaims = inbox.claimCalls;
+    await inbox.firstClaim.future;
     await Future<void>.delayed(const Duration(milliseconds: 220));
-    expect(inbox.claimCalls, initialClaims);
+    expect(inbox.claimCalls, 1);
+
+    // 领取中的两个新信号只触发一次补查，避免丢失刚发布的评价。
+    final gate = inbox.pauseClaim = Completer<void>();
+    final draining = orchestrator.kick();
+    await inbox.secondClaim.future.timeout(const Duration(seconds: 2));
+    await orchestrator.kick();
+    await orchestrator.kick();
+    gate.complete();
+    await draining;
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    expect(inbox.claimCalls, 3);
     await orchestrator.dispose();
     await db.close();
   });

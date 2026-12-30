@@ -9,7 +9,8 @@ import '../../../domain/calendar_date.dart';
 import '../../../domain/entities/interaction_entities.dart';
 import '../../../domain/rules/interaction_rules.dart';
 import '../../widgets/app_date_picker.dart';
-import '../../widgets/app_chrome.dart';
+import '../../../domain/entities/pending_request.dart';
+import 'pending_request_center.dart';
 
 /// 普通回复与主动提示共用的选项渲染；推荐只做标记，不默认选中或提交。
 class AssistantInteractionOptions extends StatelessWidget {
@@ -20,22 +21,21 @@ class AssistantInteractionOptions extends StatelessWidget {
     required this.onSelected,
     this.selectedIds = const {},
     this.keyFor,
+    this.trailing,
   });
 
   final List<InteractionOption> options;
   final bool enabled;
   final ValueChanged<InteractionOption> onSelected;
   final Set<String> selectedIds;
+  final Widget? trailing;
   final Key Function(InteractionOption option)? keyFor;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    return Wrap(
-      crossAxisAlignment: WrapCrossAlignment.center,
-      spacing: AppMetrics.spaceSm,
-      runSpacing: AppMetrics.spaceXs,
+    return RequestActions(
       children: [
         for (final option in options)
           Builder(
@@ -56,12 +56,7 @@ class AssistantInteractionOptions extends StatelessWidget {
                         ),
                         const SizedBox(width: AppMetrics.spaceXs),
                       ],
-                      Flexible(
-                        child: Text(
-                          option.label,
-                          style: theme.textTheme.titleMedium,
-                        ),
-                      ),
+                      Flexible(child: Text(option.label)),
                       if (option.recommended) ...[
                         const SizedBox(width: AppMetrics.spaceXs),
                         Text(
@@ -89,27 +84,31 @@ class AssistantInteractionOptions extends StatelessWidget {
               return Semantics(
                 button: true,
                 selected: selected,
-                label: [
-                  option.label,
-                  if (option.recommended) '推荐',
-                  if (option.description != null) option.description!,
-                ].join('，'),
                 child: selected
                     ? FilledButton.tonal(
                         key: key,
                         onPressed: onTap,
                         child: label,
                       )
-                    : OutlinedButton(key: key, onPressed: onTap, child: label),
+                    : TextButton(
+                        key: key,
+                        style: requestActionStyle(
+                          context,
+                          PendingRequestAction.answer,
+                        ),
+                        onPressed: onTap,
+                        child: label,
+                      ),
               );
             },
           ),
+        ?trailing,
       ],
     );
   }
 }
 
-/// 消息正文下方的类型化交互卡片；普通选择一次即答，多选先编辑再提交。
+/// 原回复内部的类型化交互；普通选择一次即答，多选先编辑再提交。
 class AssistantInteractionCard extends StatefulWidget {
   const AssistantInteractionCard({
     super.key,
@@ -134,7 +133,6 @@ class _AssistantInteractionCardState extends State<AssistantInteractionCard> {
   DateTime? _date;
   TimeOfDay? _time;
   late final TextEditingController _duration;
-  late final TextEditingController _freeText;
 
   InteractionRequest get _request => widget.view.request;
 
@@ -142,13 +140,11 @@ class _AssistantInteractionCardState extends State<AssistantInteractionCard> {
   void initState() {
     super.initState();
     _duration = TextEditingController();
-    _freeText = TextEditingController();
     _syncRequestInputs(_request);
   }
 
   void _syncRequestInputs(InteractionRequest request) {
     _duration.text = request.suggestedMinutes?.toString() ?? '';
-    _freeText.clear();
     _selected.clear();
     _date = null;
     _time = null;
@@ -181,7 +177,6 @@ class _AssistantInteractionCardState extends State<AssistantInteractionCard> {
   @override
   void dispose() {
     _duration.dispose();
-    _freeText.dispose();
     super.dispose();
   }
 
@@ -192,7 +187,11 @@ class _AssistantInteractionCardState extends State<AssistantInteractionCard> {
       _message = null;
     });
     final result = await widget.controller.submitInteraction(answer);
-    if (!mounted) return;
+    if (!mounted ||
+        _request.id != answer.requestId ||
+        _request.version != answer.version) {
+      return;
+    }
     setState(() {
       _submitting = false;
       _message = result.message;
@@ -259,9 +258,16 @@ class _AssistantInteractionCardState extends State<AssistantInteractionCard> {
   }
 
   Future<void> _submitFreeText() async {
-    final text = _freeText.text.trim();
-    if (text.isEmpty) {
-      setState(() => _message = '请输入回答内容');
+    final request = _request;
+    final text = await requestSupplement(
+      context,
+      maxLength: maxInteractionTextLength,
+    );
+    if (!mounted ||
+        text == null ||
+        request.id != _request.id ||
+        request.version != _request.version ||
+        widget.view.state != InteractionState.open) {
       return;
     }
     await _submit(
@@ -308,181 +314,89 @@ class _AssistantInteractionCardState extends State<AssistantInteractionCard> {
             ? submittedAnswer
             : null);
     final answered = view.state == InteractionState.answered || answer != null;
-    if (answered && answer != null) {
-      return _shell(
-        context,
-        key: ValueKey('interaction-card-${request.id}'),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Icon(
-                  Icons.check_circle_outline_rounded,
-                  size: AppMetrics.iconMd,
-                  color: context.appColors.primary,
-                ),
-                const SizedBox(width: AppMetrics.spaceSm),
-                Expanded(
-                  child: Text(
-                    '已回答：${formatInteractionAnswerValue(request, answer)}',
-                    key: ValueKey('interaction-answered-${request.id}'),
-                    style: theme.textTheme.bodyMedium,
-                  ),
-                ),
-              ],
-            ),
-            if (view.resultMessage case final resultMessage?)
-              Padding(
-                padding: const EdgeInsets.only(
-                  left: AppMetrics.iconMd + AppMetrics.spaceSm,
-                  top: AppMetrics.spaceXs,
-                ),
-                child: Text(
-                  resultMessage,
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: context.appColors.textSecondary,
-                  ),
-                ),
-              ),
-          ],
-        ),
-      );
-    }
+    final showQuestion = !view.displayText.endsWith(request.question);
     final disabled = view.state != InteractionState.open || _stale;
-    if (disabled) {
-      return _shell(
-        context,
-        key: ValueKey('interaction-card-${request.id}'),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Icon(
-              Icons.history_rounded,
-              size: AppMetrics.iconMd,
-              color: context.appColors.textSecondary,
-            ),
-            const SizedBox(width: AppMetrics.spaceSm),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(request.question, style: theme.textTheme.bodyMedium),
-                  const SizedBox(height: AppMetrics.spaceXs),
-                  Text(
-                    _message ?? '该问题已过期，可在输入框重新提问或重新规划',
-                    key: ValueKey('interaction-stale-${request.id}'),
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: context.appColors.textSecondary,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      );
-    }
-    final enabled = !_submitting;
+    final enabled = !_submitting && !disabled && !answered;
     final children = <Widget>[
-      Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(
-            Icons.question_answer_outlined,
-            size: AppMetrics.iconMd,
+      if (showQuestion)
+        Text(
+          request.question,
+          key: ValueKey('interaction-question-${request.id}'),
+          style: AppTypography.proseStyle(context),
+        ),
+      if (answered && answer != null)
+        Text(
+          '已回答：${formatInteractionAnswerValue(request, answer)}',
+          key: ValueKey('interaction-answered-${request.id}'),
+          style: theme.textTheme.labelMedium?.copyWith(
             color: context.appColors.primary,
           ),
-          const SizedBox(width: AppMetrics.spaceSm),
-          Expanded(
-            child: Text(
-              request.question,
-              key: ValueKey('interaction-question-${request.id}'),
-              style: theme.textTheme.titleSmall,
-            ),
+        )
+      else if (disabled)
+        Text(
+          _message ?? '已失效',
+          key: ValueKey('interaction-stale-${request.id}'),
+          style: theme.textTheme.bodySmall?.copyWith(
+            color: context.appColors.textSecondary,
           ),
-        ],
-      ),
-      if (request.proposal?.summary case final summary?)
-        Padding(
-          padding: const EdgeInsets.only(top: AppMetrics.spaceXs),
-          child: Text(
-            summary,
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: context.appColors.textSecondary,
-            ),
-          ),
-        ),
-      const SizedBox(height: AppMetrics.spaceSm),
-      ..._body(context, request, enabled),
-      if (request.recommendedOptionId case final recommended?)
-        if (request.optionById(recommended) case final option?)
+        )
+      else ...[
+        if (request.proposal?.summary case final summary?)
           Padding(
             padding: const EdgeInsets.only(top: AppMetrics.spaceXs),
             child: Text(
-              '推荐选项：${option.label}（需要你确认）',
+              summary,
               style: theme.textTheme.bodySmall?.copyWith(
                 color: context.appColors.textSecondary,
               ),
             ),
           ),
-      if (request.allowFreeText)
-        Padding(
-          padding: const EdgeInsets.only(top: AppMetrics.spaceSm),
-          child: Row(
-            children: [
-              Expanded(
-                child: TextField(
-                  key: ValueKey('interaction-free-${request.id}'),
-                  controller: _freeText,
-                  enabled: enabled,
-                  minLines: 1,
-                  maxLines: 3,
-                  decoration: const InputDecoration(
-                    hintText: '自由输入回答',
-                    isDense: true,
-                  ),
-                ),
-              ),
-              const SizedBox(width: AppMetrics.spaceSm),
-              OutlinedButton(
-                key: ValueKey('interaction-free-submit-${request.id}'),
-                onPressed: enabled ? _submitFreeText : null,
-                child: const Text('发送'),
-              ),
-            ],
+        const SizedBox(height: AppMetrics.spaceSm),
+        ..._body(context, request, enabled),
+        if (request.allowFreeText &&
+            (request.kind == InteractionKind.multiChoice ||
+                request.kind == InteractionKind.dateTime ||
+                request.kind == InteractionKind.duration))
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: _supplement(request, enabled),
           ),
-        ),
-      if (_message case final message?)
-        Padding(
-          padding: const EdgeInsets.only(top: AppMetrics.spaceSm),
-          child: Text(
-            message,
-            key: ValueKey('interaction-message-${request.id}'),
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: _stale
-                  ? context.appColors.error
-                  : context.appColors.textSecondary,
+        if (_message case final message?)
+          Padding(
+            padding: const EdgeInsets.only(top: AppMetrics.spaceSm),
+            child: Text(
+              message,
+              key: ValueKey('interaction-message-${request.id}'),
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: _stale
+                    ? context.appColors.error
+                    : context.appColors.textSecondary,
+              ),
             ),
           ),
-        ),
-      if (_submitting)
-        const Padding(
-          padding: EdgeInsets.only(top: AppMetrics.spaceSm),
-          child: LinearProgressIndicator(minHeight: 2),
-        ),
+        if (_submitting)
+          const Padding(
+            padding: EdgeInsets.only(top: AppMetrics.spaceSm),
+            child: LinearProgressIndicator(minHeight: 2),
+          ),
+      ],
+      if (view.resultMessage case final result?)
+        Text(result, style: theme.textTheme.bodySmall),
     ];
-    return _shell(
-      context,
+    return Column(
       key: ValueKey('interaction-card-${request.id}'),
-      border: context.appColors.primary.withValues(alpha: .3),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: children,
-      ),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: children,
     );
   }
+
+  Widget _supplement(InteractionRequest request, bool enabled) => TextButton(
+    key: ValueKey('interaction-free-${request.id}'),
+    style: requestActionStyle(context),
+    onPressed: enabled ? _submitFreeText : null,
+    child: const Text('补充情况'),
+  );
 
   List<Widget> _body(
     BuildContext context,
@@ -502,6 +416,9 @@ class _AssistantInteractionCardState extends State<AssistantInteractionCard> {
             keyFor: (option) =>
                 ValueKey('interaction-option-${request.id}-${option.id}'),
             onSelected: (option) => _submitOption(option),
+            trailing: request.allowFreeText
+                ? _supplement(request, enabled)
+                : null,
           ),
         ];
       case InteractionKind.multiChoice:
@@ -622,19 +539,4 @@ class _AssistantInteractionCardState extends State<AssistantInteractionCard> {
         ];
     }
   }
-
-  Widget _shell(
-    BuildContext context, {
-    required Key key,
-    required Widget child,
-    Color? border,
-  }) => AppSectionCard(
-    key: key,
-    padding: const EdgeInsets.all(AppMetrics.spaceLg),
-    shape: RoundedRectangleBorder(
-      borderRadius: BorderRadius.circular(AppMetrics.radiusXl),
-      side: BorderSide(color: border ?? context.appColors.hairline),
-    ),
-    child: child,
-  );
 }

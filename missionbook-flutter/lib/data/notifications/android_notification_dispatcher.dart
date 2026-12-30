@@ -273,18 +273,27 @@ class AndroidPendingRequestNotificationPort implements PendingRequestNotificatio
 
   @override
   Future<void> show(PendingRequestNotification notification) async {
-    final shown = await _channel.invokeMethod<bool>('showRequestNotification', {
-      'id': notification.requestId,
-      'version': notification.requestVersion,
-      'notificationId': PendingRequestNotification.notificationIdFor(notification.requestId),
-      'title': notification.title,
-      'body': notification.body,
-      'assistantName': notification.assistantName,
-      'actions': [
-        for (final action in notification.actions)
-          {'payload': action.actionId, 'label': action.label, 'text': action.takesText},
-      ],
-    }).timeout(notificationRuntimeTimeout);
+    final shown = await _channel
+        .invokeMethod<bool>('showRequestNotification', {
+          'id': notification.requestId,
+          'version': notification.requestVersion,
+          'openPayload': notification.toPayload(),
+          'notificationId': PendingRequestNotification.notificationIdFor(
+            notification.requestId,
+          ),
+          'title': notification.title,
+          'body': notification.body,
+          'assistantName': notification.assistantName,
+          'actions': [
+            for (final action in notification.actions)
+              {
+                'payload': action.actionId,
+                'label': action.label,
+                'text': action.takesText,
+              },
+          ],
+        })
+        .timeout(notificationRuntimeTimeout);
     if (shown != true) throw StateError('助手通知渠道不可用');
   }
 

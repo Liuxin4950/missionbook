@@ -11,7 +11,8 @@ import 'package:mission_book/data/assistant/drift_session_store.dart';
 import 'package:mission_book/data/assistant/drift_unified_reader.dart';
 import 'package:mission_book/data/local/app_database.dart';
 import 'package:mission_book/data/repositories/drift_goal_repository.dart';
-import 'package:mission_book/data/repositories/drift_memory_repository.dart';
+import 'package:mission_book/application/memory/assistant_knowledge_service.dart';
+import 'package:mission_book/data/repositories/drift_assistant_knowledge_repository.dart';
 import 'package:mission_book/data/repositories/drift_mission_repository.dart';
 import 'package:mission_book/data/repositories/drift_record_repository.dart';
 import 'package:mission_book/data/web/web_settings_store.dart';
@@ -83,6 +84,8 @@ void main() {
     ScriptedModel model, {
     AssistantPermissionMode permissionMode = AssistantPermissionMode.full,
   }) async {
+    final knowledge = DriftAssistantKnowledgeRepository(db);
+    addTearDown(knowledge.close);
     final result = AssistantController(
       unifiedReader: DriftUnifiedReader(db),
       sessionStore: DriftSessionStore(db),
@@ -91,7 +94,7 @@ void main() {
       missions: missions,
       goals: goals,
       records: records,
-      memory: DriftMemoryRepository(db),
+      knowledge: AssistantKnowledgeService(knowledge),
       analysis: DriftAnalysisStore(db),
       web: WebService(
         settings: const SecureWebSettings(),

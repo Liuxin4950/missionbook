@@ -1,4 +1,3 @@
-import 'package:mission_book/data/repositories/drift_memory_repository.dart';
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -43,12 +42,8 @@ void main() {
     locale: const Locale('zh', 'CN'),
     supportedLocales: const [Locale('zh', 'CN')],
     localizationsDelegates: GlobalMaterialLocalizations.delegates,
-    builder: (context, child) => RecordScope(
-      service: records,
-      memory: DriftMemoryRepository(db),
-      analysis: analysis,
-      child: child!,
-    ),
+    builder: (context, child) =>
+        RecordScope(service: records, analysis: analysis, child: child!),
     home: Scaffold(
       body: TodayPage(
         missionService: missions,

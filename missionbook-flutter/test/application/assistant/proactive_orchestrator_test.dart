@@ -8,12 +8,12 @@ import 'package:mission_book/application/assistant/proactive_orchestrator.dart';
 import 'package:mission_book/application/assistant/proactive_planner.dart';
 import 'package:mission_book/application/goals/goal_service.dart';
 import 'package:mission_book/application/missions/mission_service.dart';
+import 'package:mission_book/data/analysis/drift_analysis_store.dart';
 import 'package:mission_book/data/assistant/drift_proactive_inbox_store.dart';
 import 'package:mission_book/data/assistant/drift_unified_reader.dart';
 import 'package:mission_book/data/local/app_database.dart';
 import 'package:mission_book/data/repositories/drift_goal_repository.dart';
 import 'package:mission_book/data/repositories/drift_mission_repository.dart';
-import 'package:mission_book/domain/entities/record_entities.dart';
 import 'package:mission_book/domain/entities/execution_entities.dart';
 import 'package:mission_book/domain/entities/mission_entities.dart';
 import 'package:mission_book/domain/entities/proactive_inbox.dart';
@@ -137,9 +137,6 @@ void main() {
     return (await missions.findDetail(missionId: request.mission.id))!;
   }
 
-  AnalysisWork work(String missionId, int version) =>
-      AnalysisWork(AnalysisScope.mission, missionId, version, false);
-
   Future<void> waitFor(Future<bool> Function() predicate) async {
     for (var i = 0; i < 400; i++) {
       if (await predicate()) return;
@@ -148,17 +145,40 @@ void main() {
     throw StateError('等待主动编排超时');
   }
 
+  // 与生产路径相同，发布评价的事务负责入箱，回调只负责唤醒。
+  Future<AnalysisWork> publish(MissionDetail detail) async {
+    final analysis = DriftAnalysisStore(db, clock: () => now);
+    final work = (await analysis.claim())!;
+    expect(work.id, detail.mission.id);
+    expect(await analysis.publish(work, '已复盘', const [], 100), isTrue);
+    await orchestrator.onAnalysisPublished(work);
+    return work;
+  }
+
+  Future<ProactiveInboxItem> publishedItem(
+    MissionDetail detail, {
+    ProactiveInboxStatus status = ProactiveInboxStatus.ready,
+  }) async {
+    final work = await publish(detail);
+    await waitFor(
+      () async => (await store.list()).any(
+        (item) => item.status == status && item.analysisVersion == work.version,
+      ),
+    );
+    final item = (await store.list()).singleWhere((i) => i.status == status);
+    expect(item.analysisVersion, work.version);
+    expect(item.context?['boundAnalysisVersions'], {work.id: work.version});
+    return item;
+  }
+
   test('评价发布入箱：无目标完成的任务路由为 review 并生成 ready', () async {
     final detail = await finishMission('完成目标');
     await build().start();
-    await orchestrator.onAnalysisPublished(work(detail.mission.id, 3));
-
-    final item = (await store.findById('${detail.mission.id}:3:review'))!;
+    final item = await publishedItem(detail);
     expect(item.kind, ProactiveInboxKind.review);
     expect(item.status, ProactiveInboxStatus.ready);
     expect(item.question, '下一步继续吗？');
     expect(item.quickReplies, ['继续', '稍后']);
-    expect(item.analysisVersion, 3);
     expect(prompts, hasLength(1));
   });
 
@@ -345,11 +365,9 @@ void main() {
     response =
         '{"question":"继续下一段吗？","quickReplies":["继续"],'
         '"draftPlan":{"title":"下一段计划","items":['
-        '{"itemId":"i1","kind":"CREATE","scheduledDate":"2026-10-30"}]}}';
+        '{"itemId":"i1","kind":"CREATE","title":"下一步练习","plannedMinutes":30,"scheduledDate":"2026-10-30"}]}}';
     await build().start();
-    await orchestrator.onAnalysisPublished(work(detail.mission.id, 1));
-
-    final item = (await store.findById('${detail.mission.id}:1:plan'))!;
+    final item = await publishedItem(detail);
     expect(item.kind, ProactiveInboxKind.plan);
     expect(item.status, ProactiveInboxStatus.ready);
     expect(item.draftPlanJson, isNotNull);
@@ -361,9 +379,7 @@ void main() {
       report: UserReportedResult.notCompleted,
     );
     await build().start();
-    await orchestrator.onAnalysisPublished(work(detail.mission.id, 2));
-
-    final item = (await store.findById('${detail.mission.id}:2:recover'))!;
+    final item = await publishedItem(detail);
     expect(item.kind, ProactiveInboxKind.recover);
     expect(item.status, ProactiveInboxStatus.ready);
   });
@@ -371,8 +387,13 @@ void main() {
   test('同一版本重复发布只保留一条待办', () async {
     final detail = await finishMission('完成目标');
     await build().start();
-    await orchestrator.onAnalysisPublished(work(detail.mission.id, 4));
-    await orchestrator.onAnalysisPublished(work(detail.mission.id, 4));
+    final work = await publish(detail);
+    await orchestrator.onAnalysisPublished(work);
+    await waitFor(
+      () async =>
+          (await store.list()).single.status == ProactiveInboxStatus.ready,
+    );
+    expect(prompts, hasLength(1));
 
     expect(await store.list(), hasLength(1));
   });
@@ -381,19 +402,15 @@ void main() {
     final detail = await finishMission('完成目标');
     busy = true;
     await build().start();
-    await orchestrator.onAnalysisPublished(work(detail.mission.id, 5));
-    expect(
-      (await store.findById('${detail.mission.id}:5:review'))!.status,
-      ProactiveInboxStatus.pending,
+    final item = await publishedItem(
+      detail,
+      status: ProactiveInboxStatus.pending,
     );
+    expect(item.attempts, 0);
     expect(prompts, isEmpty);
-
     busy = false;
     await orchestrator.kick();
-    expect(
-      (await store.findById('${detail.mission.id}:5:review'))!.status,
-      ProactiveInboxStatus.ready,
-    );
+    expect((await store.findById(item.id))!.status, ProactiveInboxStatus.ready);
   });
 
   test('start 恢复遗留 generating 并重新生成', () async {
@@ -430,13 +447,7 @@ void main() {
   test('生成失败写入 failed 与可读错误，尝试次数受上限约束', () async {
     final detail = await finishMission('完成目标');
     await build().start();
-    await orchestrator.onAnalysisPublished(work(detail.mission.id, 6));
-    await waitFor(
-      () async =>
-          (await store.findById('${detail.mission.id}:6:review'))!.status ==
-          ProactiveInboxStatus.ready,
-    );
-
+    await publishedItem(detail);
     response = 'not json';
     await store.upsert(
       ProactiveInboxDraft(
@@ -537,6 +548,14 @@ void main() {
       now: now.millisecondsSinceEpoch,
     );
     await orchestrator.kick();
+    await waitFor(
+      () async =>
+          prompts.isNotEmpty &&
+          (await store.findById('paused'))?.status ==
+              ProactiveInboxStatus.pending,
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 25));
+    expect(prompts, hasLength(1));
     final item = (await store.findById('paused'))!;
     expect(item.status, ProactiveInboxStatus.pending);
     expect(item.attempts, 1);

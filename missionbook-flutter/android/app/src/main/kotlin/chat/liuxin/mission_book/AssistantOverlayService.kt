@@ -100,6 +100,20 @@ internal object CaptureRestoreRules {
         !takingCapture && !noticePending && overlaysAllowed
 }
 
+/** 返回应用与截图取帧均可临时隐藏悬浮层，不能改变用户收起工具栏的选择。 */
+internal enum class OverlaySurface { Hidden, Bubble, BubbleAndTools }
+
+internal fun overlaySurface(
+    mainWindowVisible: Boolean,
+    captureActive: Boolean,
+    captureSurfacesVisible: Boolean,
+    captureToolsExpanded: Boolean,
+): OverlaySurface = when {
+    mainWindowVisible || (captureActive && !captureSurfacesVisible) -> OverlaySurface.Hidden
+    captureActive && captureToolsExpanded -> OverlaySurface.BubbleAndTools
+    else -> OverlaySurface.Bubble
+}
+
 class AssistantOverlayService : Service() {
     private lateinit var overlayContext: Context
     private val windowType get() = if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else WindowManager.LayoutParams.TYPE_PHONE
@@ -296,8 +310,24 @@ class AssistantOverlayService : Service() {
         stopSelf()
     }
 
+    private val surface get() = overlaySurface(
+        mainWindowVisible, captureActive, captureSurfacesVisible, captureToolsExpanded,
+    )
+
+    private fun syncMainWindowVisibility() {
+        if (captureActive) {
+            // 批次仍持有球的坐标，临时隐藏不能结束截图、丢掉已采集的图片或展开已收起的工具栏。
+            renderCaptureVisibility()
+        } else if (surface == OverlaySurface.Hidden) {
+            removeBubble()
+        } else {
+            showBubble()
+        }
+    }
+
     private fun showBubble() {
-        if (bubble != null || captureActive || !Settings.canDrawOverlays(this)) return
+        if (surface == OverlaySurface.Hidden || bubble != null || captureActive ||
+            !Settings.canDrawOverlays(this)) return
         val size = dp(Theme.overlayAvatar)
         val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
         val name = prefs.getString("persona_name", "书祺") ?: "书祺"
@@ -459,8 +489,8 @@ class AssistantOverlayService : Service() {
                 val tools = captureCapsule ?: return@setOnClickListener
                 if (!captureBusy) {
                     tools.dismissConfirmation()
-                    tools.visibility = if (tools.visibility == View.VISIBLE) View.INVISIBLE else View.VISIBLE
-                    label.contentDescription = captureBallDescription(tools)
+                    captureToolsExpanded = !captureToolsExpanded
+                    renderCaptureVisibility()
                 }
             } else if (menu == null) showMenu(layout) else removeMenu(animate = true)
         }
@@ -548,9 +578,8 @@ class AssistantOverlayService : Service() {
             clampBall(ball, safeFrame())
             renderDock(anchor)
             windowManager?.updateViewLayout(anchor, ball)
-            val visible = captureCapsule?.visibility == View.VISIBLE
             removeCaptureCapsule()
-            showCaptureCapsule(visible)
+            showCaptureCapsule()
             return
         }
         val previous = menu
@@ -1119,7 +1148,7 @@ class AssistantOverlayService : Service() {
             val map = value as? Map<*, *>
             val ticket = (map?.get("ticket") as? String) ?: (value as? String)
             if (ticket == null) return@call
-            if (active !== this) {
+            if (active !== this || mainWindowVisible) {
                 AssistantWorkspaceHost.call("cancelCapture", mapOf("ticket" to ticket), failure = {})
                 return@call
             }
@@ -1133,6 +1162,8 @@ class AssistantOverlayService : Service() {
                 return@call
             }
             captureTicket = ticket
+            captureSurfacesVisible = true
+            captureToolsExpanded = true
             captureOrigin = origin
             captureRemaining = remaining.coerceAtMost(AssistantCaptureCapsuleView.MAX_IMAGES)
             captureRemainingBytes = remainingBytes.coerceAtLeast(0L)
@@ -1149,7 +1180,10 @@ class AssistantOverlayService : Service() {
         }
     }
 
-    private fun showCaptureCapsule(visible: Boolean = true) {
+    private var captureSurfacesVisible = true
+    private var captureToolsExpanded = true
+
+    private fun showCaptureCapsule() {
         if (!captureActive) return
         val view = AssistantCaptureCapsuleView(
             overlayContext,
@@ -1166,14 +1200,14 @@ class AssistantOverlayService : Service() {
             onLongCancel = { cancelLongCapture() },
         )
         val params = companionWindowParams()
-        view.visibility = if (visible) View.VISIBLE else View.INVISIBLE
+        view.visibility = View.INVISIBLE
         try {
             val ball = checkNotNull(bubbleLayout())
             check(placePanel(view, params, ball)) { "没有可用的截图工具栏区域" }
             requireNotNull(windowManager).addView(view, params)
             captureCapsule = view
             captureCapsuleParams = params
-            bubble?.contentDescription = captureBallDescription(view)
+            renderCaptureVisibility()
             updateCaptureCapsule()
             view.addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
                 if (bottom - top != oldBottom - oldTop && captureCapsule === view) {
@@ -1211,10 +1245,17 @@ class AssistantOverlayService : Service() {
     /** 取帧、选区及预览时一起隐去球和工具栏；普通等待、计数、撤销都保留球。 */
     private fun setCaptureOverlaysVisible(visible: Boolean) {
         if (!captureActive) return
-        val visibility = if (visible) View.VISIBLE else View.INVISIBLE
-        captureCapsule?.visibility = visibility
-        bubble?.visibility = visibility
-        if (visible) captureCapsule?.let { bubble?.contentDescription = captureBallDescription(it) }
+        captureSurfacesVisible = visible
+        renderCaptureVisibility()
+    }
+
+    private fun renderCaptureVisibility() {
+        val current = surface
+        bubble?.visibility = if (current == OverlaySurface.Hidden) View.INVISIBLE else View.VISIBLE
+        captureCapsule?.let { tools ->
+            tools.visibility = if (current == OverlaySurface.BubbleAndTools) View.VISIBLE else View.INVISIBLE
+            bubble?.contentDescription = captureBallDescription(tools)
+        }
     }
 
     private fun removeCaptureCapsule() {
@@ -1591,6 +1632,10 @@ class AssistantOverlayService : Service() {
             AssistantWorkspaceHost.call("cancelCapture", mapOf("ticket" to ticket), failure = {})
         }
         AssistantScreenCaptureService.stop(this)
+        if (mainWindowVisible) {
+            removeBubble()
+            return
+        }
         bubble?.let {
             it.visibility = View.VISIBLE
             renderDock(it)
@@ -1734,6 +1779,7 @@ class AssistantOverlayService : Service() {
      */
     private fun presentRequest(request: Map<*, *>): String {
         if (active !== this || !Settings.canDrawOverlays(this)) return "unavailable"
+        if (mainWindowVisible) return "deferred"
         if (captureActive || captureBusy || voiceStatus?.active == true || voiceTicket != null) return "deferred"
         val id = request["id"] as? String ?: return "unavailable"
         val version = request["version"] as? String ?: return "unavailable"
@@ -2125,6 +2171,13 @@ class AssistantOverlayService : Service() {
 
     companion object {
         private var active: AssistantOverlayService? = null
+        // MainActivity 为 singleTask，服务可以晚于窗口启动，也可以在窗口停止后继续运行。
+        private var mainWindowVisible = false
+
+        internal fun setMainWindowVisible(visible: Boolean) {
+            mainWindowVisible = visible
+            active?.syncMainWindowVisibility()
+        }
 
         internal fun callStartFailed(message: String) {
             active?.mainHandler?.post { active?.showCallError(message) }

@@ -177,8 +177,11 @@ void main() {
     expect(sent.single.method, 'showRequestNotification');
     final arguments = sent.single.arguments as Map;
     expect(arguments['id'], 'supervision:1');
-    expect(arguments['notificationId'],
-        PendingRequestNotification.notificationIdFor('supervision:1'));
+    expect(arguments['openPayload'], notice.toPayload());
+    expect(
+      arguments['notificationId'],
+      PendingRequestNotification.notificationIdFor('supervision:1'),
+    );
     expect((arguments['actions'] as List).last['text'], isTrue);
 
     await port.cancel('supervision:1');

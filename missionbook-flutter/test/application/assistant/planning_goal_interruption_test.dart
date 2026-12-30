@@ -135,7 +135,7 @@ void main() {
           'plannedMinutes': 30,
         });
       }
-      if (call == 1) throw const ModelException('invalid_response', '临时格式错误');
+      if (call == 1) throw const ModelException('stream_interrupted', '传输中断');
       return textResponse('已完成');
     });
     final assistant = makeController(model);
@@ -158,9 +158,29 @@ void main() {
     expect(await missions.reader.findAllDetails(), hasLength(1));
   });
 
+  test('明确的协议错误不自动续接，手动继续只保留原输入和问候边界', () async {
+    final model = _StagedModel((call, token) async {
+      if (call == 0) throw const ModelException('invalid_response', '响应格式异常');
+      return textResponse('你好！');
+    });
+    final assistant = makeController(model);
+    await assistant.initialize();
+    await assistant.send('你好啊！');
+    await Future<void>.delayed(Duration.zero);
+    expect(model.calls, 1);
+    expect(assistant.recoveryPending, isFalse);
+    expect(assistant.errorMessage, contains('响应格式异常'));
+    await assistant.continueInterrupted();
+    expect(model.calls, 2);
+    expect(model.requests.every((r) => r.tools.isEmpty), isTrue);
+    expect(assistant.transcript.whereType<UserMessage>(), hasLength(1));
+    expect(assistant.errorMessage, isNull);
+  });
+
   test('普通会话自动续接耗尽后显示原因并停止', () async {
     final model = _StagedModel(
-      (_, token) async => throw const ModelException('invalid_response', '空响应'),
+      (_, token) async =>
+          throw const ModelException('stream_interrupted', '传输中断'),
     );
     final assistant = makeController(model);
     await assistant.initialize();
@@ -320,7 +340,7 @@ void main() {
           'plannedMinutes': 30,
         });
       }
-      if (call == 1) throw const ModelException('invalid_response', '临时格式错误');
+      if (call == 1) throw const ModelException('stream_interrupted', '传输中断');
       return textResponse('完成');
     });
     final assistant = makeController(model);
@@ -346,7 +366,8 @@ void main() {
 
   test('持续失败封顶并阻塞，禁止无限消耗', () async {
     final model = _StagedModel(
-      (_, token) async => throw const ModelException('invalid_response', '空响应'),
+      (_, token) async =>
+          throw const ModelException('stream_interrupted', '传输中断'),
     );
     final assistant = makeController(model);
     await assistant.initialize();
@@ -361,7 +382,7 @@ void main() {
     expect(model.calls, 3);
     expect(
       assistant.activePlanningGoal?.blockedReason?.code,
-      'invalid_response',
+      'stream_interrupted',
     );
   });
 

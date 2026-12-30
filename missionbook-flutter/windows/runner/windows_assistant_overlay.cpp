@@ -335,7 +335,7 @@ class WindowsAssistantOverlay::Host {
       if (!(generation_ == *args)) {
         presented_id_.clear();
         pending_active_ = false;
-        assistant_chat_visible_ = false;
+        main_visible_ = true;
         pending_count_ = 0;
         pending_summary_ = Value();
         ClearVoiceState();
@@ -360,7 +360,7 @@ class WindowsAssistantOverlay::Host {
       UpdateTimer();
       mode_ = "closed";
       pending_active_ = false;
-      assistant_chat_visible_ = false;
+      main_visible_ = true;
       pending_count_ = 0;
       pending_summary_ = Value();
       presented_id_.clear();
@@ -380,7 +380,11 @@ class WindowsAssistantOverlay::Host {
       const auto* gen = Field(args, "generation");
       if (gen && *gen == generation_) {
         pending_summary_ = *args;
-        assistant_chat_visible_ = Flag(args, "assistantChatVisible");
+        main_visible_ = Flag(args, "appForeground");
+        if (main_visible_ && window_ && IsWindowVisible(window_)) {
+          Hide();
+          ReportVoiceFeedback();
+        }
         const auto* count = Field(args, "pendingCount");
         pending_count_ = count
             ? static_cast<int>(count->TryGetLongValue().value_or(0))
@@ -413,7 +417,7 @@ class WindowsAssistantOverlay::Host {
       const auto* generation = Field(args, "generation");
       if (!generation || !(*generation == generation_) || !enabled_) {
         result->Success(Value("unavailable"));
-      } else if (!listed || !client_ready_ || capturing_ || assistant_chat_visible_ ||
+      } else if (!listed || !client_ready_ || capturing_ || main_visible_ ||
                  mode_ == "chat" || mode_ == "tools" || mode_ == "more" || dock_ != 0) {
         result->Success(Value("deferred"));
       } else {
@@ -683,7 +687,7 @@ class WindowsAssistantOverlay::Host {
   }
 
   void RevealOverlay() {
-    if (!enabled_ || capturing_ || !window_ || IsWindowVisible(window_)) return;
+    if (main_visible_ || !enabled_ || capturing_ || !window_ || IsWindowVisible(window_)) return;
     ShowWindow(window_, SW_SHOWNOACTIVATE);
     ReportVoiceFeedback();
   }
@@ -1372,7 +1376,7 @@ class WindowsAssistantOverlay::Host {
   Value voice_state_;
   Map appearance_;
   bool pending_active_ = false;
-  bool assistant_chat_visible_ = false;
+  bool main_visible_ = true;
   bool voice_active_ = false;
   bool voice_managed_ = false;
   int pending_count_ = 0;

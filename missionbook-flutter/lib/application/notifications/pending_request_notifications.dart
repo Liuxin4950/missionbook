@@ -52,6 +52,7 @@ class PendingRequestNotifier {
   // 启动时先按前台处理，等应用生命周期明确切换到后台后再走系统通知。
   bool _foreground = true;
   bool _surfaceReady = false;
+  bool _inputBlocked = false;
   bool _started = false;
   bool _closed = false;
   bool _again = false;
@@ -98,6 +99,13 @@ class PendingRequestNotifier {
     if (_surfaceReady == value) return;
     _surfaceReady = value;
     refresh();
+  }
+
+  /// 暂缓应用内打断，退到后台时仍可由悬浮窗或通知承接。
+  void setInputBlocked(bool blocked) {
+    if (_inputBlocked == blocked) return;
+    _inputBlocked = blocked;
+    if (!blocked) refresh();
   }
 
   void setConversation(bool Function(PendingRequestSummary)? matches) {
@@ -236,7 +244,7 @@ class PendingRequestNotifier {
         continue;
       }
       if (_foreground) {
-        if (!_surfaceReady) return;
+        if (!_surfaceReady || _inputBlocked) return;
         if (bubble.value != null) return;
         if (!isLive(summary)) continue;
         bubble.value = summary;
@@ -267,6 +275,10 @@ class PendingRequestNotifier {
           await presentOverlay?.call(summary) ??
           OverlayPresentation.unavailable;
       if (overlay == OverlayPresentation.shown) {
+        if (_closed || _foreground || !isLive(summary)) {
+          await clearOverlay?.call();
+          return;
+        }
         _overlay = (id: summary.id, version: summary.version);
         await _remember(summary, system: false);
         if (proactive != null) await policy?.confirmDelivered(proactive);
@@ -288,6 +300,10 @@ class PendingRequestNotifier {
       } on StateError {
         // 渠道未授权。请求仍可从应用内打开。
         continue;
+      }
+      if (_closed || _foreground || !isLive(summary)) {
+        await port.cancel(summary.id);
+        return;
       }
       await _remember(summary, system: true);
       if (proactive != null) await policy?.confirmDelivered(proactive);
@@ -336,12 +352,14 @@ class PendingRequestNotifier {
     );
     final freeText = allowed.where((spec) => spec.takesText).firstOrNull;
     final choiceActions = allowed.where((spec) => !spec.takesText).toList();
-    final maxChoices = freeText == null ? 3 : 2;
+    const maxChoices = 3;
     // 多个选项都很重要且超过通知按钮上限时，不截断第三项诱导误选，改为提示打开完整问题。
     final wouldTruncateChoices = choiceActions.length > maxChoices;
     final rawName = assistantName?.call().trim() ?? '';
     final name = rawName.isEmpty ? '书祺' : rawName;
-    final sensitive = _hasSensitiveBody(summary.summary);
+    final sensitive =
+        _hasSensitiveBody(summary.summary) ||
+        choiceActions.any((spec) => _hasSensitiveBody(spec.label));
     final baseBody = sensitive
         ? '有一项需要你确认的学习跟进，点击应用内查看详情'
         : String.fromCharCodes(summary.summary.runes.take(180));
@@ -359,7 +377,10 @@ class PendingRequestNotifier {
       actions: wouldTruncateChoices || sensitive
           ? const []
           : [
-              for (final spec in [...choiceActions, ?freeText])
+              for (final spec in [
+                ...choiceActions,
+                if (choiceActions.length < maxChoices) ?freeText,
+              ])
                 PendingRequestNotificationAction(
                   actionId: '${summary.id}|${summary.version}|${spec.identity}',
                   label: spec.label,
@@ -380,8 +401,18 @@ class PendingRequestNotifier {
   Future<PendingRequestActionResult?> handleResponse(
     String? payload, {
     String? text,
+    bool openOnly = false,
   }) async {
     if (_closed || payload == null || payload.isEmpty) return null;
+    final notice = PendingRequestNotification.fromPayload(payload);
+    // 由主窗口接收的通知正文只允许导航。旧版纯编号或伪装成正文的按钮不可执行。
+    if (openOnly && notice == null) {
+      return const PendingRequestActionResult(
+        PendingRequestActionResultStatus.stale,
+      );
+    }
+    final parts = notice == null ? payload.split('|') : const <String>[];
+    if (notice == null && parts.length != 3) return null;
     await service.start();
     try {
       await prepare?.call();
@@ -389,12 +420,18 @@ class PendingRequestNotifier {
       // 来源尚未就绪时仍按现有请求判断有效性。
     }
     await service.refresh();
-    final notice = PendingRequestNotification.fromPayload(payload);
-    final parts = notice == null ? payload.split('|') : const <String>[];
-    if (notice == null && parts.length != 3) return null;
+    if (_closed) return null;
     final id = notice?.requestId ?? parts[0];
     final version = notice?.requestVersion ?? parts[1];
     final action = notice == null ? parts[2] : 'openReview';
+    final request = service.find(id);
+    if (request == null ||
+        request.header.version != version ||
+        !isLive(request.header.toSummary())) {
+      return const PendingRequestActionResult(
+        PendingRequestActionResultStatus.stale,
+      );
+    }
     if (action == 'openReview') {
       final open = onOpen;
       if (open != null) {
@@ -406,9 +443,7 @@ class PendingRequestNotifier {
         PendingRequestActionResultStatus.opened,
       );
     }
-    await service.restoreQuestion(id, version);
-    final request = service.find(id);
-    final spec = request?.header.actions
+    final spec = request.header.actions
         .where(
           (item) =>
               item.identity == action &&
@@ -417,7 +452,7 @@ class PendingRequestNotifier {
               !item.requiresUi,
         )
         .firstOrNull;
-    if (request?.header.version != version || spec == null) {
+    if (spec == null) {
       return const PendingRequestActionResult(
         PendingRequestActionResultStatus.stale,
       );

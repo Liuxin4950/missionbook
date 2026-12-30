@@ -16,6 +16,21 @@ import org.junit.Test
  * 这里不碰 Android View、WindowManager 或 MediaProjection，真机窗口行为仍需设备验收。
  */
 class OverlaySourceRestoreTest {
+    @Test
+    fun `main window hides all overlay surfaces without reopening collapsed capture tools`() {
+        for (capture in listOf(true, false)) {
+            for (expanded in listOf(true, false)) {
+                for (visible in listOf(true, false)) {
+                    assertEquals(OverlaySurface.Hidden, overlaySurface(true, capture, visible, expanded))
+                }
+            }
+        }
+        assertEquals(OverlaySurface.Bubble, overlaySurface(false, false, false, false))
+        assertEquals(OverlaySurface.Hidden, overlaySurface(false, true, false, true))
+        assertEquals(OverlaySurface.Bubble, overlaySurface(false, true, true, false))
+        assertEquals(OverlaySurface.BubbleAndTools, overlaySurface(false, true, true, true))
+    }
+
     private val allOutcomes = CaptureOutcome.values().toList()
 
     @Test

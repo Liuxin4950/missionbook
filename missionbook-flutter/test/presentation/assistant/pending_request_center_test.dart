@@ -70,6 +70,71 @@ PendingRequest _operationRequest() => PendingRequest(
 Widget _host(Widget child) => MaterialApp(home: Scaffold(body: child));
 
 void main() {
+  for (final compact in [true, false]) {
+    testWidgets(compact ? '竖屏气泡在底部头像正上方，点击落在可见动作上' : '宽屏气泡跟随左侧头像，点击落在可见动作上', (
+      tester,
+    ) async {
+      final size = Size(compact ? 360 : 1100, 760);
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final link = LayerLink();
+      const launcher = Key('launcher');
+      PendingRequestAction? selected;
+      await tester.pumpWidget(
+        _host(
+          Stack(
+            children: [
+              Positioned(
+                left: compact
+                    ? (size.width - AppMetrics.touchTargetMin) / 2
+                    : AppMetrics.spaceLg,
+                bottom: compact ? AppMetrics.spaceLg : size.height / 2,
+                child: CompositedTransformTarget(
+                  link: link,
+                  child: const SizedBox.square(
+                    key: launcher,
+                    dimension: AppMetrics.touchTargetMin,
+                  ),
+                ),
+              ),
+              Positioned.fill(
+                child: AssistantRequestPosition(
+                  link: link,
+                  child: AssistantRequestBubble(
+                    assistantName: '书祺',
+                    summary: _operationRequest().header.toSummary(),
+                    onOpen: () {},
+                    onDismiss: () {},
+                    onAct: (_, action) async {
+                      selected = action.action;
+                    },
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final bubble = tester.getRect(find.byType(AssistantRequestBubble));
+      final target = tester.getRect(find.byKey(launcher));
+      expect(bubble.top, greaterThanOrEqualTo(0));
+      expect(bubble.right, lessThanOrEqualTo(size.width));
+      if (compact) {
+        expect(bubble.center.dx, closeTo(target.center.dx, 1));
+        expect(bubble.bottom, lessThan(target.top));
+      } else {
+        expect(bubble.left, greaterThan(target.right));
+        expect(bubble.bottom, closeTo(target.bottom, 1));
+      }
+      await tester.tap(find.text('批准'));
+      expect(selected, PendingRequestAction.approve);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   testWidgets('窄屏询问气泡保留触控区，短选项并排，长选项折行后仍可提交', (tester) async {
     const longLabel = '先看看完整计划，再决定是否需要调整下周的安排';
     String? selected;
@@ -135,7 +200,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('PendingRequestStrip 展示数量、摘要与动作并可分发', (tester) async {
+  testWidgets('PendingRequestStrip 只保留中心入口，不重复渲染审批和动作', (tester) async {
     final adapter = _FakeAdapter([_operationRequest()]);
     final service = PendingRequestService();
     service.attach(adapter);
@@ -143,24 +208,13 @@ void main() {
     addTearDown(service.dispose);
 
     var opened = false;
-    PendingRequestActionSpec? acted;
     await tester.pumpWidget(
-      _host(
-        PendingRequestStrip(
-          service: service,
-          onOpen: () => opened = true,
-          onAct: (request, spec) async => acted = spec,
-        ),
-      ),
+      _host(PendingRequestStrip(service: service, onOpen: () => opened = true)),
     );
 
     expect(find.text('待处理 1 项'), findsOneWidget);
-    expect(find.textContaining('整理周报'), findsOneWidget);
-
-    await tester.tap(find.text('批准'));
-    await tester.pump();
-    expect(acted?.action, PendingRequestAction.approve);
-
+    expect(find.textContaining('整理周报'), findsNothing);
+    expect(find.text('批准'), findsNothing);
     await tester.tap(find.text('查看'));
     await tester.pump();
     expect(opened, isTrue);
@@ -229,11 +283,7 @@ void main() {
         Column(
           children: [
             PendingRequestBadge(service: service, onTap: () {}),
-            PendingRequestStrip(
-              service: service,
-              onOpen: () {},
-              onAct: (_, _) async {},
-            ),
+            PendingRequestStrip(service: service, onOpen: () {}),
           ],
         ),
       ),

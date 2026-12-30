@@ -9,7 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/application/assistant/assistant_controller.dart';
 import 'package:mission_book/application/assistant/assistant_speech.dart';
 import 'package:mission_book/application/assistant/development_mode_controller.dart';
-import 'package:mission_book/application/assistant/assistant_ports.dart';
+import 'package:mission_book/data/assistant/drift_proactive_inbox_store.dart';
 import 'package:mission_book/application/missions/mission_service.dart';
 import 'package:mission_book/core/theme/app_theme.dart';
 import 'package:mission_book/data/assistant/drift_session_store.dart';
@@ -24,131 +24,6 @@ import 'package:mission_book/presentation/shell/app_shell.dart';
 import '../../support/assistant_fakes.dart';
 import '../../support/me_fakes.dart';
 import '../../support/service_fixtures.dart';
-
-ProactiveInboxItem _item(String id, {String missionId = 'missing'}) =>
-    ProactiveInboxItem(
-      id: id,
-      kind: ProactiveInboxKind.recover,
-      missionId: missionId,
-      goalId: null,
-      analysisVersion: 1,
-      dedupeKey: 'key-$id',
-      status: ProactiveInboxStatus.ready,
-      question: '这个任务卡住了，要拆小步骤吗？',
-      quickRepliesJson: null,
-      draftPlanJson: null,
-      error: null,
-      attempts: 0,
-      availableAt: 0,
-      createdAt: 0,
-      updatedAt: 0,
-      expiresAt: null,
-      consumedAt: null,
-    );
-
-class _FakeInboxStore implements ProactiveInboxStore {
-  _FakeInboxStore(this.items);
-
-  final List<ProactiveInboxItem> items;
-  final findByIdCalls = <String>[];
-  final expiredForMission = <String>[];
-
-  @override
-  Stream<void> get changes => const Stream.empty();
-
-  @override
-  Future<ProactiveInboxItem?> findById(String id) async {
-    findByIdCalls.add(id);
-    for (final item in items) {
-      if (item.id == id) return item;
-    }
-    return null;
-  }
-
-  @override
-  Future<List<ProactiveInboxItem>> list({
-    Set<ProactiveInboxStatus>? statuses,
-  }) async => [
-    for (final item in items)
-      if (statuses == null || statuses.contains(item.status)) item,
-  ];
-
-  @override
-  Future<void> upsert(ProactiveInboxDraft draft, {required int now}) async {}
-
-  @override
-  Future<void> expireById(String id, {required int now}) async {}
-
-  @override
-  Future<void> publishReady(
-    ProactiveInboxDraft draft, {
-    required String question,
-    required String quickRepliesJson,
-    required int now,
-  }) async {}
-
-  @override
-  Future<ProactiveInboxItem?> findByDedupeKey(String dedupeKey) async => null;
-
-  @override
-  Future<ProactiveInboxItem?> claimNext({required int now, bool reviewsOnly = false}) async => null;
-
-  @override
-  Future<void> markSeen(String id, {required int now}) async {}
-
-  @override
-  Future<void> consume(String id, {required int now}) async {}
-
-  @override
-  Future<void> dismiss(String id, {required int now}) async {}
-
-  @override
-  Future<bool> dismissIfCurrent(String id, String requestVersion, {required int now}) async => false;
-
-  @override
-  Future<void> completeGeneration(
-    String id, {
-    required String question,
-    required String quickRepliesJson,
-    String? draftPlanJson,
-    required int now,
-  }) async {}
-
-  @override
-  Future<void> failGeneration(
-    String id, {
-    required String error,
-    required int availableAt,
-    required int now,
-  }) async {}
-
-  @override
-  Future<void> retryFailed(String id, {required int now}) async {}
-
-  @override
-  Future<int> expireDue({required int now}) async => 0;
-
-  @override
-  Future<int> expireForMission(String missionId, {required int now}) async {
-    expiredForMission.add(missionId);
-    return 0;
-  }
-
-  @override
-  Future<int> expireForGoal(String goalId, {required int now}) async => 0;
-
-  @override
-  Future<int> recoverGenerating({required int now}) async => 0;
-
-  @override
-  Future<int> releaseGenerating(String id, {required int now}) async => 0;
-
-  @override
-  Future<void> close() async {}
-
-  @override
-  Future<void> reset() async {}
-}
 
 class _SilentSpeech implements AssistantSpeech {
   @override
@@ -176,7 +51,20 @@ void main() {
     final database = AppDatabase(executor: NativeDatabase.memory());
     final missions = MissionService(DriftMissionRepository(database));
     final goals = goalServiceForTest(DriftGoalRepository(database));
-    final store = _FakeInboxStore([_item('inbox-1')]);
+    final store = DriftProactiveInboxStore(database);
+    await store.publishReady(
+      const ProactiveInboxDraft(
+        id: 'inbox-1',
+        kind: ProactiveInboxKind.recover,
+        missionId: 'missing',
+        goalId: null,
+        analysisVersion: 1,
+        dedupeKey: 'key-inbox-1',
+      ),
+      question: '这个任务卡住了，要拆小步骤吗？',
+      quickRepliesJson: jsonEncode(['拆分步骤', '明天再看']),
+      now: DateTime.now().millisecondsSinceEpoch,
+    );
     final controller = AssistantController(
       unifiedReader: DriftUnifiedReader(database),
       sessionStore: DriftSessionStore(database),
@@ -241,9 +129,11 @@ void main() {
     await tester.pump();
     await tester.pumpAndSettle();
 
-    expect(store.findByIdCalls, contains('inbox-1'));
-    expect(store.findByIdCalls, hasLength(2));
-    expect(store.expiredForMission, contains('missing'));
+    expect(
+      (await store.findById('inbox-1'))?.status,
+      ProactiveInboxStatus.expired,
+    );
+    expect(controller.transcript.whereType<UserMessage>(), isEmpty);
 
     requests.add(
       jsonEncode({

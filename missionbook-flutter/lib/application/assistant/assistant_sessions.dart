@@ -1,5 +1,10 @@
 part of 'assistant_controller.dart';
 
+bool _isGreetingMessage(UserMessage? message) =>
+    message != null &&
+    message.content.every((block) => block is TextBlock) &&
+    isStandaloneGreeting(message.text);
+
 ToolProgressPolicy _planningToolProgressFor(AssistantExecutionPolicy policy) =>
     ToolProgressPolicy(
       operation: _planningOperationIdentity,
@@ -458,6 +463,9 @@ class _AssistantSessions {
       );
       if (_sendCancelled) return;
       final result = await session.resume(
+        includeTools: !_isGreetingMessage(
+          session.transcript.whereType<UserMessage>().lastOrNull,
+        ),
         toolProgressPolicy: _planningToolProgressFor(
           _controller.executionPolicy,
         ),
@@ -637,13 +645,6 @@ class _AssistantSessions {
       if (_sendCancelled) {
         return null;
       }
-      final greeting =
-          createdSessionId != null &&
-          message.content.every((block) => block is TextBlock) &&
-          RegExp(
-            r'^(你好|您好|在吗|嗨|hi|hello)[！!？?。]*$',
-            caseSensitive: false,
-          ).hasMatch(message.text.trim());
       // 工具执行期间会话被锁定，下轮发送前同步刚确认的角色变更。
       if (session.systemPrompt != _controller._effectiveSystemPrompt) {
         await session.setSystemPrompt(_controller._effectiveSystemPrompt);
@@ -651,7 +652,7 @@ class _AssistantSessions {
       if (_sendCancelled) return null;
       final result = await session.sendMessage(
         message,
-        includeTools: !greeting,
+        includeTools: !_isGreetingMessage(message),
         toolProgressPolicy: _planningToolProgressFor(
           _controller.executionPolicy,
         ),
@@ -1053,9 +1054,13 @@ class _AssistantSessions {
     try {
       _reference = null;
       _unavailableReference = null;
-      _errorMessage = session.lastFailureCode == ToolProgressPolicy.pauseCode
-          ? ToolProgressPolicy.pauseMessage
-          : null;
+      _errorMessage = switch (session.lastFailureCode) {
+        ToolProgressPolicy.pauseCode => ToolProgressPolicy.pauseMessage,
+        'invalid_tool_arguments' ||
+        'invalid_tool_stream' ||
+        'invalid_response' => '上次模型响应未完成。已完成的操作可在处理过程中查看。',
+        _ => null,
+      };
       _lastUserInput = null;
       _resetSchedule();
       final summary = _conversations.where((item) => item.id == id).firstOrNull;

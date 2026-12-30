@@ -859,6 +859,19 @@ void main() {
     expect(state['pendingRequests'], isEmpty);
   });
 
+  test('旧问候菜单不改变悬浮层阶段，不泄漏协议或触发待回答', () async {
+    final controller = await createController(
+      model: ScriptedModel([(_) => textResponse('你好呀！\n$_interaction')]),
+    );
+    await controller.send('你好啊');
+    bridge = AssistantWorkspaceBridge(controller)..install();
+    final state = await watch();
+    expect(state['phase'], 'idle');
+    expect(state['pendingCount'], 0);
+    expect(state['pendingRequests'], isEmpty);
+    expect((state['messages'] as List).last['text'], '你好呀！');
+  });
+
   test('存在开放提问时 phase 为 waitingAnswer', () async {
     final controller = await createController(
       model: ScriptedModel([(_) => textResponse('先确认。\n$_interaction')]),
@@ -980,6 +993,30 @@ void main() {
           .single['id'],
       'pending-1',
     );
+  });
+
+  test('非聊天页的前后台切换也会单独通知悬浮宿主', () async {
+    final controller = await createController();
+    final updates = <bool>[];
+    final ready = Completer<void>();
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(AssistantWorkspaceBridge.channel, (
+          call,
+        ) async {
+          if (call.method == 'pendingSummary') {
+            final payload = call.arguments! as Map;
+            expect(payload['assistantChatVisible'], isFalse);
+            updates.add(payload['appForeground'] as bool);
+            if (!ready.isCompleted) ready.complete();
+          }
+          return null;
+        });
+    bridge = AssistantWorkspaceBridge(controller)..install();
+    await ready.future.timeout(const Duration(seconds: 2));
+    bridge!.setAppForeground(false);
+    bridge!.setAppForeground(true);
+    await Future<void>.delayed(Duration.zero);
+    expect(updates, containsAllInOrder([true, false, true]));
   });
 
   test('完整助手聊天页可通过待处理摘要通知悬浮层停止重复弹出', () async {

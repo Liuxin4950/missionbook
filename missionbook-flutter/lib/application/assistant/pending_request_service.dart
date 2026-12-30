@@ -43,13 +43,11 @@ final class PendingRequestService extends ChangeNotifier {
   PendingRequestService({
     PendingRequestStore? store,
     DateTime Function()? clock,
-    this.openQuestionSession,
   }) : _store = store ?? MemoryPendingRequestStore(),
        _clock = clock ?? DateTime.now;
 
   final PendingRequestStore _store;
   final DateTime Function() _clock;
-  final Future<void> Function(String sessionId)? openQuestionSession;
 
   final Map<String, PendingRequestAdapter> _adapters = {};
   final Map<String, VoidCallback> _listeners = {};
@@ -177,27 +175,6 @@ final class PendingRequestService extends ChangeNotifier {
     _actionAdapters = merged.actionAdapters;
     notifyListeners();
     await _persist();
-  }
-
-  /// 冷启动时只用快照定位原会话，必须重新从原消息生成请求和动作。
-  Future<void> restoreQuestion(String id, String version) async {
-    final open = openQuestionSession;
-    final current = find(id);
-    if (open == null ||
-        current?.header.source != PendingRequestSource.recovery ||
-        !id.startsWith('chat:') ||
-        current?.header.version != version ||
-        current?.header.kind != PendingRequestKind.question) {
-      return;
-    }
-    final sessionId = current?.header.target?.sessionId;
-    if (sessionId == null) return;
-    try {
-      await open(sessionId);
-      await refresh();
-    } on Object {
-      // 找不到来源时只保留恢复提示，不按快照提交动作。
-    }
   }
 
   /// 用持久化快照重建恢复请求并与实时来源对齐；供启动恢复与运行期对账复用。
@@ -329,9 +306,12 @@ final class PendingRequestService extends ChangeNotifier {
       ..clear()
       ..addEntries(
         snapshots
-            // 系统能力请求是平台实时状态，不能按业务请求恢复成失效快照。
+            // 平台能力由实时状态接管，旧聊天提问只从原会话恢复。
             .where(
-              (snapshot) => snapshot.kind != PendingRequestKind.capability.name,
+              (snapshot) =>
+                  snapshot.kind != PendingRequestKind.capability.name &&
+                  !(snapshot.kind == PendingRequestKind.question.name &&
+                      snapshot.source == PendingRequestSource.chat.name),
             )
             .map((snapshot) => MapEntry(snapshot.id, _recoveryFrom(snapshot))),
       );

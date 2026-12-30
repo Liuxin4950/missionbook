@@ -467,6 +467,23 @@ String contextMessageText(AgentMessage message) {
   return '[较早对话的摘要；原始记录保留在会话日志中]\n${message.text}';
 }
 
+const invalidToolArguments = ModelException(
+  'invalid_tool_arguments',
+  '工具参数格式不完整，这批操作未执行。请重试或缩小任务范围。',
+);
+
+/// 只接收完整对象或其 JSON 表示。绝不补括号、猜测字段或执行半批参数。
+Map<String, Object?> decodeToolArguments(Object? raw) {
+  try {
+    final value = raw is String ? jsonDecode(raw) : raw;
+    if (value is Map<String, Object?>) return value;
+  } on FormatException {
+    // 不能把包含用户数据的 JSON 解析错误写入日志或纠错提示。
+    throw invalidToolArguments;
+  }
+  throw invalidToolArguments;
+}
+
 ModelResponse decodeModelResponse(
   ModelProfile profile,
   Map<String, Object?> body,
@@ -499,11 +516,12 @@ ModelResponse decodeModelResponse(
             ),
           );
         case 'tool_use':
+          if (reason == ModelStopReason.maxTokens) continue;
           blocks.add(
             ToolCallBlock(
               id: readString(block, 'id'),
               name: readString(block, 'name'),
-              input: readObject(block['input']),
+              input: decodeToolArguments(block['input']),
             ),
           );
         default:
@@ -572,31 +590,27 @@ ModelResponse decodeModelResponse(
             throw const FormatException('缺少 function_call 的 call_id');
           }
           final name = readString(item, 'name');
-          final rawArgs = readString(item, 'arguments');
-          try {
-            blocks.add(
-              ToolCallBlock(
-                id: callId,
-                name: name,
-                input: readObject(jsonDecode(rawArgs)),
-              ),
-            );
-            hasToolCall = true;
-          } on FormatException {
-            if (status != 'incomplete' ||
-                incompleteReason != 'max_output_tokens') {
-              rethrow;
-            }
-          }
+          if (status == 'incomplete' || refused) continue;
+          blocks.add(
+            ToolCallBlock(
+              id: callId,
+              name: name,
+              input: decodeToolArguments(item['arguments']),
+            ),
+          );
+          hasToolCall = true;
       }
     }
-    if (hasToolCall) {
-      reason = ModelStopReason.toolUse;
-    } else if (refused || incompleteReason == 'content_filter') {
+    if (refused || incompleteReason == 'content_filter') {
       reason = ModelStopReason.refused;
     } else if (status == 'incomplete' &&
         incompleteReason == 'max_output_tokens') {
       reason = ModelStopReason.maxTokens;
+    } else if (status == 'incomplete' ||
+        status != null && status != 'completed') {
+      throw const ModelException('invalid_response', '模型响应未完成，未执行这批操作');
+    } else if (hasToolCall) {
+      reason = ModelStopReason.toolUse;
     } else {
       reason = ModelStopReason.completed;
     }
@@ -628,17 +642,14 @@ ModelResponse decodeModelResponse(
       for (final rawCall in calls) {
         final call = readObject(rawCall);
         final function = readObject(call['function']);
-        try {
-          blocks.add(
-            ToolCallBlock(
-              id: readString(call, 'id'),
-              name: readString(function, 'name'),
-              input: readObject(jsonDecode(readString(function, 'arguments'))),
-            ),
-          );
-        } on FormatException {
-          if (reason != ModelStopReason.maxTokens) rethrow; // 截断的参数从不执行。
-        }
+        if (reason == ModelStopReason.maxTokens) continue;
+        blocks.add(
+          ToolCallBlock(
+            id: readString(call, 'id'),
+            name: readString(function, 'name'),
+            input: decodeToolArguments(function['arguments']),
+          ),
+        );
       }
     }
   }

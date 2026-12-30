@@ -112,8 +112,11 @@ Stream<ModelStreamEvent> decodeMessagesStream(
       for (final index in ordered) {
         try {
           content.add(blocks[index]!.finish());
-        } on FormatException {
-          if (stopReason != 'max_tokens') rethrow;
+        } on ModelException catch (error) {
+          if (stopReason != 'max_tokens' ||
+              error.code != invalidToolArguments.code) {
+            rethrow;
+          }
         }
       }
       yield ModelCompleted(
@@ -147,13 +150,20 @@ Stream<ModelStreamEvent> decodeChatStream(
   String? model;
   await for (final frame in frames) {
     if (frame.data == '[DONE]') {
-      if (reason == null || model == null) {
-        throw const FormatException('流缺少结束原因或模型');
+      if (reason == null) {
+        throw const FormatException('流缺少结束原因');
       }
       final calls = <Map<String, Object?>>[];
       final indexes = tools.keys.toList()..sort();
       for (final index in indexes) {
         final tool = tools[index]!;
+        if (tool.id == null || tool.name == null) {
+          if (reason == 'length') continue;
+          throw const ModelException(
+            'invalid_tool_stream',
+            '工具调用缺少编号或名称，未执行这批操作',
+          );
+        }
         calls.add({
           'id': tool.id,
           'type': 'function',
@@ -165,7 +175,7 @@ Stream<ModelStreamEvent> decodeChatStream(
       }
       yield ModelCompleted(
         decodeModelResponse(profile, {
-          'model': model,
+          'model': model ?? profile.model,
           'usage': usage,
           'choices': [
             {
@@ -190,13 +200,18 @@ Stream<ModelStreamEvent> decodeChatStream(
       yield ModelUsageSnapshot(decodeUsage(profile.protocol, usage));
     }
     final choices = event['choices'];
+    if (choices == null && event['usage'] != null && reason != null) continue;
     if (choices is! List<Object?> || choices.length > 1) {
       throw const FormatException('无效流选择');
     }
     if (choices.isEmpty) continue; // 最后的 usage 帧可能没有 choice。
     final choice = readObject(choices.single);
-    if (choice['index'] != 0) throw const FormatException('只接受第一个模型选择');
-    final delta = readObject(choice['delta']);
+    if (choice['index'] != null && choice['index'] != 0) {
+      throw const FormatException('只接受第一个模型选择');
+    }
+    final delta = choice['delta'] == null && choice['finish_reason'] != null
+        ? const <String, Object?>{}
+        : readObject(choice['delta']);
     if (reason != null && _hasEffectiveChatDelta(delta)) {
       throw const FormatException('结束后又收到模型内容');
     }
@@ -217,26 +232,26 @@ Stream<ModelStreamEvent> decodeChatStream(
       if (nextTools is! List<Object?>) throw const FormatException('无效工具增量');
       for (final raw in nextTools) {
         final update = readObject(raw);
-        final index = _index(update);
+        // 只有单一调用可省略 index。并行参数绝不按到达顺序猜测归属。
+        final index =
+            update['index'] == null &&
+                nextTools.length == 1 &&
+                (tools.isEmpty || tools.length == 1 && tools.containsKey(0))
+            ? 0
+            : _index(update);
         final tool = tools.putIfAbsent(index, _ChatTool.new);
-        if (update['id'] != null) {
-          if (tool.id != null && tool.id != update['id']) {
-            throw const FormatException('同一工具索引的编号发生变化');
-          }
-          tool.id = readString(update, 'id');
-        }
+        tool.id = _ChatTool.merge(tool.id, update['id']);
         final function = update['function'] == null
             ? <String, Object?>{}
             : readObject(update['function']);
-        if (function['name'] != null) {
-          if (tool.name != null && tool.name != function['name']) {
-            throw const FormatException('同一工具索引的名称发生变化');
-          }
-          tool.name = readString(function, 'name');
-        }
-        final arguments = function['arguments'] == null
-            ? ''
-            : readString(function, 'arguments');
+        tool.name = _ChatTool.merge(tool.name, function['name']);
+        final rawArguments = function['arguments'];
+        final arguments = switch (rawArguments) {
+          null => '',
+          String fragment => fragment,
+          Map<String, Object?> object => jsonEncode(object),
+          _ => throw invalidToolArguments,
+        };
         tool.arguments.write(arguments);
         yield ModelToolCallDelta(
           index,
@@ -469,15 +484,26 @@ final class _MessageBlock {
     },
     'tool_use' => {
       ...initial,
-      'input': arguments.isEmpty
-          ? readObject(initial['input'])
-          : readObject(jsonDecode(arguments.toString())),
+      'input': decodeToolArguments(
+        arguments.isEmpty ? initial['input'] : arguments.toString(),
+      ),
     },
     _ => throw const FormatException('无效内容块'),
   };
 }
 
 final class _ChatTool {
+  // 兼容后续增量里的空占位符。非空身份一旦确定，绝不覆盖或拼接到别的调用。
+  static String? merge(String? previous, Object? value) {
+    if (value == null || value == '') return previous;
+    if (value is! String ||
+        value.trim().isEmpty ||
+        previous != null && previous != value) {
+      throw const FormatException('同一工具索引的编号或名称无效');
+    }
+    return value;
+  }
+
   String? id;
   String? name;
   final arguments = StringBuffer();

@@ -112,8 +112,8 @@ void main() {
     expect(prompt, contains('时间不足'));
     expect(prompt, contains('"evidenceDeadlineAt"'));
     expect(prompt, contains('上次同类任务也在开头卡住'));
-    expect(prompt, contains('禁止泛泛安慰'));
-    expect(prompt, contains('2–3 个具体、可执行的恢复动作'));
+    expect(prompt, contains('判断无需打扰时'));
+    expect(prompt, contains('2–3 个具体选项'));
     expect(memoryGoalId, isNull, reason: '独立任务没有目标也允许读取全量记忆摘要');
   });
 

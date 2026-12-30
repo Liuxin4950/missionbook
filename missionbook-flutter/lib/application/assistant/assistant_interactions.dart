@@ -88,6 +88,9 @@ class _AssistantInteractions {
     }
   }
 
+  bool _hostAuthored(AssistantMessage message) =>
+      message.provider == 'mission_book' && message.model == 'proactive';
+
   void sync(AgentSession? session) {
     if (session == null) {
       if (_sessionId != null ||
@@ -113,31 +116,29 @@ class _AssistantInteractions {
     }
     _sessionId = session.id;
     _signature = signature;
-    final assistantIndices = <String, int>{};
-    final requestsByMessage = <String, List<InteractionRequest>>{};
+    final questions =
+        <({int index, ParsedInteractionMessage parsed, bool greeting})>[];
+    var greeting = false;
     final answers = <String, ({InteractionAnswer answer, int index})>{};
     for (var index = 0; index < transcript.length; index++) {
       final message = transcript[index];
       if (message is AssistantMessage) {
         final text = message.text;
-        if (text.isEmpty) continue;
+        if (!text.contains('```$interactionBlockInfo')) continue;
         final parsed = _parsed.putIfAbsent(
           message.id,
           () => parseAssistantInteractions(
             sessionId: session.id,
             messageId: message.id,
             text: text,
-            hostAuthored:
-                message.provider == 'mission_book' &&
-                message.model == 'proactive',
-            inferSimpleQuestion: true,
+            hostAuthored: _hostAuthored(message),
           ),
         );
         if (parsed.requests.isNotEmpty) {
-          assistantIndices[message.id] = index;
-          requestsByMessage[message.id] = parsed.requests;
+          questions.add((index: index, parsed: parsed, greeting: greeting));
         }
       } else if (message is UserMessage) {
+        greeting = _isGreetingMessage(message);
         final answer = parseInteractionAnswer(message.text);
         if (answer != null && !answers.containsKey(answer.requestId)) {
           answers[answer.requestId] = (answer: answer, index: index);
@@ -145,12 +146,12 @@ class _AssistantInteractions {
       }
     }
     final views = <String, AssistantInteractionView>{};
-    for (final entry in requestsByMessage.entries) {
-      final messageId = entry.key;
-      final messageIndex = assistantIndices[messageId]!;
-      final displayText = _parsed[messageId]!.displayText;
-      for (var blockIndex = 0; blockIndex < entry.value.length; blockIndex++) {
-        final request = entry.value[blockIndex];
+    for (final item in questions) {
+      final messageIndex = item.index;
+      final message = transcript[messageIndex] as AssistantMessage;
+      final messageId = message.id;
+      final displayText = item.parsed.displayText;
+      for (final (blockIndex, request) in item.parsed.requests.indexed) {
         final matched = answers[request.id];
         InteractionAnswer? answer;
         var state = InteractionState.stale;
@@ -168,6 +169,14 @@ class _AssistantInteractions {
             transcript.last is AssistantMessage &&
             !_hostResults.containsKey(request.id)) {
           state = InteractionState.open;
+        }
+        // 普通模型回复无权发起任务跟进。旧版已回答记录仍按原编号恢复。
+        if (answer == null &&
+            !_hostAuthored(message) &&
+            (item.greeting ||
+                message.toolCalls.isNotEmpty ||
+                request.kind == InteractionKind.quickReplies)) {
+          continue;
         }
         views[request.id] = AssistantInteractionView(
           request: request,
@@ -194,15 +203,21 @@ class _AssistantInteractions {
 
   String displayTextFor(AssistantMessage message) {
     final parsed = _parsed[message.id];
-    if (parsed != null) return parsed.displayText;
+    if (parsed != null) {
+      if (parsed.displayText.isEmpty &&
+          parsed.requests.isNotEmpty &&
+          viewsFor(message).isEmpty) {
+        return parsed.requests.map((request) => request.question).join('\n');
+      }
+      return parsed.displayText;
+    }
     if (!message.text.contains('```$interactionBlockInfo')) return message.text;
     final sessionId = _sessionId ?? _controller.currentSessionId ?? '';
     return parseAssistantInteractions(
       sessionId: sessionId,
       messageId: message.id,
       text: message.text,
-      hostAuthored:
-          message.provider == 'mission_book' && message.model == 'proactive',
+      hostAuthored: _hostAuthored(message),
     ).displayText;
   }
 

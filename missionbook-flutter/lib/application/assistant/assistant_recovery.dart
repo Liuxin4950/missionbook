@@ -49,7 +49,6 @@ extension _PlanningRecovery on AssistantController {
         model?.retryable == true ||
             const {
               'empty_answer',
-              'invalid_response',
               'turn_timeout',
               'rate_limit',
               'stream_interrupted',

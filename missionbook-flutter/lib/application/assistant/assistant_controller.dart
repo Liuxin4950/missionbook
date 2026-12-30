@@ -3230,6 +3230,19 @@ class AssistantController extends ChangeNotifier {
   String displayTextFor(AgentMessage message) =>
       _interactions.displayTextOf(message);
 
+  /// 纯文本入口（复制、导出、原生小窗）保留问题和候选，隐藏协议与回答信封。
+  String readableReply(AssistantMessage message) {
+    final body = displayTextFor(message);
+    return [
+      if (body.isNotEmpty) body,
+      for (final view in interactionsFor(message)) ...[
+        if (!body.endsWith(view.request.question)) view.request.question,
+        if (view.request.options.isNotEmpty)
+          view.request.options.map((option) => option.label).join(' / '),
+      ],
+    ].join('\n');
+  }
+
   /// 统一交互提交入口：普通回答经会话发送，主动待办与提案确认走对应提交链路。
   Future<InteractionResult> submitInteraction(InteractionAnswer answer) =>
       _interactions.submit(answer);
@@ -3393,9 +3406,10 @@ class AssistantController extends ChangeNotifier {
     switch (summary.source) {
       case PendingRequestSource.chat:
       case PendingRequestSource.platform:
-      case PendingRequestSource.development:
         return target?.sessionId == null ||
             target?.sessionId == currentSessionId;
+      case PendingRequestSource.development:
+        return false;
       case PendingRequestSource.proactive:
       case PendingRequestSource.supervision:
         final current = reference;

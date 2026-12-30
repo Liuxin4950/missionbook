@@ -12,7 +12,6 @@ import 'package:timezone/timezone.dart' as tz;
 import 'package:mission_book/domain/entities/interaction_entities.dart';
 import 'package:mission_book/domain/entities/mission_entities.dart';
 import 'package:mission_book/domain/rules/interaction_rules.dart';
-import 'package:mission_book/domain/repositories/repositories.dart';
 import 'package:mission_book/application/assistant/assistant_controller.dart';
 import 'package:mission_book/application/assistant/assistant_ports.dart';
 import 'package:mission_book/application/assistant/assistant_settings.dart';
@@ -21,7 +20,9 @@ import 'package:mission_book/application/missions/mission_service.dart';
 import 'package:mission_book/data/assistant/drift_session_store.dart';
 import 'package:mission_book/data/local/app_database.dart';
 import 'package:mission_book/data/repositories/drift_goal_repository.dart';
-import 'package:mission_book/data/repositories/drift_memory_repository.dart';
+import 'package:mission_book/application/memory/assistant_knowledge_service.dart';
+import 'package:mission_book/data/repositories/drift_assistant_knowledge_repository.dart';
+import 'package:mission_book/domain/entities/assistant_knowledge.dart';
 import 'package:mission_book/data/repositories/drift_mission_repository.dart';
 
 import '../../support/assistant_fakes.dart';
@@ -74,34 +75,14 @@ class BackgroundModel implements AgentModel {
 }
 
 /// 记忆读取可切换失败：仅包裹真实仓储的查询入口，其余行为保持生产实现。
-class SwitchableMemoryRepository extends DriftMemoryRepository {
-  SwitchableMemoryRepository(super.db, {super.clock});
+class SwitchableKnowledgeRepository extends DriftAssistantKnowledgeRepository {
+  SwitchableKnowledgeRepository(super.db, {super.clock});
   bool failing = false;
 
   @override
-  Future<Map<String, Object?>> queryMemory({
-    String? goalId,
-    String? search,
-    int offset = 0,
-    int limit = 20,
-    bool includeSourceText = true,
-    bool includeExpired = false,
-    String? layer,
-    String? certainty,
-    int? candidateLimit,
-  }) {
-    if (failing) throw StateError('记忆读取失败');
-    return super.queryMemory(
-      goalId: goalId,
-      search: search,
-      offset: offset,
-      limit: limit,
-      includeSourceText: includeSourceText,
-      includeExpired: includeExpired,
-      layer: layer,
-      certainty: certainty,
-      candidateLimit: candidateLimit,
-    );
+  Future<String> contextRevision() {
+    if (failing) throw StateError('笔记读取失败');
+    return super.contextRevision();
   }
 }
 
@@ -160,7 +141,7 @@ void main() {
     AgentModel model, {
     Duration resumeGrace = const Duration(seconds: 20),
     DriftSessionStore? sessionStore,
-    MemoryRepository? memory,
+    AssistantKnowledgeService? knowledge,
     Map<String, AgentModel> modelOverrides = const {},
   }) {
     final result = AssistantController(
@@ -169,7 +150,7 @@ void main() {
       settingsStore: settings,
       missions: missions,
       goals: goals,
-      memory: memory,
+      knowledge: knowledge,
       modelOverrides: {
         'deepseek-chat': model,
         'deepseek': model,
@@ -287,22 +268,23 @@ void main() {
   });
 
   test('记忆每轮只注入最新一份，读取失败不阻断发送', () async {
-    final memory = SwitchableMemoryRepository(database, clock: () => now);
-    await memory.saveMemory({
-      'id': 'memory',
-      'content': '喜欢上午学习',
-      'layer': 'identity',
-      'certainty': 'stated',
-      'topic': '学习时间',
-      'sourceKind': 'user',
-    });
+    final repo = SwitchableKnowledgeRepository(database, clock: () => now);
+    addTearDown(repo.close);
+    final knowledge = AssistantKnowledgeService(repo, clock: () => now);
+    await knowledge.writeNote(
+      scopeKind: KnowledgeScopeKind.personal,
+      title: '学习时间',
+      contentMd: '喜欢上午学习',
+      origin: NoteOrigin.userStated,
+      actor: KnowledgeActor.userStated,
+    );
     final model = ScriptedModel([
       (_) => textResponse('第一答'),
       (_) => textResponse('第二答'),
       (_) => textResponse('第三答'),
       (_) => textResponse('第四答'),
     ]);
-    final ai = makeController(model, memory: memory);
+    final ai = makeController(model, knowledge: knowledge);
     await ai.initialize();
     List<ContextMessage> blocks(ModelRequest request) => request.messages
         .whereType<ContextMessage>()
@@ -313,13 +295,13 @@ void main() {
     expect(blocks(model.requests.last).single.text, contains('喜欢上午学习'));
     await ai.send('第二问');
     expect(blocks(model.requests.last), hasLength(1));
-    memory.failing = true;
+    repo.failing = true;
     await ai.send('第三问');
     expect(ai.errorMessage, isNull);
     expect(blocks(model.requests.last), isEmpty);
     expect(model.requests, hasLength(3));
     expect(ai.memoryWarning, isNotNull);
-    memory.failing = false;
+    repo.failing = false;
     await ai.send('恢复后的问题');
     expect(ai.memoryWarning, isNull);
     expect(blocks(model.requests.last), hasLength(1));
@@ -609,23 +591,27 @@ void main() {
   });
 
   test('直接采用记忆的旧回答在遗忘后不回流，原始对话仍可查看', () async {
-    final memory = DriftMemoryRepository(database);
-    await memory.saveMemory({
-      'id': 'private',
-      'content': '我的验收标记是赤杉6814',
-      'topic': '验收标记',
-      'layer': 'semantic',
-      'certainty': 'stated',
-      'sourceKind': 'user',
-    });
+    final repo = DriftAssistantKnowledgeRepository(database);
+    addTearDown(repo.close);
+    final knowledge = AssistantKnowledgeService(repo);
+    final saved = await knowledge.writeNote(
+      scopeKind: KnowledgeScopeKind.personal,
+      title: '验收标记',
+      contentMd: '我的验收标记是赤杉6814',
+      origin: NoteOrigin.userStated,
+      actor: KnowledgeActor.userStated,
+    );
     final model = ScriptedModel([
       (_) => textResponse('你的标记是赤杉6814'),
       (_) => textResponse('不知道'),
     ]);
-    final ai = makeController(model, memory: memory);
+    final ai = makeController(model, knowledge: knowledge);
     await ai.initialize();
     await ai.send('我的验收标记是什么');
-    await memory.forgetMemory('private');
+    await knowledge.forgetNote(
+      id: saved.noteId,
+      actor: KnowledgeActor.userStated,
+    );
     await ai.send('现在还知道我的标记吗');
     expect(
       model.requests.last.messages.map((m) => m.text).join(),

@@ -28,6 +28,7 @@ import '../../domain/entities/pending_request.dart';
 import '../assistant/entry/assistant_launcher.dart';
 import '../assistant/entry/assistant_scope.dart';
 import '../assistant/shared/capability_request_action.dart';
+import '../assistant/shared/pending_request_center.dart';
 import '../assistant/settings/assistant_settings_page.dart';
 import '../goals/list/goals_page.dart';
 import '../me/app_usage_page.dart';
@@ -107,6 +108,7 @@ class _AppShellState extends State<AppShell> {
   final _detailPane = DetailPaneController();
   final _pageStackKey = GlobalKey();
   final _assistantEntry = GlobalKey<AssistantLauncherState>();
+  final _assistantAnchor = LayerLink();
   StreamSubscription<NotificationUiAction>? _uiActions;
   StreamSubscription<String>? _proactiveOpenRequests;
   StreamSubscription<String>? _pendingRequestOpenRequests;
@@ -197,10 +199,17 @@ class _AppShellState extends State<AppShell> {
   }
 
   Future<void> _consumeNewAssistantRequest() => _platformRead(() async {
-    final id = await _overlayChannel.invokeMethod<String>(
+    final payload = await _overlayChannel.invokeMethod<String>(
       'consumeAssistantRequest',
     );
-    if (mounted && id != null) await _openPendingRequest(id);
+    if (!mounted || payload == null) return;
+    final result = await widget.requestDelivery?.handleResponse(
+      payload,
+      openOnly: true,
+    );
+    if (mounted && result?.status != PendingRequestActionResultStatus.opened) {
+      _message('这条提醒已更新，请从助手入口查看');
+    }
   }, '无法打开助手提问');
 
   Future<void> _handleOverlayCall(MethodCall call) async {
@@ -934,6 +943,15 @@ class _AppShellState extends State<AppShell> {
                                 ),
                               ),
                             ),
+                          if (widget.requestDelivery case final delivery?)
+                            if (widget.assistant case final assistant?)
+                              AssistantRequestOverlay(
+                                link: _assistantAnchor,
+                                delivery: delivery,
+                                editing: bottomInset > 0,
+                                assistantName: assistant.persona.name,
+                                onOpen: _openPendingRequest,
+                              ),
                         ],
                       ),
                     ),
@@ -1083,9 +1101,11 @@ class _AppShellState extends State<AppShell> {
                             ),
                             child: Align(
                               alignment: Alignment.center,
-                              child: AssistantLauncher(
-                                key: _assistantEntry,
-                                navigationRailWidth: expanded ? 176 : 88,
+                              child: _anchoredLauncher(
+                                AssistantLauncher(
+                                  key: _assistantEntry,
+                                  navigationRailWidth: expanded ? 176 : 88,
+                                ),
                               ),
                             ),
                           ),
@@ -1099,6 +1119,16 @@ class _AppShellState extends State<AppShell> {
         ),
       ),
     );
+  }
+
+  Widget _anchoredLauncher(AssistantLauncher launcher) {
+    if (widget.requestDelivery == null) return launcher;
+    // 矮窗口的侧栏会滚动到屏幕外，此时提醒使用安全区内的默认位置。
+    if (launcher.navigationRailWidth != null &&
+        MediaQuery.sizeOf(context).height < AppLayout.compactHeight) {
+      return launcher;
+    }
+    return CompositedTransformTarget(link: _assistantAnchor, child: launcher);
   }
 
   Widget _buildNavigationBar() {
@@ -1176,9 +1206,11 @@ class _AppShellState extends State<AppShell> {
                                   padding: const EdgeInsets.symmetric(
                                     horizontal: AppMetrics.spaceSm,
                                   ),
-                                  child: AssistantLauncher(
-                                    key: _assistantEntry,
-                                    size: launcherSize,
+                                  child: _anchoredLauncher(
+                                    AssistantLauncher(
+                                      key: _assistantEntry,
+                                      size: launcherSize,
+                                    ),
                                   ),
                                 ),
                               _navigationItem(

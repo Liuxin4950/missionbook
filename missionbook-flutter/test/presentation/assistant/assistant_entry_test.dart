@@ -1,3 +1,10 @@
+import 'package:mission_book/application/notifications/notification_ports.dart';
+import 'package:mission_book/application/notifications/pending_request_notifications.dart';
+import 'package:mission_book/data/assistant/drift_proactive_inbox_store.dart';
+import 'package:mission_book/domain/entities/proactive_inbox.dart';
+import 'package:mission_book/domain/rules/interaction_rules.dart';
+import 'package:mission_book/application/assistant/assistant_ports.dart'
+    show assistantRoleContext;
 import 'dart:async';
 import 'package:agent_core/agent_core.dart';
 import 'package:mission_book/application/assistant/assistant_model_catalog.dart';
@@ -46,6 +53,7 @@ import 'package:mission_book/presentation/assistant/entry/assistant_launcher.dar
 import 'package:mission_book/presentation/assistant/entry/assistant_scope.dart';
 import 'package:mission_book/presentation/assistant/chat/assistant_page.dart';
 import 'package:mission_book/presentation/assistant/shared/assistant_markdown.dart';
+import 'package:mission_book/presentation/assistant/shared/pending_request_center.dart';
 import 'package:mission_book/presentation/assistant/settings/assistant_settings_page.dart';
 import 'package:mission_book/presentation/assistant/settings/assistant_planning_settings.dart';
 import 'package:mission_book/presentation/assistant/settings/assistant_model_settings_page.dart';
@@ -176,6 +184,23 @@ class _StreamingReplyModel extends ScriptedModel
     yield ModelTextDelta(0, reply);
     await cancellation.wait(finish.future);
     yield ModelCompleted(textResponse(reply));
+  }
+}
+
+class _BrokenToolModel extends ScriptedModel implements StreamingAgentModel {
+  _BrokenToolModel() : super([]);
+
+  @override
+  Stream<ModelStreamEvent> stream(
+    ModelRequest request,
+    CancellationToken cancellation,
+  ) async* {
+    requests.add(request);
+    yield const ModelTextDelta(0, '正在创建学习 Java 目标。');
+    throw const ModelException(
+      'invalid_tool_arguments',
+      '工具参数格式不完整，这批操作未执行。请重试或缩小任务范围。',
+    );
   }
 }
 
@@ -365,12 +390,16 @@ void main() {
     bool recordsPage = false,
     bool settingsPage = false,
     bool chatPage = false,
+    bool dark = false,
+    DriftProactiveInboxStore? inbox,
     Future<AssistantAttachment?> Function()? pickAvatar,
     bool initializeAssistant = true,
     MemoryAssistantSettingsStore? settingsStore,
     AssistantModelCatalog modelCatalog = const AssistantModelCatalog(),
     DevelopmentModeController? development,
     PendingRequestService? pendingRequests,
+    PendingRequestNotifier? delivery,
+    Stream<String> openRequests = const Stream.empty(),
     DeviceCapabilityService? deviceCapabilities,
     PlanningLibrary? library,
     PlanningScheduleService? planningSchedules,
@@ -387,6 +416,7 @@ void main() {
     assistant = AssistantController(
       unifiedReader: DriftUnifiedReader(database),
       sessionStore: DriftSessionStore(database),
+      proactiveInboxStore: inbox,
       settingsStore: settingsStore ?? MemoryAssistantSettingsStore(),
       missions: missions,
       goals: goals,
@@ -399,51 +429,49 @@ void main() {
     final reader = readAloud
         ? AssistantChatReadAloud(assistant, _TestSpeechOutput())
         : null;
+    final theme = dark ? AppTheme.dark : AppTheme.light;
     await tester.pumpWidget(
       MaterialApp(
         theme: _captureDir.isEmpty
-            ? AppTheme.light
-            : AppTheme.light.copyWith(
-                textTheme: AppTheme.light.textTheme.apply(
-                  fontFamily: 'UiPreview',
-                ),
-                listTileTheme: AppTheme.light.listTileTheme.copyWith(
-                  titleTextStyle: AppTheme.light.listTileTheme.titleTextStyle
-                      ?.copyWith(fontFamily: 'UiPreview'),
-                  subtitleTextStyle: AppTheme
-                      .light
-                      .listTileTheme
-                      .subtitleTextStyle
+            ? theme
+            : theme.copyWith(
+                textTheme: theme.textTheme.apply(fontFamily: 'UiPreview'),
+                listTileTheme: theme.listTileTheme.copyWith(
+                  titleTextStyle: theme.listTileTheme.titleTextStyle?.copyWith(
+                    fontFamily: 'UiPreview',
+                  ),
+                  subtitleTextStyle: theme.listTileTheme.subtitleTextStyle
                       ?.copyWith(fontFamily: 'UiPreview'),
                 ),
-                dialogTheme: AppTheme.light.dialogTheme.copyWith(
-                  titleTextStyle: AppTheme.light.dialogTheme.titleTextStyle
-                      ?.copyWith(fontFamily: 'UiPreview'),
-                  contentTextStyle: AppTheme.light.dialogTheme.contentTextStyle
+                dialogTheme: theme.dialogTheme.copyWith(
+                  titleTextStyle: theme.dialogTheme.titleTextStyle?.copyWith(
+                    fontFamily: 'UiPreview',
+                  ),
+                  contentTextStyle: theme.dialogTheme.contentTextStyle
                       ?.copyWith(fontFamily: 'UiPreview'),
                 ),
                 filledButtonTheme: FilledButtonThemeData(
-                  style: AppTheme.light.filledButtonTheme.style!.copyWith(
+                  style: theme.filledButtonTheme.style!.copyWith(
                     textStyle: WidgetStatePropertyAll(
-                      AppTheme.light.textTheme.labelLarge!.copyWith(
+                      theme.textTheme.labelLarge!.copyWith(
                         fontFamily: 'UiPreview',
                       ),
                     ),
                   ),
                 ),
                 outlinedButtonTheme: OutlinedButtonThemeData(
-                  style: AppTheme.light.outlinedButtonTheme.style!.copyWith(
+                  style: theme.outlinedButtonTheme.style!.copyWith(
                     textStyle: WidgetStatePropertyAll(
-                      AppTheme.light.textTheme.labelLarge!.copyWith(
+                      theme.textTheme.labelLarge!.copyWith(
                         fontFamily: 'UiPreview',
                       ),
                     ),
                   ),
                 ),
                 textButtonTheme: TextButtonThemeData(
-                  style: AppTheme.light.textButtonTheme.style!.copyWith(
+                  style: theme.textButtonTheme.style!.copyWith(
                     textStyle: WidgetStatePropertyAll(
-                      AppTheme.light.textTheme.labelLarge!.copyWith(
+                      theme.textTheme.labelLarge!.copyWith(
                         fontFamily: 'UiPreview',
                       ),
                     ),
@@ -470,6 +498,14 @@ void main() {
               device: TestAppDevice(),
               deviceCapabilities: deviceCapabilities,
               pendingRequests: pendingRequests,
+              requestDelivery: delivery,
+              onAssistantConversationVisibilityChanged: delivery == null
+                  ? null
+                  : (visible) {
+                      delivery.setConversation(
+                        visible ? assistant.matchesConversation : null,
+                      );
+                    },
               child: RecordScope(
                 service: records,
                 analysis: analysis,
@@ -486,6 +522,9 @@ void main() {
             : shell
             ? AppShell(
                 assistant: assistant,
+                pendingRequests: pendingRequests,
+                requestDelivery: delivery,
+                pendingRequestOpenRequests: openRequests,
                 missionService: missions,
                 goalService: goals,
                 backupService: TestBackup(),
@@ -1682,91 +1721,111 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  assistantTest('普通身份提问自动生成快捷回答并投影到统一待处理', (tester) async {
+  assistantTest('问候即便返回旧版菜单也不会展示选项、额外输入框或待处理', (tester) async {
+    const menu = '''```missionbook-interaction
+{"kind":"quick_replies","question":"今天先从哪入手？","options":[{"label":"安排新任务"},{"label":"其他问题"}],"allowFreeText":true}
+```''';
     final pending = PendingRequestService();
-    await pending.start();
     addTearDown(pending.dispose);
     final model = ScriptedModel([
-      (_) => textResponse('报名单前，我想先确认一下：**你是班委吗？** 如果是，我会调整时间。'),
-      (_) => textResponse('收到，你不是班委。'),
+      (_) => textResponse('你好呀！\n$menu'),
+      (_) => textResponse(
+        '你好！\n${menu.replaceFirst("quick_replies", "single_choice")}',
+      ),
     ]);
     await mount(
       tester,
       model,
-      width: 390,
-      height: 900,
+      chatPage: true,
+      dark: true,
       pendingRequests: pending,
     );
-    pending.attach(AssistantQuestionPendingAdapter(assistant));
-    final sending = assistant.send('安排年级会');
-    await pumpUntil(tester, () => model.requests.isNotEmpty);
-    await sending;
-    final message = assistant.transcript.whereType<AssistantMessage>().single;
-    final request = assistant.interactionsFor(message).single.request;
-    await pending.refresh();
-    expect(pending.summaries.single.summary, '你是班委吗？');
-    expect(
-      pending.summaries.single.actions.map((action) => action.label),
-      containsAll(['是', '不是']),
-    );
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: AppTheme.light,
-        home: Scaffold(
-          body: ListenableBuilder(
-            listenable: assistant,
-            builder: (context, _) => AssistantInteractionCard(
-              controller: assistant,
-              view: assistant.interactionsFor(message).single,
-            ),
-          ),
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
-    await tester.tap(
-      find.byKey(ValueKey('interaction-option-${request.id}-opt-2')),
-    );
+    pending.attach(AssistantOperationPendingAdapter(assistant));
+    pending.attach(ProactivePendingAdapter(assistant));
+    await pending.start();
+    final sending = assistant.send('你好啊');
     await pumpUntil(
       tester,
-      () => assistant.transcript.whereType<UserMessage>().length == 2,
+      () => model.requests.isNotEmpty && !assistant.isBusy,
     );
-    expect(
-      assistant.transcript.whereType<UserMessage>().last.text,
-      contains('不是'),
+    await sending;
+    await tester.pumpAndSettle();
+    final message = assistant.transcript.whereType<AssistantMessage>().single;
+    expect(assistant.interactionsFor(message), isEmpty);
+    expect(assistant.displayTextFor(message), '你好呀！');
+    expect(find.byType(AssistantInteractionCard), findsNothing);
+    expect(find.text('安排新任务'), findsNothing);
+    expect(find.text('待处理 1 项'), findsNothing);
+    expect(find.byType(TextField), findsOneWidget);
+    expect(pending.pendingCount, 0);
+    expect(model.requests.single.tools, isEmpty);
+    await capture(tester, 'greeting');
+    final next = assistant.send('HELLO!');
+    await pumpUntil(
+      tester,
+      () => model.requests.length == 2 && !assistant.isBusy,
     );
+    await next;
+    await tester.pumpAndSettle();
+    expect(model.requests, hasLength(2));
+    expect(model.requests.last.tools, isEmpty);
+    expect(find.byType(AssistantInteractionCard), findsNothing);
+    expect(pending.pendingCount, 0);
     expect(tester.takeException(), isNull);
   });
 
-  assistantTest('聊天交互卡片点击选项后显示持久化的回答', (tester) async {
+  assistantTest('结构化澄清只在原回复内出现一次，消息操作在选项之后，回答可恢复', (tester) async {
     const question = '''```missionbook-interaction
-{"kind":"single_choice","question":"先安排哪一项？","options":[{"label":"只安排见面会"},{"label":"建立简历目标"}]}
+{"kind":"single_choice","question":"先安排哪一项？","options":[{"label":"只安排见面会"},{"label":"建立简历目标"}],"allowFreeText":true}
 ```''';
     final model = ScriptedModel([
       (_) => textResponse('先选一个重点。\n$question'),
       (_) => textResponse('收到，我先只安排见面会。'),
     ]);
-    await mount(tester, model, width: 390, height: 900);
-    final firstSend = assistant.send('帮我安排相关计划');
+    final pending = PendingRequestService();
+    addTearDown(pending.dispose);
+    await mount(
+      tester,
+      model,
+      width: 390,
+      height: 900,
+      chatPage: true,
+      dark: true,
+      pendingRequests: pending,
+    );
+    pending.attach(AssistantOperationPendingAdapter(assistant));
+    pending.attach(ProactivePendingAdapter(assistant));
+    await pending.start();
+    final firstSend = assistant.send('你好，帮我安排相关计划');
     await pumpUntil(tester, () => model.requests.isNotEmpty);
     await firstSend;
+    expect(model.requests.single.tools, isNotEmpty);
     final message = assistant.transcript.whereType<AssistantMessage>().single;
     final request = assistant.interactionsFor(message).single.request;
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: AppTheme.light,
-        home: Scaffold(
-          body: ListenableBuilder(
-            listenable: assistant,
-            builder: (context, _) => AssistantInteractionCard(
-              controller: assistant,
-              view: assistant.interactionsFor(message).single,
-            ),
-          ),
-        ),
+    await tester.pumpAndSettle();
+    final option = find.text('只安排见面会');
+    expect(option, findsOneWidget);
+    expect(find.text('待处理 1 项'), findsNothing);
+    expect(find.byType(TextField), findsOneWidget);
+    expect(find.text('自由输入回答'), findsNothing);
+    expect(find.text('补充情况'), findsOneWidget);
+    expect(
+      tester.getBottomLeft(option).dy,
+      lessThan(
+        tester
+            .getTopLeft(find.byKey(const Key('assistant-message-actions')))
+            .dy,
       ),
     );
-    await tester.pumpAndSettle();
+    expect(
+      find.ancestor(
+        of: option,
+        matching: find.byKey(const Key('assistant-conversation-list')),
+      ),
+      findsOneWidget,
+    );
+    expect(pending.pendingCount, 0);
+    await capture(tester, 'inline-question');
     await tester.tap(
       find.byKey(ValueKey('interaction-option-${request.id}-opt-1')),
     );
@@ -1780,6 +1839,201 @@ void main() {
       findsOneWidget,
     );
     expect(model.requests, hasLength(2));
+    expect(tester.takeException(), isNull);
+  });
+
+  Future<DriftProactiveInboxStore> seedFollowUp() async {
+    final goal = goals.prepareCreation(title: '学习 Java');
+    await goals.create(goal);
+    final inbox = DriftProactiveInboxStore(database);
+    await inbox.publishReady(
+      ProactiveInboxDraft(
+        id: 'java-review',
+        kind: ProactiveInboxKind.checkIn,
+        goalId: goal.id,
+        analysisVersion: 1,
+        dedupeKey: 'java-review',
+      ),
+      question: '集合练习完成后，下一步怎么安排？',
+      quickRepliesJson: jsonEncode(['继续练习', '明天再看']),
+      now: DateTime.now().millisecondsSinceEpoch,
+    );
+    return inbox;
+  }
+
+  assistantTest('今日页气泡跟随底部头像，面板和补充输入打开时不遮挡也不重复', (tester) async {
+    final inbox = await seedFollowUp();
+    final pending = PendingRequestService();
+    addTearDown(pending.dispose);
+    final delivery = PendingRequestNotifier(
+      pending,
+      const UnsupportedPendingRequestNotificationPort(),
+    );
+    addTearDown(delivery.dispose);
+    final model = ScriptedModel([(_) => textResponse('好，继续练习集合。')]);
+    await mount(
+      tester,
+      model,
+      shell: true,
+      dark: true,
+      inbox: inbox,
+      pendingRequests: pending,
+      delivery: delivery,
+    );
+    pending.attach(ProactivePendingAdapter(assistant));
+    await pending.start();
+    await delivery.start();
+    await tester.pumpAndSettle();
+    final bubble = find.byType(AssistantRequestBubble);
+    final answer = find.text('继续练习');
+    expect(answer, findsOneWidget);
+    expect(
+      tester.getBottomLeft(bubble).dy,
+      lessThan(tester.getTopLeft(find.byType(AssistantLauncher)).dy),
+    );
+    await capture(tester, 'today-bubble');
+    await tester.tap(find.byType(PendingRequestBadge));
+    await tester.pumpAndSettle();
+    expect(find.byType(PendingRequestSheet), findsOneWidget);
+    expect(bubble, findsNothing);
+    expect(answer, findsOneWidget);
+    await tester.tapAt(const Offset(12, 12));
+    await tester.pumpAndSettle();
+    expect(bubble, findsOneWidget);
+    await tester.tap(find.text('补充情况'));
+    await tester.pumpAndSettle();
+    expect(bubble, findsNothing);
+    expect(find.byType(TextField), findsOneWidget);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(answer, findsOneWidget);
+    await tester.tap(answer);
+    await pumpUntil(
+      tester,
+      () => pending.pendingCount == 0 && !assistant.isBusy,
+    );
+    await tester.pumpAndSettle();
+    expect(model.requests, hasLength(1));
+    expect(bubble, findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  assistantTest('实际跟进从通知正文进入关联会话，选择一次就消费并收起', (tester) async {
+    final inbox = await seedFollowUp();
+    final pending = PendingRequestService();
+    addTearDown(pending.dispose);
+    final model = ScriptedModel([(_) => textResponse('好，继续练习集合。')]);
+    final opens = StreamController<String>.broadcast(sync: true);
+    addTearDown(opens.close);
+    final notifier = PendingRequestNotifier(
+      pending,
+      const UnsupportedPendingRequestNotificationPort(),
+      onOpen: (id) async => opens.add(id),
+    );
+    addTearDown(notifier.dispose);
+    await mount(
+      tester,
+      model,
+      shell: true,
+      dark: true,
+      inbox: inbox,
+      pendingRequests: pending,
+      delivery: notifier,
+      openRequests: opens.stream,
+    );
+    pending.attach(ProactivePendingAdapter(assistant));
+    await pending.start();
+    await notifier.start();
+    await tester.pumpAndSettle();
+    expect(notifier.bubble.value, isNotNull);
+    const channel = MethodChannel('mission_book/assistant_overlay');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final notice = notifier.notificationFor(pending.summaries.single);
+    final payloads = [notice.requestId, notice.toPayload()];
+    messenger.setMockMethodCallHandler(
+      channel,
+      (call) async => call.method == 'consumeAssistantRequest'
+          ? payloads.removeAt(0)
+          : null,
+    );
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    Future<void> tapNotice() async {
+      await messenger.handlePlatformMessage(
+        channel.name,
+        channel.codec.encodeMethodCall(
+          const MethodCall('pendingAssistantRequest'),
+        ),
+        (_) {},
+      );
+      await tester.pumpAndSettle();
+    }
+
+    await tapNotice();
+    expect(find.byType(AssistantPage), findsNothing);
+    expect(pending.pendingCount, 1);
+    expect(find.text('这条提醒已更新，请从助手入口查看'), findsOneWidget);
+    await tester.tap(find.byTooltip('关闭提示'));
+    await tester.pumpAndSettle();
+    await tapNotice();
+    expect(find.byType(AssistantPage), findsOneWidget);
+    expect(notifier.bubble.value, isNull);
+    expect(find.text('集合练习完成后，下一步怎么安排？'), findsOneWidget);
+    expect(find.text('继续练习'), findsOneWidget);
+    expect(find.text('打开关联会话'), findsNothing);
+    expect(find.text('待处理 1 项'), findsNothing);
+    expect(find.byType(TextField), findsOneWidget);
+    await capture(tester, 'follow-up');
+    await tester.tap(find.text('继续练习'));
+    await pumpUntil(
+      tester,
+      () => pending.pendingCount == 0 && !assistant.isBusy,
+    );
+    await tester.pumpAndSettle();
+    expect(model.requests, hasLength(1));
+    expect(
+      parseInteractionAnswer(
+        assistant.transcript.whereType<UserMessage>().single.text,
+      )?.optionIds,
+      ['opt-1'],
+    );
+    expect(
+      (await inbox.findById('java-review'))?.status,
+      ProactiveInboxStatus.consumed,
+    );
+    expect(find.text('明天再看'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  assistantTest('工具参数纠正失败仅显示一个继续入口，残片可展开查看', (tester) async {
+    final model = _BrokenToolModel();
+    await mount(
+      tester,
+      model,
+      chatPage: true,
+      dark: true,
+      width: 360,
+      height: 800,
+    );
+    final sending = assistant.send('帮我创建学习 Java 目标，生成三个月的学习大纲');
+    await pumpUntil(
+      tester,
+      () => assistant.errorMessage != null && !assistant.isBusy,
+    );
+    await sending;
+    await tester.pumpAndSettle();
+    expect(model.requests, hasLength(2));
+    final failed = find.textContaining('查看未完成的输出');
+    expect(failed, findsOneWidget);
+    expect(find.textContaining('正在创建学习 Java'), findsNothing);
+    expect(find.byKey(const Key('assistant-message-actions')), findsNothing);
+    expect(find.text('继续本轮'), findsOneWidget);
+    await capture(tester, 'tool-error');
+    await tester.tap(failed);
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('正在创建学习 Java', findRichText: true),
+      findsNWidgets(2),
+    );
     expect(tester.takeException(), isNull);
   });
 
@@ -1881,7 +2135,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  assistantTest('个人技能子页编辑保存与生效提示词预览正常', (tester) async {
+  assistantTest('角色预览与生效角色一致，独立技能不再写入常驻角色', (tester) async {
     await mount(tester, ScriptedModel([]), width: 1106);
     await tester.pumpWidget(
       MaterialApp(
@@ -1895,17 +2149,7 @@ void main() {
     expect(find.byKey(const Key('assistant-custom-mode')), findsNothing);
     expect(find.text('查看预设角色提示词'), findsNothing);
 
-    await tester.ensureVisible(
-      find.byKey(const Key('assistant-persona-skills')),
-    );
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('assistant-persona-skills')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('周复盘流程').last);
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('persona-text-done')));
-    await tester.pumpAndSettle();
-
+    expect(find.byKey(const Key('assistant-persona-skills')), findsNothing);
     await tester.ensureVisible(
       find.byKey(const Key('assistant-preview-prompt')),
     );
@@ -1913,15 +2157,13 @@ void main() {
     await tester.tap(find.byKey(const Key('assistant-preview-prompt')));
     await tester.pumpAndSettle();
     expect(find.text('生效提示词预览'), findsOneWidget);
-    expect(find.textContaining('个人技能（按需读取）'), findsOneWidget);
+    expect(
+      find.text(assistantRoleContext(assistant.persona).trim()),
+      findsOneWidget,
+    );
+    expect(find.textContaining('个人技能（按需读取）'), findsNothing);
     await tester.tap(find.text('关闭').last);
     await tester.pumpAndSettle();
-
-    await tester.tap(find.byKey(const Key('assistant-save-settings')));
-    await pumpUntil(
-      tester,
-      () => assistant.persona.skillsMarkdown.contains('周复盘流程'),
-    );
     expect(tester.takeException(), isNull);
   });
 
@@ -2591,6 +2833,9 @@ void main() {
         pendingRequests: pending,
         deviceCapabilities: capabilities,
       );
+      expect(find.text('跨应用悬浮窗未开启，应用外无法发现待处理请求。'), findsNothing);
+      await tester.tap(find.text('查看'));
+      await tester.pumpAndSettle();
       expect(find.text('跨应用悬浮窗未开启，应用外无法发现待处理请求。'), findsOneWidget);
       await tester.tap(find.text('打开设置'));
       await tester.pumpAndSettle();

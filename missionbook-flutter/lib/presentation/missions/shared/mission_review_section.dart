@@ -89,9 +89,8 @@ class _ProactiveMissionStatus extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final controller = AssistantScope.of(context).controller;
-    return ValueListenableBuilder<List<ProactiveInboxItem>>(
-      valueListenable: controller.proactiveInboxListenable,
-      builder: (context, items, _) {
+    return PageFollowUps(
+      builder: (context, items) {
         final mine = [
           for (final item in items)
             if (item.missionId == missionId) item,
@@ -140,36 +139,14 @@ class _ProactiveMissionStatus extends StatelessWidget {
                                 : AssistantProactiveHintPanel.fallbackText(
                                     item.kind,
                                   ),
-                            style: bodyStyle?.copyWith(
-                              color: context.appColors.textSecondary,
+                            style: AppTypography.proseStyle(context),
+                          ),
+                          ProactiveReplyOptions(
+                            item: item,
+                            onReply: (reply) => unawaited(
+                              _open(context, item.id, quickReply: reply),
                             ),
                           ),
-                          if (item.quickReplies.isNotEmpty)
-                            Padding(
-                              padding: const EdgeInsets.only(
-                                top: AppMetrics.spaceXs,
-                              ),
-                              child: Wrap(
-                                spacing: AppMetrics.spaceSm,
-                                runSpacing: AppMetrics.spaceXs,
-                                children: [
-                                  for (final reply in item.quickReplies)
-                                    ActionChip(
-                                      key: Key(
-                                        'mission-proactive-reply-${item.id}-$reply',
-                                      ),
-                                      label: Text(reply),
-                                      onPressed: () => unawaited(
-                                        _open(
-                                          context,
-                                          item.id,
-                                          quickReply: reply,
-                                        ),
-                                      ),
-                                    ),
-                                ],
-                              ),
-                            ),
                           Wrap(
                             alignment: WrapAlignment.end,
                             crossAxisAlignment: WrapCrossAlignment.center,

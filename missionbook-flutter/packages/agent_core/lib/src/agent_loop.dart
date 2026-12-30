@@ -471,21 +471,29 @@ final class AgentLoop {
           try {
             // 把系统提示、上下文和工具说明交给请求执行器；下一站是 request_runner.dart。
             final req = buildConversationRequest();
-            stepNotices.clear();
             final requested = await requestWithSteering(req);
             if (requested == null) continue;
             response = requested;
           } on ModelException catch (error) {
-            if (error.code != 'context_overflow' ||
+            if (error.code == 'invalid_tool_arguments' && _tools.isNotEmpty) {
+              // 只纠正当前尚未提交的模型响应一次。历史回执和原有授权边界保持不变。
+              stepNotices.add(
+                '上次响应的工具参数不是完整 JSON 对象，该批调用未执行。'
+                '依据已有回执，只生成仍需执行的调用。严格按工具 schema 输出完整参数，'
+                '数组和对象不要转成字符串，必要时缩小单批范围。不要重复开场白。',
+              );
+              await compact(CompactionTrigger.automatic);
+            } else if (error.code != 'context_overflow' ||
                 !await compact(CompactionTrigger.overflow)) {
               rethrow;
             }
-            // 只在该请求尚未执行任何新工具时压缩并恢复一次，不重放业务操作。
             final requested = await requestWithSteering(
               buildConversationRequest(),
             );
             if (requested == null) continue;
             response = requested;
+          } finally {
+            stepNotices.clear();
           }
           token.throwIfCancelled();
           response = _decodeArrayArguments(response);

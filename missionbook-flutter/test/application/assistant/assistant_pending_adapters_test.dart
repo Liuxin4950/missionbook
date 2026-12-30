@@ -98,58 +98,34 @@ void main() {
     );
   }
 
-  test('会话提问映射为待处理请求并可提交类型化回答', () async {
-    final model = ScriptedModel([
-      (_) => textResponse('先确认一下。\n$_interaction'),
-      (_) => textResponse('好的'),
-    ]);
-    final controller = await createController(model);
-    await controller.send('帮我安排相关计划');
-    final adapter = AssistantQuestionPendingAdapter(controller);
-
-    final requests = adapter.read();
-    expect(requests, hasLength(1));
-    final request = requests.single;
-    expect(request.header.id, startsWith('chat:'));
-    expect(request.header.kind, PendingRequestKind.question);
-    expect(request.header.source, PendingRequestSource.chat);
-    expect(request.header.summary, '先处理哪一项？');
-    final quickAnswers = request.header.actions
-        .where((spec) => spec.optionId != null)
-        .toList();
-    expect(quickAnswers, hasLength(2));
-    expect(quickAnswers.map((spec) => spec.label), ['只安排见面会', '建立简历目标']);
-    expect(quickAnswers.every((spec) => !spec.requiresUi), isTrue);
-    expect(request.header.actions.any((spec) => spec.requiresUi), isTrue);
-    expect(request.header.target?.sessionId, controller.currentSessionId);
-    final eventId = request.header.target?.eventId;
-    expect(eventId, isNotNull);
-    expect(request.header.version, isNotEmpty);
-
-    final result = await adapter.act(
-      request,
-      PendingRequestAction.answer,
-      input: {
-        'optionIds': [quickAnswers.first.optionId!],
-      },
+  test('会话内结构化选择不进入全局待办，只有真实审批和主动跟进可投递', () async {
+    final controller = await createController(
+      ScriptedModel([(_) => textResponse('先确认一下。\n$_interaction')]),
     );
-    expect(result.status, PendingRequestActionResultStatus.submitted);
-    expect(adapter.read(), isEmpty);
+    final service = PendingRequestService()
+      ..attach(AssistantOperationPendingAdapter(controller))
+      ..attach(ProactivePendingAdapter(controller));
+    addTearDown(service.dispose);
+    await service.start();
+    await controller.send('帮我安排相关计划');
+    await service.refresh();
+    expect(service.pendingCount, 0);
+    expect(service.summaries, isEmpty);
   });
 
-  test('会话提问读取在控制器未初始化时返回空', () async {
+  test('审批和跟进在控制器未初始化时返回空', () async {
     final controller = await createController(
       ScriptedModel([]),
       initialize: false,
     );
-    expect(AssistantQuestionPendingAdapter(controller).read(), isEmpty);
     expect(AssistantOperationPendingAdapter(controller).read(), isEmpty);
     expect(ProactivePendingAdapter(controller).read(), isEmpty);
   });
 
   test('等待确认的工具提案映射为操作请求并区分审查动作', () async {
     final model = ScriptedModel([
-      (_) => toolResponse('action', 'mission', { 'method': 'post',
+      (_) => toolResponse('action', 'mission', {
+        'method': 'post',
         'title': '整理材料',
         'scheduledDate': '2026-10-29',
         'plannedMinutes': 30,
@@ -182,7 +158,8 @@ void main() {
 
   test('操作请求提交后从待处理列表消失', () async {
     final model = ScriptedModel([
-      (_) => toolResponse('action', 'mission', { 'method': 'post',
+      (_) => toolResponse('action', 'mission', {
+        'method': 'post',
         'title': '整理材料',
         'scheduledDate': '2026-10-29',
         'plannedMinutes': 30,
@@ -206,11 +183,12 @@ void main() {
   });
 
   test('带草案的主动待办映射为规划提案请求', () async {
+    final goal = goals.prepareCreation(title: '准备会议');
+    await goals.create(goal);
     final draft = ProactiveInboxDraft(
       id: 'plan-1',
       kind: ProactiveInboxKind.plan,
-      missionId: 'mission-1',
-      goalId: 'goal-1',
+      goalId: goal.id,
       analysisVersion: 1,
       dedupeKey: 'plan-1',
       question: '有新的计划建议，查看并确认',
@@ -221,7 +199,7 @@ void main() {
     await inbox.completeGeneration(
       draft.id,
       question: draft.question!,
-      quickRepliesJson: jsonEncode(['一键应用', '稍后再说']),
+      quickRepliesJson: jsonEncode(['调整日期', '一键应用', '稍后再说']),
       draftPlanJson: jsonEncode({
         'items': [
           {'title': '准备材料'},
@@ -243,13 +221,18 @@ void main() {
       'proactive:plan-1:${request.header.version}',
     );
     expect(request.header.target?.inboxId, 'plan-1');
-    expect(request.header.target?.goalId, 'goal-1');
+    expect(request.header.target?.goalId, goal.id);
     final labels = request.header.actions.map((spec) => spec.label).toList();
     expect(labels, containsAll(['一键应用', '稍后再说', '忽略本次']));
+    expect(labels.where((label) => label == '一键应用'), hasLength(1));
     final optionActions = request.header.actions
         .where((spec) => spec.action == PendingRequestAction.answer)
         .toList();
     expect(optionActions, hasLength(3));
+    expect(optionActions.map((s) => s.optionId).whereType<String>(), [
+      'opt-1',
+      'opt-3',
+    ]);
     expect(
       optionActions.map((spec) => spec.optionId).whereType<String>().toSet(),
       hasLength(2),

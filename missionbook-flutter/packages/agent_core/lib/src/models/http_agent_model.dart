@@ -97,7 +97,10 @@ class HttpAgentModel implements StreamingAgentModel {
         retryable: true,
       );
     } on FormatException {
-      throw const ModelException('invalid_response', '模型返回的数据不符合协议');
+      throw const ModelException(
+        'invalid_response',
+        '模型响应格式异常，本次响应中的操作未执行。请重试或检查模型协议设置。',
+      );
     } on ArgumentError {
       throw const ModelException('invalid_response', '模型返回了无效内容或工具参数');
     }

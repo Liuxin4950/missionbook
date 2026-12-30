@@ -332,6 +332,7 @@ final class AgentSession {
   );
 
   Future<AgentRunResult> resume({
+    bool includeTools = true,
     ToolProgressPolicy? toolProgressPolicy,
     int? maxStepsOverride,
     FutureOr<List<UserMessage>> Function()? takeSteering,
@@ -345,6 +346,7 @@ final class AgentSession {
     }
     return _run(
       null,
+      includeTools: includeTools,
       toolProgressPolicy: toolProgressPolicy,
       maxStepsOverride: maxStepsOverride,
       takeSteering: takeSteering,

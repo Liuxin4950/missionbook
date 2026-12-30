@@ -11,7 +11,8 @@ import 'package:mission_book/data/analysis/drift_analysis_store.dart';
 import 'package:mission_book/data/assistant/drift_unified_reader.dart';
 import 'package:mission_book/data/local/app_database.dart';
 import 'package:mission_book/data/repositories/drift_goal_repository.dart';
-import 'package:mission_book/data/repositories/drift_memory_repository.dart';
+import 'package:mission_book/application/memory/assistant_knowledge_service.dart';
+import 'package:mission_book/data/repositories/drift_assistant_knowledge_repository.dart';
 import 'package:mission_book/data/repositories/drift_mission_repository.dart';
 import 'package:mission_book/data/repositories/drift_record_repository.dart';
 import 'package:mission_book/domain/entities/execution_entities.dart';
@@ -49,12 +50,14 @@ void main() {
   });
 
   test('全部注册写工具均在 _knownWriteTools 中且完全授权放行', () {
+    final knowledge = DriftAssistantKnowledgeRepository(db);
+    addTearDown(knowledge.close);
     final factory = AssistantToolFactory(
       unifiedReader: reader,
       missions: missions,
       goals: goals,
       records: records,
-      memory: DriftMemoryRepository(db, clock: () => now),
+      knowledge: AssistantKnowledgeService(knowledge),
       analysis: DriftAnalysisStore(db),
     );
     final tools = factory.bind(

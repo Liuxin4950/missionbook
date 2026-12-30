@@ -64,50 +64,66 @@ class _ErrorBanner extends StatelessWidget {
   final AssistantController controller;
   final VoidCallback onSettings;
   @override
-  Widget build(BuildContext context) => Material(
-    color: controller.recoveryPending
-        ? context.appColors.primarySoft
-        : context.appColors.errorSoft,
-    borderRadius: BorderRadius.circular(AppMetrics.radiusLg),
-    child: Padding(
-      padding: const EdgeInsets.symmetric(
-        horizontal: AppMetrics.spaceLg,
-        vertical: AppMetrics.spaceSm,
-      ),
-      child: Row(
-        children: [
-          Expanded(
-            child: Semantics(
-              liveRegion: true,
-              child: Text(
-                controller.errorMessage!,
-                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                  color: controller.recoveryPending
-                      ? context.appColors.primary
-                      : context.appColors.error,
-                ),
+  Widget build(BuildContext context) {
+    final recovering = controller.recoveryPending;
+    final colors = context.appColors;
+    final action = !controller.hasCredential
+        ? TextButton(onPressed: onSettings, child: const Text('去设置'))
+        : recovering
+        ? TextButton(onPressed: controller.stop, child: const Text('停止续接'))
+        : controller.canContinueInterrupted
+        ? TextButton(
+            onPressed: controller.continueInterrupted,
+            child: const Text('继续本轮'),
+          )
+        : null;
+    return Material(
+      color: recovering ? colors.primarySoft : colors.errorSoft,
+      borderRadius: BorderRadius.circular(AppMetrics.radiusLg),
+      child: Padding(
+        padding: const EdgeInsetsDirectional.fromSTEB(
+          AppMetrics.spaceLg,
+          AppMetrics.spaceXs,
+          AppMetrics.spaceXs,
+          AppMetrics.spaceXs,
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                      vertical: AppMetrics.spaceMd,
+                    ),
+                    child: Semantics(
+                      liveRegion: true,
+                      child: Text(
+                        controller.errorMessage!,
+                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                          color: recovering ? colors.primary : colors.error,
+                        ),
+                      ),
+                    ),
+                  ),
+                  ?action,
+                ],
               ),
             ),
-          ),
-          if (!controller.hasCredential)
-            TextButton(onPressed: onSettings, child: const Text('去设置')),
-          if (controller.recoveryPending)
-            TextButton(onPressed: controller.stop, child: const Text('停止续接'))
-          else if (controller.canContinueInterrupted)
-            TextButton(
-              onPressed: controller.continueInterrupted,
-              child: const Text('继续本轮'),
-            ),
-          if (!controller.recoveryPending)
-            IconButton(
-              tooltip: '关闭错误提示',
-              onPressed: controller.clearError,
-              icon: const Icon(Icons.close_rounded, size: AppMetrics.iconSm),
-            ),
-        ],
+            if (!recovering)
+              IconButton(
+                tooltip: '关闭错误提示',
+                onPressed: controller.clearError,
+                icon: const Icon(Icons.close_rounded, size: AppMetrics.iconMd),
+              ),
+          ],
+        ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 class _CredentialBanner extends StatelessWidget {

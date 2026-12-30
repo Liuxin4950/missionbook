@@ -24,7 +24,6 @@ import 'package:mission_book/domain/entities/interaction_entities.dart';
 import 'package:mission_book/domain/entities/mission_entities.dart';
 import 'package:mission_book/domain/entities/pending_request.dart';
 import 'package:mission_book/domain/entities/proactive_inbox.dart';
-import 'package:mission_book/domain/entities/record_entities.dart';
 import 'package:mission_book/domain/notifications/notification_models.dart';
 import 'package:mission_book/domain/rules/interaction_rules.dart';
 import 'package:timezone/data/latest.dart' as tz_data;
@@ -150,7 +149,7 @@ void main() {
       final n2 = notifier.notificationFor(twoChoiceSummary);
       expect(n2.actions.map((a) => a.label), ['独立完成', '看了提示', '补充情况']);
 
-      // 3 选项 + 自由输入 -> 不静默截断第三项，引导打开完整问题
+      // 3 选项占满通知按钮，完整保留三项，补充可点通知进入应用
       const threeChoiceSummary = PendingRequestSummary(
         id: 'proactive:q3',
         version: 'v1',
@@ -191,8 +190,37 @@ void main() {
         ],
       );
       final n3 = notifier.notificationFor(threeChoiceSummary);
-      expect(n3.actions, isEmpty);
-      expect(n3.body, contains('共 3 个选项'));
+      expect(n3.actions.map((a) => a.label), ['换变式题', '巩固同类题', '先补基础概念']);
+      expect(n3.body, threeChoiceSummary.summary);
+
+      PendingRequestNotification withExtraOption(String label) =>
+          notifier.notificationFor(
+            PendingRequestSummary(
+              id: threeChoiceSummary.id,
+              version: 'v2',
+              kind: threeChoiceSummary.kind,
+              source: threeChoiceSummary.source,
+              status: threeChoiceSummary.status,
+              summary: threeChoiceSummary.summary,
+              createdAt: 1000,
+              actions: [
+                ...threeChoiceSummary.actions,
+                PendingRequestActionSpec(
+                  action: PendingRequestAction.answer,
+                  optionId: 'opt-3',
+                  label: label,
+                  fromNotification: true,
+                ),
+              ],
+            ),
+          );
+      final four = withExtraOption('休息一下');
+      expect(four.actions, isEmpty);
+      expect(four.body, contains('共 4 个选项'));
+      expect(
+        withExtraOption('查看病历').body,
+        isNot(contains(threeChoiceSummary.summary)),
+      );
 
       // 含敏感词时通知正文脱敏，仅在应用内查看
       const sensitiveSummary = PendingRequestSummary(
@@ -342,7 +370,7 @@ void main() {
     });
 
     test('单设备主动跟进归属：非主设备不运行后台跟进，同步未确认仅留本地草案，切换主设备后重建检查', () async {
-      final goal = await createGoal('算法每日精练');
+      await createGoal('算法每日精练');
       var currentDevice = 'device-B';
       var syncEnabled = true;
       var syncConfirmed = true;

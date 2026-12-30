@@ -246,6 +246,7 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
       await channel.invokeMethod<void>('pendingSummary', {
         'generation': generation,
         'assistantChatVisible': _assistantChatVisible && _appForeground,
+        'appForeground': _appForeground,
         'pendingCount': pendingRequests?.pendingCount ?? 0,
         'pendingRequests': _pendingRequestSummaries,
       });
@@ -925,12 +926,7 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
                 message.content.any((block) => block is ImageBlock);
           }
           if (message is AssistantMessage) {
-            final clean = stripInteractionBlocks(
-              message.text,
-              hostAuthored:
-                  message.provider == 'mission_book' &&
-                  message.model == 'proactive',
-            ).trim();
+            final clean = assistant.readableReply(message).trim();
             return clean.isNotEmpty ||
                 message.content.any((block) => block is ImageBlock);
           }
@@ -970,13 +966,8 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
             'user': message is UserMessage,
             'text': _short(
               message is AssistantMessage
-                  ? stripInteractionBlocks(
-                      message.text,
-                      hostAuthored:
-                          message.provider == 'mission_book' &&
-                          message.model == 'proactive',
-                    )
-                  : message.text,
+                  ? assistant.readableReply(message)
+                  : assistant.displayTextFor(message),
               2600,
             ),
             'images': message.content.whereType<ImageBlock>().length,
@@ -985,7 +976,7 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
       // 正文缓冲在请求结束后仍保留。只有当前请求在流式输出时才展示它；
       // 完成、重试间隙和工具阶段由已保存消息接管，不按文字内容去重。
       'partial': !compact && assistant.isRunning && activity.modelRequestRunning
-          ? _short(activity.text, 2600)
+          ? _short(streamingReplyText(activity.text), 2600)
           : '',
       'busy': assistant.isBusy || _sending,
       'running': assistant.isRunning,

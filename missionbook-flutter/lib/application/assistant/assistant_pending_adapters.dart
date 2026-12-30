@@ -1,4 +1,3 @@
-import 'package:agent_core/agent_core.dart';
 import 'package:flutter/foundation.dart';
 
 import '../../domain/entities/interaction_entities.dart';
@@ -10,150 +9,6 @@ import 'assistant_controller.dart';
 import 'assistant_schedule.dart';
 import 'assistant_tool_router.dart';
 import 'pending_request_service.dart';
-
-/// 把会话里未回答的类型化提问投影为待处理请求。
-final class AssistantQuestionPendingAdapter implements PendingRequestAdapter {
-  AssistantQuestionPendingAdapter(this.controller);
-
-  final AssistantController controller;
-  final _recent = <String, List<PendingRequest>>{};
-
-  @override
-  String get adapterId => 'assistant-question';
-
-  @override
-  Listenable get listenable => controller;
-
-  @override
-  List<PendingRequest> read() {
-    if (!controller.initialized) return const [];
-    try {
-      final sessionId = controller.currentSessionId;
-      final createdAt = DateTime.now().millisecondsSinceEpoch;
-      final result = <PendingRequest>[];
-      for (final message
-          in controller.transcript.whereType<AssistantMessage>()) {
-        for (final view in controller.interactionsFor(message)) {
-          if (view.state != InteractionState.open) continue;
-          final request = view.request;
-          // 主动待办由 ProactivePendingAdapter 负责，避免同一问题出现两个来源。
-          if (request.id.startsWith('proactive:') ||
-              request.proposal != null ||
-              request.kind == InteractionKind.confirm ||
-              request.kind == InteractionKind.scheduleProposal) {
-            continue;
-          }
-          result.add(
-            PendingRequest(
-              header: PendingRequestHeader(
-                id: 'chat:${request.id}',
-                version: request.version,
-                kind: PendingRequestKind.question,
-                source: PendingRequestSource.chat,
-                status: PendingRequestStatus.pending,
-                summary: request.question,
-                createdAt: createdAt,
-                actions: [
-                  if (request.options.isNotEmpty)
-                    for (final option in request.options)
-                      PendingRequestActionSpec(
-                        action: PendingRequestAction.answer,
-                        actionId: 'answer:${option.id}',
-                        optionId: option.id,
-                        label: option.label,
-                        requiresUi:
-                            !request.isChoice ||
-                            request.kind == InteractionKind.multiChoice,
-                        fromNotification:
-                            request.kind == InteractionKind.quickReplies ||
-                            request.kind == InteractionKind.singleChoice,
-                      ),
-                  if (request.allowFreeText)
-                    const PendingRequestActionSpec(
-                      action: PendingRequestAction.answer,
-                      actionId: 'answer:text',
-                      label: '补充情况',
-                      takesText: true,
-                      fromNotification: true,
-                    ),
-                  const PendingRequestActionSpec(
-                    action: PendingRequestAction.openReview,
-                    label: '打开会话',
-                    requiresUi: true,
-                  ),
-                ],
-                target: PendingRequestTarget(
-                  sessionId: sessionId,
-                  eventId: request.id,
-                ),
-              ),
-              content: QuestionPendingContent(request: request),
-            ),
-          );
-        }
-      }
-      final existing = controller.conversations.map((item) => item.id).toSet();
-      _recent.removeWhere((id, _) => !existing.contains(id));
-      if (sessionId != null) {
-        _recent.remove(sessionId);
-        if (result.isNotEmpty) _recent[sessionId] = result;
-      }
-      while (_recent.length > 16) {
-        _recent.remove(_recent.keys.first);
-      }
-      return _recent.values.expand((items) => items).toList(growable: false);
-    } catch (error) {
-      debugPrint('待处理请求读取失败（会话提问）：$error');
-      return const [];
-    }
-  }
-
-  @override
-  Future<PendingRequestActionResult> act(
-    PendingRequest request,
-    PendingRequestAction action, {
-    Map<String, Object?>? input,
-  }) async {
-    if (action != PendingRequestAction.answer) {
-      return const PendingRequestActionResult(
-        PendingRequestActionResultStatus.unsupported,
-      );
-    }
-    final content = request.content;
-    if (content is! QuestionPendingContent) {
-      return const PendingRequestActionResult(
-        PendingRequestActionResultStatus.unsupported,
-      );
-    }
-    try {
-      final sessionId = request.header.target?.sessionId;
-      if (sessionId != null && sessionId != controller.currentSessionId) {
-        if (controller.isBusy || controller.needsOutcomeResolution) {
-          return const PendingRequestActionResult(
-            PendingRequestActionResultStatus.retryable,
-            message: '请先结束当前会话操作',
-          );
-        }
-        await controller.openConversation(sessionId);
-      }
-      final result = await controller.submitInteraction(
-        InteractionAnswer(
-          requestId: content.request.id,
-          version: request.header.version,
-          optionIds: _optionIdsFrom(input),
-          input: _interactionInputFrom(input),
-        ),
-      );
-      return _mapInteractionResult(result);
-    } catch (error) {
-      debugPrint('待处理请求提交失败（会话提问）：$error');
-      return const PendingRequestActionResult(
-        PendingRequestActionResultStatus.retryable,
-        message: '提交失败，请重试',
-      );
-    }
-  }
-}
 
 /// 会话、悬浮窗与待处理中心共用同一组操作与可用性。
 List<PendingRequestActionSpec> assistantOperationPendingActions(
@@ -435,10 +290,11 @@ final class ProactivePendingAdapter implements PendingRequestAdapter {
                   label: '打开关联会话',
                   requiresUi: true,
                 ),
-                const PendingRequestActionSpec(
-                  action: PendingRequestAction.dismiss,
-                  label: '忽略本次',
-                ),
+                if (request.options.any((option) => option.id == 'dismiss'))
+                  const PendingRequestActionSpec(
+                    action: PendingRequestAction.dismiss,
+                    label: '忽略本次',
+                  ),
               ],
               target: PendingRequestTarget(
                 inboxId: item.id,
@@ -567,20 +423,6 @@ PendingRequestActionResult _mapInteractionResult(InteractionResult result) =>
         message: result.message,
       ),
     };
-
-List<String> _optionIdsFrom(Map<String, Object?>? input) {
-  if (input == null) return const [];
-  final single = input['optionId'];
-  if (single is String && single.trim().isNotEmpty) return [single.trim()];
-  final many = input['optionIds'];
-  if (many is List) {
-    return [
-      for (final value in many)
-        if (value is String && value.trim().isNotEmpty) value.trim(),
-    ];
-  }
-  return const [];
-}
 
 /// 把适配器入参还原成类型化回答输入；缺省字段保持为自由文本/选项回答。
 InteractionInput? _interactionInputFrom(Map<String, Object?>? input) {

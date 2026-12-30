@@ -508,6 +508,17 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    // 主窗口仍可见时（含分屏、临时失焦）由应用内入口承接助手。
+    override fun onStart() {
+        super.onStart()
+        AssistantOverlayService.setMainWindowVisible(true)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        AssistantOverlayService.setMainWindowVisible(false)
+    }
+
     override fun onResume() {
         super.onResume()
         val pending = pendingOverlayResult

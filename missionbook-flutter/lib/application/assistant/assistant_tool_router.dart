@@ -337,6 +337,19 @@ ResolvedToolCall _resolveGoal(Map<String, Object?> raw) {
         readOnly: true,
       );
     case 'post':
+      // 不能在过滤字段时把整份大纲降为一个空目标或单节点。
+      if (raw.containsKey('nodes') && scope != 'outline') {
+        throw ToolRejected(
+          'invalid_input',
+          '提供 nodes 时请使用 goal(method="post", scope="outline")。本次未写入。',
+          details: const {'correctable': true},
+        );
+      }
+      if (scope == 'outline' &&
+          raw['parentNodeId'] != null &&
+          (raw['goalId'] ?? raw['id']) == null) {
+        throw ToolRejected('invalid_input', '追加到父节点需要提供所属 goalId。');
+      }
       if (scope == 'outline') {
         final goalId = raw['goalId'] ?? raw['id'];
         final input = _pick(

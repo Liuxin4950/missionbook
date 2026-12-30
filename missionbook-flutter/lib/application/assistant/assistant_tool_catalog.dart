@@ -507,7 +507,7 @@ extension _AssistantToolCatalog on AssistantTools {
         ),
       AssistantTools._tool(
         'goal',
-        '统一目标与大纲工具。method=get 查询目标/节点(scope=goal)或规划复盘(review)；post 新建目标(goal)/给已有目标加节点(node，传 goalId)/导入整份大纲(outline：不传 goalId 新建目标+大纲；传 goalId 可选 parentNodeId 追加到已有目标并返回归属该目标的 goalNodeId)；update 改目标/节点；delete 归档/恢复/清理目标或节点（mode=archive/restore/moveUp/moveDown/detach/deleteFuture/purge）。goal 不接受 intent/executionBasis。',
+        '统一目标与大纲工具。method=get 查询目标/节点(scope=goal)或规划复盘(review)；post 新建目标(goal)/给已有目标加节点(node，传 goalId)/导入大纲(有 nodes 必须 scope="outline"，nodes 为 JSON 数组。新建时一次传 title 和 nodes，不先单建目标。追加时传已有 goalId，可传 parentNodeId，使用返回的 goalNodeId 排期)；update 改目标/节点；delete 归档/恢复/清理目标或节点（mode=archive/restore/moveUp/moveDown/detach/deleteFuture/purge）。goal 不接受 intent/executionBasis。',
         AssistantTools._schema(
           {
             'method': AssistantTools._enum('操作类型', [

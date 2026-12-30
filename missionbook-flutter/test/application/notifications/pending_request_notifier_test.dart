@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/application/assistant/pending_request_service.dart';
@@ -358,6 +360,118 @@ void main() {
     await notifier2.dispose();
     service.dispose();
     overlayService.dispose();
+  });
+
+  test('正在输入时暂缓新气泡，关闭输入区后补发，切到后台仍能通知', () async {
+    for (final stayInApp in [true, false]) {
+      final service = PendingRequestService()
+        ..attach(_FakeAdapter([_request()]));
+      addTearDown(service.dispose);
+      await service.start();
+      final port = _FakePort();
+      final delivery = PendingRequestNotifier(service, port)
+        ..setSurfaceReady(true)
+        ..setInputBlocked(true);
+      addTearDown(delivery.dispose);
+      await delivery.start();
+      expect(delivery.bubble.value, isNull);
+      expect(port.shown, isEmpty);
+      if (stayInApp) {
+        delivery.setInputBlocked(false);
+      } else {
+        delivery.setForeground(false);
+      }
+      await _settle();
+      expect(delivery.bubble.value != null, stayInApp);
+      expect(port.shown, hasLength(stayInApp ? 0 : 1));
+    }
+  });
+
+  test('悬浮窗异步显示期间回到前台，清理迟到的悬浮窗并交给应用内气泡', () async {
+    final service = PendingRequestService()..attach(_FakeAdapter([_request()]));
+    addTearDown(service.dispose);
+    await service.start();
+    final port = _FakePort();
+    final result = Completer<OverlayPresentation>();
+    final started = Completer<void>();
+    var clears = 0;
+    final notifier =
+        PendingRequestNotifier(
+            service,
+            port,
+            presentOverlay: (_) {
+              started.complete();
+              return result.future;
+            },
+            clearOverlay: () async {
+              clears++;
+            },
+          )
+          ..setSurfaceReady(true)
+          ..setForeground(false);
+    addTearDown(notifier.dispose);
+    final starting = notifier.start();
+    await started.future;
+    notifier.setForeground(true);
+    result.complete(OverlayPresentation.shown);
+    await starting;
+    await _settle();
+    expect(clears, 1);
+    expect(notifier.bubble.value?.id, service.summaries.single.id);
+    expect(port.shown, isEmpty);
+  });
+
+  test('主窗口的通知正文只能打开对应版本，旧编号和快捷操作都不能从正文提交', () async {
+    final adapter = _FakeAdapter([_request()]);
+    final service = PendingRequestService()..attach(adapter);
+    addTearDown(service.dispose);
+    await service.start();
+    final opened = <String>[];
+    final notifier = PendingRequestNotifier(
+      service,
+      _FakePort(),
+      onOpen: (id) async => opened.add(id),
+    );
+    addTearDown(notifier.dispose);
+    await notifier.start();
+    final notice = notifier.notificationFor(service.summaries.single);
+    for (final payload in [
+      notice.requestId,
+      notice.actions.first.actionId,
+      notice.toPayload().replaceFirst('v1', 'v0'),
+    ]) {
+      final result = await notifier.handleResponse(payload, openOnly: true);
+      expect(result?.status, PendingRequestActionResultStatus.stale);
+    }
+    expect(opened, isEmpty);
+    final result = await notifier.handleResponse(
+      notice.toPayload(),
+      openOnly: true,
+    );
+    expect(result?.status, PendingRequestActionResultStatus.opened);
+    expect(opened, [notice.requestId]);
+    expect(adapter.acted, isEmpty);
+  });
+
+  test('旧版本通知的正文点击也不能打开被替换的请求', () async {
+    final service = PendingRequestService()..attach(_FakeAdapter([_request()]));
+    addTearDown(service.dispose);
+    await service.start();
+    final opened = <String>[];
+    final notifier = PendingRequestNotifier(
+      service,
+      _FakePort(),
+      onOpen: (id) async => opened.add(id),
+    );
+    addTearDown(notifier.dispose);
+    await notifier.start();
+    final stale = await notifier.handleResponse(
+      'operation:session-1:call-1|v0|openReview',
+    );
+    expect(stale?.status, PendingRequestActionResultStatus.stale);
+    expect(opened, isEmpty);
+    await notifier.handleResponse('operation:session-1:call-1|v1|openReview');
+    expect(opened, [service.summaries.single.id]);
   });
 
   test('过期请求不再展示，安静时段不弹监督提醒', () async {

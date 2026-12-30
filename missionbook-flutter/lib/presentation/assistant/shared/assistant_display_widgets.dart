@@ -403,6 +403,38 @@ class _AssistantPersonaAvatarState extends State<AssistantPersonaAvatar> {
   }
 }
 
+/// 同一条主动问题在今日、任务执行与复盘页使用同一组选项和按钮样式。
+class ProactiveReplyOptions extends StatelessWidget {
+  const ProactiveReplyOptions({
+    super.key,
+    required this.item,
+    required this.onReply,
+    this.keyPrefix = 'mission-proactive-reply',
+  });
+
+  final ProactiveInboxItem item;
+  final ValueChanged<String> onReply;
+  final String keyPrefix;
+
+  @override
+  Widget build(BuildContext context) {
+    final options = [
+      for (final option in proactiveInteractionRequest(item).options)
+        if (option.id != 'apply' && option.id != 'dismiss') option,
+    ];
+    if (options.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(top: AppMetrics.spaceXs),
+      child: AssistantInteractionOptions(
+        options: options,
+        enabled: true,
+        keyFor: (option) => Key('$keyPrefix-${item.id}-${option.label}'),
+        onSelected: (option) => onReply(option.label),
+      ),
+    );
+  }
+}
+
 class AssistantProactiveHintPanel extends StatelessWidget {
   const AssistantProactiveHintPanel({
     super.key,
@@ -421,12 +453,7 @@ class AssistantProactiveHintPanel extends StatelessWidget {
   final void Function(ProactiveInboxItem item)? onApply;
   final int maxItems;
 
-  static String fallbackText(ProactiveInboxKind kind) => switch (kind) {
-    ProactiveInboxKind.review => '任务复盘已完成，查看复盘与下一步建议',
-    ProactiveInboxKind.recover => '上次记录信息不足，查看如何补全',
-    ProactiveInboxKind.plan => '有新的计划建议，查看并确认',
-    ProactiveInboxKind.checkIn => '目标需要跟进，查看下一步建议',
-  };
+  static const fallbackText = proactiveFallbackText;
 
   @override
   Widget build(BuildContext context) {
@@ -440,7 +467,7 @@ class AssistantProactiveHintPanel extends StatelessWidget {
       return const SizedBox.shrink();
     }
     final shown = visible.take(maxItems).toList();
-    final textStyle = Theme.of(context).textTheme.bodySmall;
+    final textStyle = AppTypography.proseStyle(context);
     return Material(
       color: context.appColors.accentSoft,
       borderRadius: BorderRadius.circular(AppMetrics.radiusLg),
@@ -468,31 +495,17 @@ class AssistantProactiveHintPanel extends StatelessWidget {
     ProactiveInboxItem item,
     TextStyle? textStyle,
   ) {
-    final question = item.question?.trim() ?? '';
     final canApply = onApply != null && item.hasPendingDraft;
     final request = proactiveInteractionRequest(item);
-    final quickOptions = [
-      for (final option in request.options)
-        if (option.id != 'apply') option,
-    ];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text(
-          question.isEmpty ? fallbackText(item.kind) : question,
-          style: textStyle,
+        Text(request.question, style: textStyle),
+        ProactiveReplyOptions(
+          item: item,
+          keyPrefix: 'proactive-reply',
+          onReply: (reply) => onQuickReply(item, reply),
         ),
-        if (quickOptions.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(top: AppMetrics.spaceXs),
-            child: AssistantInteractionOptions(
-              options: quickOptions,
-              enabled: true,
-              keyFor: (option) =>
-                  Key('proactive-reply-${item.id}-${option.label}'),
-              onSelected: (option) => onQuickReply(item, option.label),
-            ),
-          ),
         Wrap(
           alignment: WrapAlignment.end,
           crossAxisAlignment: WrapCrossAlignment.center,

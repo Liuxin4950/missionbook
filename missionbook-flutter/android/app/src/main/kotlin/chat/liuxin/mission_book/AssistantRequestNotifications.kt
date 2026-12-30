@@ -34,6 +34,7 @@ internal object AssistantRequestNotifications {
         val id = map["id"] as? String ?: return false
         val number = map["notificationId"] as? Int ?: return false
         val version = map["version"] as? String ?: return false
+        val openPayload = map["openPayload"] as? String ?: return false
         val title = map["title"] as? String ?: return false
         val body = map["body"] as? String ?: return false
         val manager = context.getSystemService(NotificationManager::class.java)
@@ -48,8 +49,9 @@ internal object AssistantRequestNotifications {
             if (manager.getNotificationChannel(CHANNEL)?.importance == NotificationManager.IMPORTANCE_NONE) return false
         }
         val open = MainActivity.assistantHostIntent(context)
-            .putExtra(REQUEST, id)
-            .setData(Uri.Builder().scheme("missionbook").authority("assistant-request").appendPath(id).build())
+            .putExtra(REQUEST, openPayload)
+            .setData(Uri.Builder().scheme("missionbook").authority("assistant-request")
+                .appendPath(id).appendPath(version).build())
         val assistantName = (map["assistantName"] as? String)?.trim().orEmpty().ifEmpty { "书祺" }
         val public = builder(context).setContentTitle(assistantName).setContentText("有待处理请求").build()
         val notification = builder(context)

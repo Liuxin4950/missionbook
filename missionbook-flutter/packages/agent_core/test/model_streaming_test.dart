@@ -87,6 +87,72 @@ void main() {
     model.close();
   });
 
+  test('单个工具流允许空占位符、空结束帧，工具身份不能被替换', () async {
+    final frames = [
+      _chat({
+        'tool_calls': [
+          {
+            'id': 't1',
+            'function': {'name': 'read', 'arguments': '{"n":'},
+          },
+        ],
+      }),
+      _chat({
+        'tool_calls': [
+          {
+            'id': '',
+            'function': {'name': '', 'arguments': '1}'},
+          },
+        ],
+      }),
+      'data: {"choices":[{"index":0,"delta":null,"finish_reason":"tool_calls"}]}\n\n',
+      'data: [DONE]\n\n',
+    ];
+    final model = _httpModel(
+      frames.join(),
+      protocol: ModelProtocol.chatCompletions,
+    );
+    addTearDown(model.close);
+    final result = await model.complete(_request(), CancellationToken());
+    final call = result.message.toolCalls.single;
+    expect((call.id, call.name, call.input['n']), ('t1', 'read', 1));
+  });
+
+  test('并行分片没有明确索引时整批拒绝，不把参数拼到另一工具', () async {
+    final frames = [
+      _chat({
+        'tool_calls': [
+          for (final index in [0, 1])
+            {
+              'index': index,
+              'id': 't$index',
+              'function': {'name': 'read', 'arguments': '{"n":'},
+            },
+        ],
+      }),
+      _chat({
+        'tool_calls': [
+          {
+            'function': {'arguments': '1}'},
+          },
+        ],
+      }),
+      _chat({}, finish: 'tool_calls'),
+      'data: [DONE]\n\n',
+    ];
+    final model = _httpModel(
+      frames.join(),
+      protocol: ModelProtocol.chatCompletions,
+    );
+    addTearDown(model.close);
+    await expectLater(
+      model.complete(_request(), CancellationToken()),
+      throwsA(
+        isA<ModelException>().having((e) => e.code, 'code', 'invalid_response'),
+      ),
+    );
+  });
+
   test('Responses 请求编码与 SSE 流式解码覆盖文字、思考、工具与用量', () async {
     final profile = ModelProfile(
       id: 'resp',
@@ -222,12 +288,8 @@ void main() {
                   {'type': 'output_text', 'text': '半句'},
                 ],
               },
-              {
-                'type': 'function_call',
-                'call_id': 'c1',
-                'name': 'read',
-                'arguments': '{"n":',
-              },
+              {'type': 'function_call', 'call_id': 'complete-before-cutoff', 'name': 'read', 'arguments': '{}'},
+              {'type': 'function_call', 'call_id': 'c1', 'name': 'read', 'arguments': '{"n":'},
             ],
           },
         })}\n\n';

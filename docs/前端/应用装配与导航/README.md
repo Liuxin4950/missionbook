@@ -82,15 +82,17 @@ main() → bootstrapMissionBook
 
 _AppServices 构造（单工作区装配，按依赖序）：
   AppDatabase → Drift 仓储 → AttachmentCoordinator/MissionService/GoalService/RecordService
-  /MemoryRepository/AppUsageService/WebService/MissionSyncService
+  /AssistantKnowledgeService/AppUsageService/WebService/MissionSyncService
   → AssistantController(+DevelopmentModeController) → AnalysisService → ProactiveOrchestrator
-  → PendingRequestService(store: DriftPendingRequestStore) ← attach 聊天/操作/主动/DSH 审批/DSH 提问五个来源适配器
+  → PendingRequestService(store: DriftPendingRequestStore) ← attach 操作、主动跟进、DSH 审批与提问，按能力接入执行与监督
   → AssistantVoiceController → 平台: TodayWidgetBridge / AssistantWorkspaceBridge(带 pending service) → orchestrator.start()
 
 _AppHostState.build: ValueListenableBuilder(runtime) → _AppWorkspace(_AppState)
   → LaunchPage → _AppState 首帧后 _prepareLaunch（等外观/引导加载）
       → 未完成引导: OnboardingPage → 完成
       → AppShell(IndexedStack 四页 + DetailPane 右栏)  ← 备份恢复时 runtime.reload() 以新库重建整个 _AppServices
+          → AssistantRequestOverlay 与底部或侧栏的助手头像共用 LayerLink
+          → 键盘或上层路由占用操作区域时暂缓新气泡，返回后恢复未处理请求
 
 备份恢复: _runRestore → _stopForRestore 先停止主动编排并释放后台服务 → DatabaseBackupRestorer
   → onRestoreFinished(LaunchNotice 提示) → _AppHostState 调 runtime.reload()

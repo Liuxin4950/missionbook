@@ -1035,9 +1035,8 @@ class _TodayProactiveHints extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final controller = AssistantScope.of(context).controller;
-    return ValueListenableBuilder<List<ProactiveInboxItem>>(
-      valueListenable: controller.proactiveInboxListenable,
-      builder: (context, items, _) {
+    return PageFollowUps(
+      builder: (context, items) {
         final visible = [
           for (final item in items)
             if (item.status == ProactiveInboxStatus.ready ||

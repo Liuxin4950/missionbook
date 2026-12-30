@@ -15,7 +15,15 @@ const _maxQuestionLength = 500;
 const _maxOptions = 6;
 const _maxOptionLabelLength = 80;
 const _maxOptionDescriptionLength = 160;
-const _maxTextAnswerLength = 2000;
+const maxInteractionTextLength = 2000;
+
+// 只匹配独立寒暄；“你好，帮我排期”等同时携带任务的输入仍可正常澄清。
+final _greeting = RegExp(
+  r'^(?:你好|您好|嗨|哈[啰喽罗]|在吗|早[安啊]?|早上好|下午好|晚上好|hi|hello|hey|👋)[呀啊嘛哇哦～~!！?？。.,，\s👋]*$',
+  caseSensitive: false,
+);
+
+bool isStandaloneGreeting(String text) => _greeting.hasMatch(text.trim());
 
 const _kindCodes = <InteractionKind, String>{
   InteractionKind.singleChoice: 'single_choice',
@@ -71,7 +79,7 @@ ParsedInteractionMessage parseAssistantInteractions({
   required String messageId,
   required String text,
   required bool hostAuthored,
-  bool inferSimpleQuestion = false,
+  bool streaming = false,
 }) {
   final lines = text.split('\n');
   final kept = <String>[];
@@ -111,66 +119,15 @@ ParsedInteractionMessage parseAssistantInteractions({
       }
       fenceStart = null;
       fenceInfo = null;
-    } else if (fenceInfo != interactionBlockInfo) {
-      kept.add(line);
     }
   }
-  if (fenceStart != null) {
-    // 未闭合的流式片段或半包不能产生按钮，原文保留。
+  if (fenceStart != null && !(streaming && fenceInfo == interactionBlockInfo)) {
+    // 生成时暂缓展示协议片段，最终仍未闭合则原样保留，不能执行。
     kept.addAll(lines.sublist(fenceStart));
-  }
-  if (inferSimpleQuestion && !hostAuthored && requests.isEmpty) {
-    final fallback = _simpleIdentityQuestion(
-      text,
-      requestId: _hostInteractionId(sessionId, messageId, 0),
-    );
-    if (fallback != null) requests.add(fallback);
   }
   return ParsedInteractionMessage(
     requests: List.unmodifiable(requests),
     displayText: kept.join('\n').trim(),
-  );
-}
-
-/// 只为单个直接身份提问补充“是/不是”，不从代码、引用或多个问题推测答案。
-InteractionRequest? _simpleIdentityQuestion(
-  String text, {
-  required String requestId,
-}) {
-  if (text.contains('`') || RegExp(r'[？?]').allMatches(text).length != 1) {
-    return null;
-  }
-  final pattern = RegExp(
-    r'(^|[：:，,。！!\s*])((?:你|您)是([\u4e00-\u9fffA-Za-z0-9]{1,20})吗[？?])',
-  );
-  final candidates = <String>[];
-  for (final line in text.split('\n')) {
-    if (line.trimLeft().startsWith('>')) continue;
-    for (final match in pattern.allMatches(line)) {
-      final subject = match.group(3)!;
-      if (subject.startsWith('不') || subject.startsWith('没')) continue;
-      final prefix = line.substring(0, match.start + match.group(1)!.length);
-      if ('“'.allMatches(prefix).length != '”'.allMatches(prefix).length ||
-          '「'.allMatches(prefix).length != '」'.allMatches(prefix).length ||
-          '"'.allMatches(prefix).length.isOdd) {
-        continue;
-      }
-      candidates.add(match.group(2)!);
-    }
-  }
-  if (candidates.length != 1) return null;
-  return _parseRequest(
-    {
-      'kind': 'quick_replies',
-      'question': candidates.single,
-      'options': [
-        {'label': '是'},
-        {'label': '不是'},
-      ],
-      'allowFreeText': true,
-    },
-    hostAuthored: false,
-    requestId: requestId,
   );
 }
 
@@ -514,41 +471,12 @@ InteractionRequest _parseRequest(
   );
 }
 
-/// 宿主写出交互代码块；模型提示中也复用同一结构说明。
-String encodeInteractionBlock(InteractionRequest request, {bool host = true}) {
-  final payload = <String, Object?>{
-    'kind': interactionKindCode(request.kind),
-    'question': request.question,
-    if (request.options.isNotEmpty)
-      'options': [
-        for (var index = 0; index < request.options.length; index++)
-          {
-            if (host || request.options[index].id != 'opt-${index + 1}')
-              'id': request.options[index].id,
-            'label': request.options[index].label,
-            if (request.options[index].description != null)
-              'description': request.options[index].description,
-            if (request.options[index].recommended) 'recommended': true,
-          },
-      ],
-    if (request.allowFreeText) 'allowFreeText': true,
-    if (request.kind == InteractionKind.dateTime) ...{
-      'timeZone': request.timeZone,
-      if (request.suggestedDate != null) 'suggestedDate': request.suggestedDate,
-      if (request.suggestedTime != null) 'suggestedTime': request.suggestedTime,
-    },
-    if (request.kind == InteractionKind.duration) ...{
-      'minMinutes': request.minMinutes,
-      'maxMinutes': request.maxMinutes,
-      if (request.suggestedMinutes != null)
-        'suggestedMinutes': request.suggestedMinutes,
-    },
-    if (request.proposal != null) 'proposal': request.proposal!.toJson(),
-    if (request.scheduleLink != null)
-      'scheduleLink': request.scheduleLink!.toJson(),
-  };
-  return '```$interactionBlockInfo\n${jsonEncode(payload)}\n```';
-}
+String proactiveFallbackText(ProactiveInboxKind kind) => switch (kind) {
+  ProactiveInboxKind.review => '任务复盘已完成，查看复盘与下一步建议',
+  ProactiveInboxKind.recover => '上次记录信息不足，查看如何补全',
+  ProactiveInboxKind.plan => '有新的计划建议，查看并确认',
+  ProactiveInboxKind.checkIn => '目标需要跟进，查看下一步建议',
+};
 
 /// 主动待办到类型化请求的投影；同一条目内容变化时版本随之变化。
 InteractionRequest proactiveInteractionRequest(
@@ -558,10 +486,10 @@ InteractionRequest proactiveInteractionRequest(
   final replies = item.quickReplies;
   final draftJson = draftPlanJsonOverride ?? item.draftPlanJson ?? '';
   final autoApplied = item.plan?['autoApplied'] == true;
-  final hasDraft = draftJson.trim().isNotEmpty && !autoApplied;
-  final kind = autoApplied
-      ? InteractionKind.quickReplies
-      : hasDraft
+  final hasDraft = draftPlanJsonOverride == null
+      ? item.hasPendingDraft
+      : draftJson.trim().isNotEmpty && !autoApplied;
+  final kind = hasDraft
       ? InteractionKind.scheduleProposal
       : InteractionKind.quickReplies;
   final options = <InteractionOption>[];
@@ -573,10 +501,12 @@ InteractionRequest proactiveInteractionRequest(
       ),
     );
   } else {
-    for (var index = 0; index < replies.length; index++) {
-      options.add(
-        InteractionOption(id: 'opt-${index + 1}', label: replies[index]),
-      );
+    // 保存原始序号，去重不会改变旧通知指向的选项。宿主动作不能被同名回答冒充。
+    final labels = {'一键应用', '忽略本次', '补充情况', '打开关联会话', '撤销本次调整'};
+    for (final (index, reply) in replies.indexed) {
+      final label = reply.trim();
+      if (label.isEmpty || !labels.add(label)) continue;
+      options.add(InteractionOption(id: 'opt-${index + 1}', label: label));
     }
     if (hasDraft) {
       options.add(const InteractionOption(id: 'apply', label: '一键应用'));
@@ -585,12 +515,7 @@ InteractionRequest proactiveInteractionRequest(
   }
   final question = (item.question?.trim().isNotEmpty ?? false)
       ? item.question!.trim()
-      : switch (item.kind) {
-          ProactiveInboxKind.review => '任务复盘已完成，查看复盘与下一步建议',
-          ProactiveInboxKind.recover => '上次记录信息不足，查看如何补全',
-          ProactiveInboxKind.plan => '有新的计划建议，查看并确认',
-          ProactiveInboxKind.checkIn => '目标需要跟进，查看下一步建议',
-        };
+      : proactiveFallbackText(item.kind);
   final version = _digest({
     'kind': interactionKindCode(kind),
     'question': question,
@@ -602,7 +527,7 @@ InteractionRequest proactiveInteractionRequest(
     'quickReplies': replies,
     'draftPlanJson': draftJson,
   });
-  final proposal = hasDraft && !autoApplied
+  final proposal = hasDraft
       ? InteractionProposalRef(
           operationId: 'proactive:${item.id}:$version',
           fingerprint: version,
@@ -780,7 +705,7 @@ InteractionAnswer? parseInteractionAnswer(String text) {
     final rawSelectedLabel = map['selectedLabel'];
     if (rawSelectedLabel != null &&
         (rawSelectedLabel is! String ||
-            rawSelectedLabel.length > _maxTextAnswerLength)) {
+            rawSelectedLabel.length > maxInteractionTextLength)) {
       return null;
     }
     final rawQuestionContext = map['questionContext'];
@@ -802,14 +727,15 @@ InteractionAnswer? parseInteractionAnswer(String text) {
   }
 }
 
-/// 正文展示前去掉完整合法的交互代码块；残缺或坏块保留为普通文字。
-String stripInteractionBlocks(String text, {required bool hostAuthored}) {
+/// 流式快照只有正文。完整交互由已提交消息统一展示。
+String streamingReplyText(String text) {
   if (!text.contains('```$interactionBlockInfo')) return text;
   return parseAssistantInteractions(
     sessionId: '',
     messageId: '',
     text: text,
-    hostAuthored: hostAuthored,
+    hostAuthored: false,
+    streaming: true,
   ).displayText;
 }
 
@@ -857,8 +783,8 @@ String? validateInteractionAnswer(
   if (input is InteractionTextInput) {
     if (!request.allowFreeText) return '当前问题不接受自由输入';
     final text = input.text.trim();
-    if (text.isEmpty || text.runes.length > _maxTextAnswerLength) {
-      return '自由输入内容不能为空且不超过 $_maxTextAnswerLength 字';
+    if (text.isEmpty || text.runes.length > maxInteractionTextLength) {
+      return '自由输入内容不能为空且不超过 $maxInteractionTextLength 字';
     }
     if (answer.optionIds.isNotEmpty) return '自由输入不能同时附选项';
     return null;

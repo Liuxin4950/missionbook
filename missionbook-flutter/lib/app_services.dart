@@ -283,19 +283,9 @@ class _AppServices {
         _development.updateModelConfig(_assistant.providerCatalog);
       }
     });
-    // 统一待处理请求：五个来源适配器共享同一控制器实例；持久化只存头部快照，
-    // 启动时先恢复，实时来源出现同 id/version 时以实时请求为准。
+    // 普通聊天提问只属于原消息。工具审批、主动跟进等业务请求才跨入口投递。
     _pendingRequests =
-        PendingRequestService(
-            store: DriftPendingRequestStore(_database),
-            openQuestionSession: (id) async {
-              await _assistant.initialize();
-              if (!_assistant.isBusy && !_assistant.needsOutcomeResolution) {
-                await _assistant.openConversation(id);
-              }
-            },
-          )
-          ..attach(AssistantQuestionPendingAdapter(_assistant))
+        PendingRequestService(store: DriftPendingRequestStore(_database))
           ..attach(AssistantOperationPendingAdapter(_assistant))
           ..attach(ProactivePendingAdapter(_assistant))
           ..attach(DevelopmentApprovalPendingAdapter(_development))
@@ -454,7 +444,7 @@ class _AppServices {
       clearOverlay: _overlay?.clearPresentedRequest,
       loadDelivery: () => deviceState.load('request_delivery'),
       saveDelivery: (state) => deviceState.save('request_delivery', state),
-      canInterrupt: () => !_assistantVoice.active && !_assistantInputBlocked,
+      canInterrupt: () => !_assistantVoice.active,
       onOpen: (id) async => requestPendingRequestOpen(id),
       assistantName: () => _assistant.persona.name,
       prepare: () async {
@@ -603,7 +593,6 @@ class _AppServices {
 
   bool get appForeground => _appForeground;
   bool _assistantChatVisible = false;
-  bool _assistantInputBlocked = false;
   String _assistantContextKey = '';
   String _lastSyncOwnershipKey = '';
 
@@ -690,13 +679,6 @@ class _AppServices {
     _assistantChatVisible = visible;
     _overlay?.setAssistantChatVisible(visible);
     if (_deliveryClose == null) _requestDelivery.refresh();
-  }
-
-  /// 键盘/输入区正在编辑时暂缓弹出新气泡，保留角标与待处理请求。
-  void setAssistantInputBlocked(bool blocked) {
-    if (_assistantInputBlocked == blocked) return;
-    _assistantInputBlocked = blocked;
-    if (!blocked && _deliveryClose == null) _requestDelivery.refresh();
   }
 
   TodayWidgetBridge? _todayWidget;

@@ -124,11 +124,22 @@ void main() {
   test('实时请求接管后旧版本快照不会在处理完毕后复活', () async {
     final store = MemoryPendingRequestStore();
     final initial = PendingRequestService(store: store)
-      ..attach(_FakeAdapter('first', [_request(id: 'q', version: '1')]));
+      ..attach(
+        _FakeAdapter('first', [
+          _request(
+            id: 'q',
+            version: '1',
+            kind: PendingRequestKind.operationApproval,
+          ),
+          _request(id: 'chat:chat:s:m:0', version: 'old'),
+        ]),
+      );
     await initial.start();
     final restored = PendingRequestService(store: store);
     await restored.start();
     expect(restored.find('q')!.header.status, PendingRequestStatus.stale);
+    expect(restored.find('chat:chat:s:m:0'), isNull);
+    expect(await store.loadAll(), isEmpty);
     final adapter = _FakeAdapter('second', [_request(id: 'q', version: '2')]);
     restored.attach(adapter);
     await restored.refresh();

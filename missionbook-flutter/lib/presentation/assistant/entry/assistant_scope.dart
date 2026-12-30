@@ -8,6 +8,7 @@ import '../../../application/errors/user_error_message.dart';
 
 import '../../../application/assistant/assistant_controller.dart';
 import '../../../domain/entities/interaction_entities.dart';
+import '../../../domain/entities/proactive_inbox.dart';
 import '../../../domain/rules/interaction_rules.dart';
 import '../../../application/assistant/assistant_planning_scope.dart';
 import '../../../application/assistant/development_mode_controller.dart';
@@ -175,6 +176,30 @@ Future<void> openAssistant(
     if (context.mounted) {
       showAppNotice(context, userErrorMessage(error, fallback: '暂时无法打开助手，请重试'));
     }
+  }
+}
+
+/// 气泡占用该问题时，页面不再绘制一套相同选项。收起后仍能在相关位置处理。
+class PageFollowUps extends StatelessWidget {
+  const PageFollowUps({super.key, required this.builder});
+
+  final Widget Function(BuildContext, List<ProactiveInboxItem>) builder;
+
+  @override
+  Widget build(BuildContext context) {
+    final scope = AssistantScope.of(context);
+    final items = scope.controller.proactiveInboxListenable;
+    final bubble = scope.requestDelivery?.bubble;
+    return ListenableBuilder(
+      listenable: Listenable.merge([items, bubble]),
+      builder: (context, _) {
+        final shown = bubble?.value?.target?.inboxId;
+        return builder(context, [
+          for (final item in items.value)
+            if (item.id != shown) item,
+        ]);
+      },
+    );
   }
 }
 

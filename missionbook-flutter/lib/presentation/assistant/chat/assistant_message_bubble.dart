@@ -7,6 +7,8 @@ class _MessageBubble extends StatelessWidget {
     required this.imageCache,
     required this.isUser,
     this.visibleContent,
+    this.interaction,
+    this.replyText,
     this.streaming = false,
     this.markdownSlice,
     this.firstSlice = true,
@@ -22,6 +24,8 @@ class _MessageBubble extends StatelessWidget {
   final AssistantImageCache imageCache;
   final bool isUser;
   final List<ContentBlock>? visibleContent;
+  final Widget? interaction;
+  final String? replyText;
   final bool streaming;
   final AssistantMarkdownSlice? markdownSlice;
   final bool firstSlice;
@@ -43,13 +47,8 @@ class _MessageBubble extends StatelessWidget {
         .where((block) => AssistantAttachment.textFile(block) == null)
         .map((block) => block.text)
         .join('\n');
-    final hostAuthored = switch (message) {
-      AssistantMessage(provider: 'mission_book', model: 'proactive') => true,
-      _ => false,
-    };
-    final text = isUser
-        ? stripInteractionAnswerEnvelope(rawText)
-        : stripInteractionBlocks(rawText, hostAuthored: hostAuthored);
+    final text = isUser ? stripInteractionAnswerEnvelope(rawText) : rawText;
+    final exportText = replyText ?? text;
     final showActions = onShowActions != null && lastSlice;
     return Padding(
       padding: EdgeInsets.only(top: isUser ? AppMetrics.spaceSm * factor : 0),
@@ -118,6 +117,11 @@ class _MessageBubble extends StatelessWidget {
                                   color: colors.onPrimaryContainer,
                                 ),
                               ),
+                          if (interaction case final controls?) ...[
+                            if (text.isNotEmpty)
+                              const SizedBox(height: AppMetrics.spaceMd),
+                            controls,
+                          ],
                           for (final block in content)
                             if (AssistantAttachment.textFile(block)
                                 case final file?)
@@ -204,9 +208,11 @@ class _MessageBubble extends StatelessWidget {
                           ),
                         ),
                       ),
-                      if (!isUser && text.isNotEmpty)
-                        _CopyReplyButton(text: text),
-                      if (!isUser && text.isNotEmpty && onDownloadText != null)
+                      if (!isUser && exportText.isNotEmpty)
+                        _CopyReplyButton(text: exportText),
+                      if (!isUser &&
+                          exportText.isNotEmpty &&
+                          onDownloadText != null)
                         IconButton(
                           key: const Key('assistant-download-reply'),
                           tooltip: '下载回复',
@@ -214,7 +220,7 @@ class _MessageBubble extends StatelessWidget {
                             Icons.download_outlined,
                             size: AppMetrics.iconMd,
                           ),
-                          onPressed: () => onDownloadText!(text),
+                          onPressed: () => onDownloadText!(exportText),
                         ),
                     ],
                   ),

@@ -106,6 +106,7 @@ class ProactiveOrchestrator {
   Timer? _kickTimer;
   Timer? _checkInTimer;
   Future<void>? _active;
+  bool _wakeRequested = false;
   bool _started = false;
   bool _maintaining = false;
   final _pending = <Future<void>>{};
@@ -261,7 +262,10 @@ class ProactiveOrchestrator {
 
   /// 单次串行消费；空闲时不轮询，主会话忙时仅挂单次退避唤醒。
   Future<void> kick() {
-    if (_disposed || !_started || _active != null) {
+    if (_disposed || !_started) return Future.value();
+    if (_active != null) {
+      // 发布可能恰好落在一次空查询之后、让出消费权之前。合并信号，退出后再查一次。
+      _wakeRequested = true;
       return Future.value();
     }
     if (_mainBusy()) {
@@ -270,10 +274,19 @@ class ProactiveOrchestrator {
     }
     _consumeTimer?.cancel();
     _consumeTimer = null;
+    _wakeRequested = false;
     final future = _consumeOnce();
     _active = future;
     return future.whenComplete(() {
-      if (identical(_active, future)) _active = null;
+      _active = null;
+      if (!_wakeRequested || _disposed || _consumeTimer?.isActive == true) {
+        return;
+      }
+      if (_mainBusy()) {
+        _armConsumeRetry();
+      } else {
+        _scheduleKick();
+      }
     });
   }
 
@@ -286,7 +299,6 @@ class ProactiveOrchestrator {
   }
 
   Future<void> _consumeOnce() async {
-    var consumed = false;
     try {
       final silent = _proactiveContactEnabled?.call() == false;
       if (silent) {
@@ -312,17 +324,10 @@ class ProactiveOrchestrator {
         await _safeRelease(item.id, _now());
         return;
       }
-      consumed = true;
+      _wakeRequested = true;
       await _generate(item, silent: silent);
     } finally {
       await _armNextCheckInTimer();
-      if (consumed && !_disposed) {
-        if (_mainBusy()) {
-          _armConsumeRetry();
-        } else {
-          _scheduleKick();
-        }
-      }
     }
   }
 
@@ -722,7 +727,9 @@ class ProactiveOrchestrator {
 
   Future<void> _safeRelease(String id, int now) async {
     try {
-      await _store.releaseGenerating(id, now: now);
+      final released = await _store.releaseGenerating(id, now: now);
+      // 刚退回队列的同一条建议仍然可领取，零延迟续跑会反复抢占主会话。
+      if (released > 0) _armConsumeRetry();
     } catch (_) {
       // 已被用户处理或过期时不再写；下一轮维护清理。
     }
