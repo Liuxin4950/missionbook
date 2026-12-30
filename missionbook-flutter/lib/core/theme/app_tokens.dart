@@ -79,6 +79,20 @@ abstract final class AppMetrics {
 
   /// 相邻菜单项各留半个间隔，按下和选中时轮廓也能分开。
   static const menuItemMargin = EdgeInsets.symmetric(vertical: spaceXs / 2);
+
+  // 对话框统一尺寸与间距：扣除 padded 按钮/关闭图标的隐形触控留白，避免留白叠加。
+  static const dialogMaxWidth = 460.0;
+  static const dialogCompactMaxWidth = 360.0;
+  static const dialogDatePickerMaxWidth = 400.0;
+  static const dialogHorizontalPadding = spaceXl;
+  static const dialogTopPadding = spaceLg;
+  static const dialogBottomPadding = spaceLg;
+  static const dialogTitleGap = spaceMd;
+  static const dialogSectionGap = spaceMd;
+  static const dialogActionsGap = spaceXl;
+  static const dialogButtonPaddedInset =
+      (touchTargetMin - controlSurfaceMinHeight) / 2;
+  static const dialogHeaderButtonInset = (touchTargetMin - spaceXxl) / 2;
 }
 
 /// 全站统一的动画曲线与节奏规格；作为 ThemeExtension 随主题树传递。

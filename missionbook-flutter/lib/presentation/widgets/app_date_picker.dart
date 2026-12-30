@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import '../../domain/calendar_date.dart';
 import 'package:flutter/material.dart';
 
@@ -5,6 +7,7 @@ import '../../core/theme/app_theme.dart';
 import '../../core/theme/colors.dart';
 import '../../core/layout/app_layout.dart';
 import '../../core/theme/app_tokens.dart';
+import 'app_chrome.dart';
 import 'app_sheets.dart';
 
 /// 统一时间选择弹窗：走 [showAppDialog] 与 [AppTheme.timePickerTheme]，遵循全局动效与减少动效。
@@ -52,6 +55,7 @@ Future<DateTime?> showAppDatePicker({
 }) => showAdaptiveSheet<DateTime>(
   context: context,
   backgroundColor: context.appColors.card,
+  dialogMaxWidth: AppMetrics.dialogDatePickerMaxWidth,
   builder: (sheetContext) => Padding(
     padding: EdgeInsets.only(
       bottom: AppLayout.windowClassOf(sheetContext) == WindowClass.compact
@@ -93,9 +97,6 @@ class AppCalendar extends StatefulWidget {
 }
 
 class _AppCalendarState extends State<AppCalendar> {
-  static const _dayRowHeight = 40.0;
-  static const _weekdayHeaderHeight = 32.0;
-  static const _gridHeight = _weekdayHeaderHeight + _dayRowHeight * 6;
   static const _yearColumns = 3;
   static const _yearAspectRatio = 2.2;
 
@@ -159,7 +160,7 @@ class _AppCalendarState extends State<AppCalendar> {
     widget.onDateChanged(day);
   }
 
-  void _toggleYearPicker(double gridWidth) {
+  void _toggleYearPicker(double gridWidth, double yearGridHeight) {
     setState(() {
       _pickingYear = !_pickingYear;
       if (_pickingYear) {
@@ -172,8 +173,11 @@ class _AppCalendarState extends State<AppCalendar> {
             (gridWidth - AppMetrics.spaceSm * (_yearColumns - 1)) /
             _yearColumns;
         final rowHeight = cellWidth / _yearAspectRatio + AppMetrics.spaceXs;
-        final initialOffset = (row * rowHeight - _gridHeight / 2 + rowHeight / 2)
-            .clamp(0.0, double.infinity);
+        final initialOffset =
+            (row * rowHeight - yearGridHeight / 2 + rowHeight / 2).clamp(
+              0.0,
+              double.infinity,
+            );
         _yearScrollController?.dispose();
         _yearScrollController = ScrollController(
           initialScrollOffset: initialOffset,
@@ -210,7 +214,13 @@ class _AppCalendarState extends State<AppCalendar> {
     super.dispose();
   }
 
-  Widget _buildDayGrid(BuildContext context, MaterialLocalizations localizations) {
+  Widget _buildDayGrid(
+    BuildContext context,
+    MaterialLocalizations localizations, {
+    required double weekdayHeaderHeight,
+    required double dayRowHeight,
+    required double dayCircleSize,
+  }) {
     final colors = context.appColors;
     final text = Theme.of(context).textTheme;
     final firstDayOfWeek = localizations.firstDayOfWeekIndex;
@@ -220,110 +230,109 @@ class _AppCalendarState extends State<AppCalendar> {
     final daysInMonth = DateUtils.getDaysInMonth(year, month);
     final leadingOffset =
         (DateTime(year, month, 1).weekday % 7 - firstDayOfWeek + 7) % 7;
+    final weekCount = ((leadingOffset + daysInMonth) / 7).ceil();
 
-    return SizedBox(
-      height: _gridHeight,
-      child: Column(
-        children: [
-          SizedBox(
-            height: _weekdayHeaderHeight,
-            child: Row(
-              children: [
-                for (var i = 0; i < 7; i++)
-                  Expanded(
-                    child: Center(
-                      child: Text(
-                        narrowWeekdays[(firstDayOfWeek + i) % 7],
-                        style: text.bodySmall?.copyWith(
-                          color: colors.textSecondary,
-                        ),
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        SizedBox(
+          height: weekdayHeaderHeight,
+          child: Row(
+            children: [
+              for (var i = 0; i < 7; i++)
+                Expanded(
+                  child: Center(
+                    child: Text(
+                      narrowWeekdays[(firstDayOfWeek + i) % 7],
+                      style: text.bodySmall?.copyWith(
+                        color: colors.textSecondary,
                       ),
                     ),
                   ),
-              ],
-            ),
+                ),
+            ],
           ),
-          for (var row = 0; row < 6; row++)
-            SizedBox(
-              height: _dayRowHeight,
-              child: Row(
-                children: [
-                  for (var col = 0; col < 7; col++)
-                    Expanded(
-                      child: () {
-                        final dayNumber = row * 7 + col - leadingOffset + 1;
-                        if (dayNumber < 1 || dayNumber > daysInMonth) {
-                          return const SizedBox.shrink();
-                        }
-                        final day = DateTime(year, month, dayNumber);
-                        final disabled =
-                            day.isBefore(_first) || day.isAfter(_last);
-                        final isSelected = DateUtils.isSameDay(day, _selected);
-                        final isToday = DateUtils.isSameDay(day, _today);
-                        final labelColor = disabled
-                            ? colors.onDisabled
-                            : isSelected
-                            ? colors.onPrimary
-                            : isToday
-                            ? colors.primary
-                            : colors.textPrimary;
-                        return Semantics(
-                          button: true,
-                          selected: isSelected,
-                          enabled: !disabled,
-                          label: localizations.formatFullDate(day),
-                          excludeSemantics: true,
-                          child: Center(
-                            child: SizedBox.square(
-                              dimension: AppMetrics.controlSurfaceMinHeight,
-                              child: Material(
-                                color: isSelected
-                                    ? colors.primary
-                                    : Colors.transparent,
-                                shape: CircleBorder(
-                                  side: isToday && !isSelected
-                                      ? BorderSide(color: colors.primary)
-                                      : BorderSide.none,
-                                ),
-                                clipBehavior: Clip.antiAlias,
-                                child: InkWell(
-                                  customBorder: const CircleBorder(),
-                                  onTap: disabled ? null : () => _selectDay(day),
-                                  child: Center(
-                                    child: Text(
-                                      '$dayNumber',
-                                      style: text.bodyMedium?.copyWith(
-                                        color: labelColor,
-                                        fontWeight: isSelected || isToday
-                                            ? FontWeight.w600
-                                            : FontWeight.w400,
-                                        fontFeatures:
-                                            AppTypography.tabularFigures,
-                                      ),
+        ),
+        for (var row = 0; row < weekCount; row++)
+          SizedBox(
+            height: dayRowHeight,
+            child: Row(
+              children: [
+                for (var col = 0; col < 7; col++)
+                  Expanded(
+                    child: () {
+                      final dayNumber = row * 7 + col - leadingOffset + 1;
+                      if (dayNumber < 1 || dayNumber > daysInMonth) {
+                        return const SizedBox.shrink();
+                      }
+                      final day = DateTime(year, month, dayNumber);
+                      final disabled =
+                          day.isBefore(_first) || day.isAfter(_last);
+                      final isSelected = DateUtils.isSameDay(day, _selected);
+                      final isToday = DateUtils.isSameDay(day, _today);
+                      final labelColor = disabled
+                          ? colors.onDisabled
+                          : isSelected
+                          ? colors.onPrimary
+                          : isToday
+                          ? colors.primary
+                          : colors.textPrimary;
+                      return Semantics(
+                        button: true,
+                        selected: isSelected,
+                        enabled: !disabled,
+                        label: localizations.formatFullDate(day),
+                        excludeSemantics: true,
+                        child: Center(
+                          child: SizedBox.square(
+                            dimension: dayCircleSize,
+                            child: Material(
+                              color: isSelected
+                                  ? colors.primary
+                                  : Colors.transparent,
+                              shape: CircleBorder(
+                                side: isToday && !isSelected
+                                    ? BorderSide(color: colors.primary)
+                                    : BorderSide.none,
+                              ),
+                              clipBehavior: Clip.antiAlias,
+                              child: InkWell(
+                                customBorder: const CircleBorder(),
+                                onTap: disabled ? null : () => _selectDay(day),
+                                child: Center(
+                                  child: Text(
+                                    '$dayNumber',
+                                    style: text.bodyMedium?.copyWith(
+                                      color: labelColor,
+                                      fontWeight: isSelected || isToday
+                                          ? FontWeight.w600
+                                          : FontWeight.w400,
+                                      fontFeatures:
+                                          AppTypography.tabularFigures,
                                     ),
                                   ),
                                 ),
                               ),
                             ),
                           ),
-                        );
-                      }(),
-                    ),
-                ],
-              ),
+                        ),
+                      );
+                    }(),
+                  ),
+              ],
             ),
-        ],
-      ),
+          ),
+      ],
     );
   }
 
-  Widget _buildYearGrid(BuildContext context) {
+  Widget _buildYearGrid(BuildContext context, double yearGridHeight) {
     final colors = context.appColors;
     final text = Theme.of(context).textTheme;
     final yearCount = _last.year - _first.year + 1;
     final currentYear = _displayedMonth.year;
     return SizedBox(
-      height: _gridHeight,
+      height: yearGridHeight,
       child: GridView.builder(
         controller: _yearScrollController,
         itemCount: yearCount,
@@ -366,11 +375,20 @@ class _AppCalendarState extends State<AppCalendar> {
   Widget build(BuildContext context) {
     final colors = context.appColors;
     final localizations = MaterialLocalizations.of(context);
+    final textScale = MediaQuery.textScalerOf(context).scale(16) / 16;
+    final dayRowHeight = math.max(34.0, 24.0 * textScale + 10.0);
+    final weekdayHeaderHeight = math.max(22.0, 16.0 * textScale + 6.0);
+    final dayCircleSize = math.max(
+      AppMetrics.iconButtonFeedback,
+      dayRowHeight - 2.0,
+    );
+    final yearGridHeight = weekdayHeaderHeight + dayRowHeight * 5;
     return LayoutBuilder(
       builder: (context, constraints) {
         final width = constraints.maxWidth.clamp(0.0, 420.0).floorToDouble();
         return Align(
           alignment: Alignment.topCenter,
+          heightFactor: 1,
           child: SizedBox(
             width: width,
             child: Column(
@@ -388,8 +406,14 @@ class _AppCalendarState extends State<AppCalendar> {
                             key: const Key('app-calendar-mode-toggle'),
                             style: AppTheme.textActionStyle(
                               foregroundColor: colors.textPrimary,
+                              textStyle: Theme.of(context).textTheme.titleMedium,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: AppMetrics.spaceSm,
+                                vertical: AppMetrics.spaceSm,
+                              ),
                             ),
-                            onPressed: () => _toggleYearPicker(width),
+                            onPressed: () =>
+                                _toggleYearPicker(width, yearGridHeight),
                             child: Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
@@ -436,10 +460,18 @@ class _AppCalendarState extends State<AppCalendar> {
                     ],
                   ),
                 ),
-                if (_pickingYear)
-                  _buildYearGrid(context)
-                else
-                  _buildDayGrid(context, localizations),
+                AppAnimatedSize(
+                  duration: AppMotion.quick,
+                  child: _pickingYear
+                      ? _buildYearGrid(context, yearGridHeight)
+                      : _buildDayGrid(
+                          context,
+                          localizations,
+                          weekdayHeaderHeight: weekdayHeaderHeight,
+                          dayRowHeight: dayRowHeight,
+                          dayCircleSize: dayCircleSize,
+                        ),
+                ),
               ],
             ),
           ),
@@ -518,11 +550,19 @@ class _DatePickerContentState extends State<_DatePickerContent> {
   @override
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
+    final colors = context.appColors;
     final today = DateUtils.dateOnly(widget.currentDate);
     final tomorrow = DateTime(today.year, today.month, today.day + 1);
+    final activeStyle = AppTheme.outlinedActionStyle(
+      foregroundColor: colors.primary,
+      borderColor: colors.primary,
+      backgroundColor: colors.primarySoft,
+    );
+    final todaySelected = !_typing && DateUtils.isSameDay(_selected, today);
+    final tomorrowSelected =
+        !_typing && DateUtils.isSameDay(_selected, tomorrow);
     return ConstrainedBox(
       constraints: BoxConstraints(
-        maxWidth: 480,
         maxHeight:
             (MediaQuery.sizeOf(context).height -
                 (AppLayout.windowClassOf(context) == WindowClass.compact
@@ -530,122 +570,116 @@ class _DatePickerContentState extends State<_DatePickerContent> {
                     : 0)) *
             .85,
       ),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(
-          AppMetrics.spaceXl,
-          AppMetrics.spaceXl,
-          AppMetrics.spaceXl,
-          AppMetrics.spaceMd,
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Flexible(
-              child: SingleChildScrollView(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Text(widget.title, style: text.titleLarge),
-                    const SizedBox(height: AppMetrics.spaceSm),
-                    Text(
-                      '${_selected.year}年${_selected.month}月${_selected.day}日',
-                      key: const Key('app-date-selected'),
-                      style: text.bodyMedium,
-                    ),
-                    const SizedBox(height: AppMetrics.spaceSm),
-                    Wrap(
-                      spacing: AppMetrics.spaceSm,
-                      runSpacing: AppMetrics.spaceXs,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        OutlinedButton(
-                          key: const Key('app-date-today'),
-                          onPressed: _allowed(today)
-                              ? () {
-                                  setState(() => _typing = false);
-                                  _choose(today);
-                                }
-                              : null,
-                          child: const Text('今天'),
-                        ),
-                        OutlinedButton(
-                          key: const Key('app-date-tomorrow'),
-                          onPressed: _allowed(tomorrow)
-                              ? () {
-                                  setState(() => _typing = false);
-                                  _choose(tomorrow);
-                                }
-                              : null,
-                          child: const Text('明天'),
-                        ),
-                        TextButton.icon(
-                          key: const Key('app-date-input-toggle'),
-                          onPressed: () => setState(() {
-                            _typing = !_typing;
-                            _inputError = null;
-                            _input.text = calendarDate(_selected);
-                          }),
-                          icon: Icon(
-                            _typing
-                                ? Icons.calendar_month_outlined
-                                : Icons.edit_outlined,
-                            size: AppMetrics.iconSm,
-                          ),
-                          label: Text(_typing ? '选择日历' : '输入日期'),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: AppMetrics.spaceXs),
-                    if (_typing)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(
-                          vertical: AppMetrics.spaceLg,
-                        ),
-                        child: TextField(
-                          key: const Key('app-date-input'),
-                          controller: _input,
-                          keyboardType: TextInputType.datetime,
-                          decoration: InputDecoration(
-                            labelText: '日期（年-月-日）',
-                            errorText: _inputError,
-                          ),
-                          onSubmitted: (_) => _confirm(),
-                        ),
-                      )
-                    else
-                      AppCalendar(
-                        key: ValueKey(_calendarRevision),
-                        initialDate: _selected,
-                        currentDate: today,
-                        firstDate: widget.firstDate,
-                        lastDate: widget.lastDate,
-                        onDateChanged: (date) =>
-                            setState(() => _selected = date),
-                      ),
-                  ],
-                ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          AppDialogHeader(
+            title: Text(widget.title),
+            trailing: Text(
+              '${_selected.year}年${_selected.month}月${_selected.day}日',
+              key: const Key('app-date-selected'),
+              style: text.bodySmall?.copyWith(
+                color: colors.textSecondary,
+                fontFeatures: AppTypography.tabularFigures,
               ),
             ),
-            const SizedBox(height: AppMetrics.spaceSm),
-            Wrap(
-              alignment: WrapAlignment.end,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              spacing: AppMetrics.spaceSm,
-              children: [
-                TextButton(
-                  onPressed: () => Navigator.pop(context),
-                  child: const Text('取消'),
-                ),
-                FilledButton(
-                  key: const Key('app-date-confirm'),
-                  onPressed: _confirm,
-                  child: const Text('确定'),
-                ),
-              ],
+            bottomGap:
+                AppMetrics.dialogTitleGap - AppMetrics.dialogButtonPaddedInset,
+          ),
+          Flexible(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppMetrics.dialogHorizontalPadding,
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Wrap(
+                    spacing: AppMetrics.spaceSm,
+                    runSpacing: AppMetrics.spaceXs,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      OutlinedButton(
+                        key: const Key('app-date-today'),
+                        style: todaySelected ? activeStyle : null,
+                        onPressed: _allowed(today)
+                            ? () {
+                                setState(() => _typing = false);
+                                _choose(today);
+                              }
+                            : null,
+                        child: const Text('今天'),
+                      ),
+                      OutlinedButton(
+                        key: const Key('app-date-tomorrow'),
+                        style: tomorrowSelected ? activeStyle : null,
+                        onPressed: _allowed(tomorrow)
+                            ? () {
+                                setState(() => _typing = false);
+                                _choose(tomorrow);
+                              }
+                            : null,
+                        child: const Text('明天'),
+                      ),
+                      OutlinedButton.icon(
+                        key: const Key('app-date-input-toggle'),
+                        style: _typing ? activeStyle : null,
+                        onPressed: () => setState(() {
+                          _typing = !_typing;
+                          _inputError = null;
+                          _input.text = calendarDate(_selected);
+                        }),
+                        icon: Icon(
+                          _typing
+                              ? Icons.calendar_month_outlined
+                              : Icons.edit_outlined,
+                          size: AppMetrics.iconSm,
+                        ),
+                        label: Text(_typing ? '选择日历' : '输入日期'),
+                      ),
+                    ],
+                  ),
+                  if (_typing) ...[
+                    const SizedBox(height: AppMetrics.spaceSm),
+                    TextField(
+                      key: const Key('app-date-input'),
+                      controller: _input,
+                      keyboardType: TextInputType.datetime,
+                      decoration: InputDecoration(
+                        labelText: '日期（年-月-日）',
+                        errorText: _inputError,
+                      ),
+                      onSubmitted: (_) => _confirm(),
+                    ),
+                  ] else
+                    AppCalendar(
+                      key: ValueKey(_calendarRevision),
+                      initialDate: _selected,
+                      currentDate: today,
+                      firstDate: widget.firstDate,
+                      lastDate: widget.lastDate,
+                      onDateChanged: (date) => setState(() => _selected = date),
+                    ),
+                ],
+              ),
             ),
-          ],
-        ),
+          ),
+          AppDialogActions(
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('取消'),
+              ),
+              FilledButton(
+                key: const Key('app-date-confirm'),
+                onPressed: _confirm,
+                child: const Text('确定'),
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }

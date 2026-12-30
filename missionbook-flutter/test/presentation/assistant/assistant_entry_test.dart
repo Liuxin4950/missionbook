@@ -3003,6 +3003,11 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('上下文与用量'), findsOneWidget);
     expect(find.text('输入占用约'), findsNothing);
+    final popover = find.ancestor(
+      of: find.text('上下文与用量'),
+      matching: find.byType(Material),
+    ).first;
+    expect(tester.getSize(popover).width, lessThanOrEqualTo(360));
     await tester.tap(find.byTooltip('关闭用量面板'));
     await tester.pumpAndSettle();
     await tester.tap(indicator);
@@ -5186,12 +5191,46 @@ void main() {
       closeTo(tester.getSize(unselectedTile).height, 0.5),
     );
 
-    // 展开态点击定时任务，内联显示定时任务管理且不出现嵌套返回按钮。
+    // 展开态点击资料空间：会话行取消双高亮，点击当前会话或再次点击资料空间都可返回对话。
+    await tester.tap(libraryItem);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('library-search-input')), findsOneWidget);
+    expect(
+      tester.widget<AppInteractiveSurface>(selectedTile).selected,
+      isFalse,
+    );
+    await tester.tap(selectedTile);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('library-search-input')), findsNothing);
+    expect(find.byKey(const Key('assistant-input')), findsOneWidget);
+    expect(
+      tester.widget<AppInteractiveSurface>(selectedTile).selected,
+      isTrue,
+    );
+    await tester.tap(libraryItem);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('library-search-input')), findsOneWidget);
+    await tester.tap(libraryItem);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('library-search-input')), findsNothing);
+    expect(find.byKey(const Key('assistant-input')), findsOneWidget);
+
+    // 展开态点击定时任务，内联显示定时任务管理且默认仅展示规划标签页。
     await tester.tap(schedulesItem);
     await tester.pumpAndSettle();
+    expect(find.byKey(const Key('schedules-tab-planning')), findsOneWidget);
+    expect(find.byKey(const Key('schedules-tab-development')), findsOneWidget);
     expect(find.byKey(const Key('planning-schedule-create-row')), findsOneWidget);
+    expect(find.text('DSH 实例'), findsNothing);
     expect(find.byKey(const Key('planning-schedule-add-button')), findsNothing);
     expect(find.byTooltip('返回'), findsNothing);
+    await tester.tap(find.byKey(const Key('schedules-tab-development')));
+    await tester.pumpAndSettle();
+    expect(find.text('DSH 实例'), findsOneWidget);
+    expect(find.byKey(const Key('planning-schedule-create-row')), findsNothing);
+    await tester.tap(find.byKey(const Key('schedules-tab-planning')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('planning-schedule-create-row')), findsOneWidget);
 
     // 点选会话可切回对话。
     await tester.tap(selectedTile);
@@ -5212,6 +5251,40 @@ void main() {
     await tester.tap(collapsedSchedules);
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('planning-schedule-create-row')), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  assistantTest('会话忙时打开资料空间，仍可点击当前会话回到对话', (tester) async {
+    final model = _StreamingReplyModel('迟到的回复');
+    await mount(
+      tester,
+      model,
+      width: 1440,
+      height: 900,
+      chatPage: true,
+      library: _OutlineOnlyLibrary(),
+    );
+    await tester.enterText(find.byKey(const Key('assistant-input')), '开始忙');
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('assistant-send')));
+    await pumpUntil(
+      tester,
+      () => assistant.currentSessionId != null && assistant.isBusy,
+    );
+    final currentId = assistant.currentSessionId!;
+    final currentTile = find.byKey(ValueKey('assistant-sidebar-$currentId'));
+
+    await tester.tap(find.byKey(const Key('assistant-sidebar-library')));
+    await tester.pump();
+    expect(find.byKey(const Key('library-search-input')), findsOneWidget);
+
+    await tester.tap(currentTile);
+    await tester.pump();
+    expect(find.byKey(const Key('library-search-input')), findsNothing);
+    expect(find.byKey(const Key('assistant-input')), findsOneWidget);
+
+    model.finish.complete();
+    await pumpUntil(tester, () => !assistant.isBusy);
     expect(tester.takeException(), isNull);
   });
 }

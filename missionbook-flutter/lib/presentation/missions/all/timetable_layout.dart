@@ -22,44 +22,61 @@ Future<void> showTimetableConflicts(
     context: context,
     showDragHandle: true,
     builder: (context) => SafeArea(
-      child: SizedBox(
-        height: MediaQuery.sizeOf(context).height * .65,
-        child: ListView(
-          padding: const EdgeInsets.all(AppMetrics.spaceXxl),
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.sizeOf(context).height * .65,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text('计划时间冲突', style: Theme.of(context).textTheme.titleLarge),
-            const SizedBox(height: AppMetrics.spaceSm),
-            const Text('以下计划时段重叠，点击任务查看或调整。'),
-            for (final entry in days)
-              if (entry.layout.conflicts.isNotEmpty) ...[
-                const SizedBox(height: AppMetrics.spaceLg),
-                Text(
-                  calendarDate(entry.day),
-                  style: Theme.of(context).textTheme.titleMedium,
+            const AppDialogHeader(
+              title: Text('计划时间冲突'),
+              bottomGap: AppMetrics.spaceSm,
+            ),
+            Flexible(
+              child: ListView(
+                shrinkWrap: true,
+                padding: const EdgeInsets.fromLTRB(
+                  AppMetrics.dialogHorizontalPadding,
+                  0,
+                  AppMetrics.dialogHorizontalPadding,
+                  AppMetrics.dialogBottomPadding,
                 ),
-                for (final conflict
-                    in selected?.conflicts ?? entry.layout.conflicts) ...[
-                  const SizedBox(height: AppMetrics.spaceMd),
-                  Text(
-                    '${timetableClock(conflict.start)}–${timetableClock(conflict.end)}'
-                    ' · 重叠 ${(conflict.end - conflict.start).ceil()} 分钟',
-                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                      color: context.appColors.error,
-                    ),
-                  ),
-                  for (final slot in [conflict.first, conflict.second])
-                    ListTile(
-                      title: Text(slot.detail.mission.title),
-                      subtitle: Text(
-                        '${slot.timeLabel} · ${phaseLabel(slot.detail.phase)}'
-                        '${slot.visible ? '' : ' · 已被筛选隐藏'}',
+                children: [
+                  const Text('以下计划时段重叠，点击任务查看或调整。'),
+                  for (final entry in days)
+                    if (entry.layout.conflicts.isNotEmpty) ...[
+                      const SizedBox(height: AppMetrics.dialogSectionGap),
+                      Text(
+                        calendarDate(entry.day),
+                        style: Theme.of(context).textTheme.titleMedium,
                       ),
-                      trailing: const Icon(Icons.chevron_right_rounded),
-                      onTap: () => Navigator.pop(context, slot.id),
-                    ),
-                  const Divider(),
+                      for (final conflict
+                          in selected?.conflicts ?? entry.layout.conflicts) ...[
+                        const SizedBox(height: AppMetrics.spaceSm),
+                        Text(
+                          '${timetableClock(conflict.start)}–${timetableClock(conflict.end)}'
+                          ' · 重叠 ${(conflict.end - conflict.start).ceil()} 分钟',
+                          style: Theme.of(context).textTheme.bodyMedium
+                              ?.copyWith(color: context.appColors.error),
+                        ),
+                        for (final slot in [conflict.first, conflict.second])
+                          ListTile(
+                            title: Text(slot.detail.mission.title),
+                            subtitle: Text(
+                              '${slot.timeLabel} · ${phaseLabel(slot.detail.phase)}'
+                              '${slot.visible ? '' : ' · 已被筛选隐藏'}',
+                            ),
+                            trailing: const Icon(Icons.chevron_right_rounded),
+                            onTap: () => Navigator.pop(context, slot.id),
+                          ),
+                        const Divider(),
+                      ],
+                    ],
                 ],
-              ],
+              ),
+            ),
           ],
         ),
       ),

@@ -106,9 +106,9 @@ class _ReleaseDialogState extends State<_ReleaseDialog> {
     final downloading = !_ready && _busy;
     return PopScope(
       canPop: !release.mandatory && !_busy,
-      child: AlertDialog(
+      child: AppDialog(
         scrollable: true,
-        title: Text(release.mandatory ? '请更新后继续使用' : '发现新版本'),
+        title: release.mandatory ? '请更新后继续使用' : '发现新版本',
         content: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
@@ -254,38 +254,35 @@ class _ReleaseHistoryDialogState extends State<ReleaseHistoryDialog> {
   }
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
-    title: const Text('更新日志'),
-    content: SizedBox(
-      width: 460,
-      child: FutureBuilder<List<AvailableRelease>>(
-        future: _history,
-        builder: (context, snapshot) {
-          if (snapshot.hasError) {
-            return Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Text('暂时无法加载更新日志'),
-                TextButton(
-                  onPressed: () => setState(() => _history = _load()),
-                  child: const Text('重试'),
-                ),
-              ],
-            );
-          }
-          final releases = snapshot.data;
-          if (releases == null) return const LinearProgressIndicator();
-          if (releases.isEmpty) return const Text('当前平台和渠道暂无发布记录');
-          return ListView.separated(
-            shrinkWrap: true,
-            itemCount: releases.length,
-            separatorBuilder: (_, _) =>
-                const Divider(height: AppMetrics.spaceLg),
-            itemBuilder: (_, i) =>
-                _Notes(releases[i], current: _build == releases[i].buildNumber),
+  Widget build(BuildContext context) => AppDialog(
+    title: '更新日志',
+    content: FutureBuilder<List<AvailableRelease>>(
+      future: _history,
+      builder: (context, snapshot) {
+        if (snapshot.hasError) {
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text('暂时无法加载更新日志'),
+              TextButton(
+                onPressed: () => setState(() => _history = _load()),
+                child: const Text('重试'),
+              ),
+            ],
           );
-        },
-      ),
+        }
+        final releases = snapshot.data;
+        if (releases == null) return const LinearProgressIndicator();
+        if (releases.isEmpty) return const Text('当前平台和渠道暂无发布记录');
+        return ListView.separated(
+          shrinkWrap: true,
+          itemCount: releases.length,
+          separatorBuilder: (_, _) =>
+              const Divider(height: AppMetrics.spaceLg),
+          itemBuilder: (_, i) =>
+              _Notes(releases[i], current: _build == releases[i].buildNumber),
+        );
+      },
     ),
     actions: [
       TextButton(

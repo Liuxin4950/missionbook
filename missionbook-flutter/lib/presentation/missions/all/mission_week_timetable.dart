@@ -47,25 +47,44 @@ class _MissionWeekTimetableState
       context: context,
       showDragHandle: true,
       builder: (context) => SafeArea(
-        child: SizedBox(
-          height: MediaQuery.sizeOf(context).height * .7,
-          child: ListView(
-            padding: const EdgeInsets.all(AppMetrics.spaceXxl),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(context).height * .7,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text(
-                '${calendarDate(day.date)} · ${timetableWeekdays[day.date.weekday - 1]}',
-                style: Theme.of(context).textTheme.titleLarge,
-              ),
-              if (day.layout.slots.isEmpty && day.other.isEmpty)
-                const Padding(
-                  padding: EdgeInsets.symmetric(vertical: AppMetrics.spaceLg),
-                  child: Text('这一天没有符合条件的任务。'),
+              AppDialogHeader(
+                title: Text(
+                  '${calendarDate(day.date)} · ${timetableWeekdays[day.date.weekday - 1]}',
                 ),
-              for (final slot in day.layout.slots)
-                _dayRow(context, slot.detail, slot),
-              for (final detail in day.other)
-                if (!scheduled.contains(detail.mission.id))
-                  _dayRow(context, detail),
+              ),
+              Flexible(
+                child: ListView(
+                  shrinkWrap: true,
+                  padding: const EdgeInsets.fromLTRB(
+                    AppMetrics.dialogHorizontalPadding,
+                    0,
+                    AppMetrics.dialogHorizontalPadding,
+                    AppMetrics.dialogBottomPadding,
+                  ),
+                  children: [
+                    if (day.layout.slots.isEmpty && day.other.isEmpty)
+                      const Padding(
+                        padding: EdgeInsets.symmetric(
+                          vertical: AppMetrics.spaceSm,
+                        ),
+                        child: Text('这一天没有符合条件的任务。'),
+                      ),
+                    for (final slot in day.layout.slots)
+                      _dayRow(context, slot.detail, slot),
+                    for (final detail in day.other)
+                      if (!scheduled.contains(detail.mission.id))
+                        _dayRow(context, detail),
+                  ],
+                ),
+              ),
             ],
           ),
         ),

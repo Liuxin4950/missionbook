@@ -216,7 +216,6 @@ class _AssistantScopePageState extends State<AssistantScopePage> {
     return scopeCard('指定会话', [
       AppSearchField(
         fieldKey: const Key('assistant-scope-search'),
-        dense: false,
         hintText: '搜索标题或工作区路径',
         onChanged: (value) => setState(() => _query = value),
       ),

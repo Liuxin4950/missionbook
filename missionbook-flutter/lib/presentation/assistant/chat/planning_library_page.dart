@@ -387,56 +387,10 @@ class _PlanningLibraryWorkspaceState extends State<PlanningLibraryWorkspace> {
     }
   }
 
-  Future<void> _showFileActions(Map<String, Object?> file) async {
-    final choice = await showAdaptiveSheet<String>(
-      context: context,
-      showDragHandle: true,
-      builder: (context) => SafeArea(
-        top: false,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              leading: const Icon(Icons.open_in_new_rounded),
-              title: const Text('打开查看'),
-              onTap: () => Navigator.of(context).pop('open'),
-            ),
-            if (file['originalAvailable'] != false)
-              ListTile(
-                leading: const Icon(Icons.drive_file_rename_outline),
-                title: const Text('重命名'),
-                onTap: () => Navigator.of(context).pop('rename'),
-              ),
-            if (file['originalAvailable'] != false)
-              ListTile(
-                leading: const Icon(Icons.download_outlined),
-                title: const Text('下载 / 另存为'),
-                onTap: () => Navigator.of(context).pop('export'),
-              ),
-            if (widget.onReferenceFile != null)
-              ListTile(
-                leading: const Icon(Icons.attach_file_rounded),
-                title: const Text('引用到对话'),
-                onTap: () => Navigator.of(context).pop('reference'),
-              ),
-            ListTile(
-              leading: Icon(
-                Icons.delete_outline_rounded,
-                color: context.appColors.error,
-              ),
-              title: Text(
-                '删除资料',
-                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                  color: context.appColors.error,
-                ),
-              ),
-              onTap: () => Navigator.of(context).pop('delete'),
-            ),
-          ],
-        ),
-      ),
-    );
-    if (!mounted || choice == null) return;
+  Future<void> _handleFileAction(
+    Map<String, Object?> file,
+    String choice,
+  ) async {
     switch (choice) {
       case 'open':
         await _open(file);
@@ -445,7 +399,11 @@ class _PlanningLibraryWorkspaceState extends State<PlanningLibraryWorkspace> {
       case 'export':
         await _export(file);
       case 'reference':
-        widget.onReferenceFile?.call(file);
+        if (widget.onReferenceFiles != null) {
+          widget.onReferenceFiles!([file]);
+        } else {
+          widget.onReferenceFile?.call(file);
+        }
       case 'delete':
         await _confirmDelete(file);
     }
@@ -503,7 +461,6 @@ class _PlanningLibraryWorkspaceState extends State<PlanningLibraryWorkspace> {
   Widget _buildSearchField() => AppSearchField(
     fieldKey: const Key('library-search-input'),
     controller: _search,
-    dense: false,
     hintText: '搜索文件名或格式',
     onChanged: _onSearchChanged,
     onSubmitted: (value) {
@@ -688,10 +645,42 @@ class _PlanningLibraryWorkspaceState extends State<PlanningLibraryWorkspace> {
                               }
                             },
                     ),
-                  IconButton(
+                  AppMenuButton<String>(
                     tooltip: '更多操作',
-                    icon: const Icon(Icons.more_horiz),
-                    onPressed: _busy ? null : () => _showFileActions(file),
+                    enabled: !_busy,
+                    onSelected: (choice) =>
+                        unawaited(_handleFileAction(file, choice)),
+                    itemBuilder: (_) => [
+                      const AppMenuItem(
+                        value: 'open',
+                        label: '打开查看',
+                        icon: Icons.open_in_new_rounded,
+                      ),
+                      if (file['originalAvailable'] != false)
+                        const AppMenuItem(
+                          value: 'rename',
+                          label: '重命名',
+                          icon: Icons.drive_file_rename_outline,
+                        ),
+                      if (file['originalAvailable'] != false)
+                        const AppMenuItem(
+                          value: 'export',
+                          label: '下载 / 另存为',
+                          icon: Icons.download_outlined,
+                        ),
+                      if (_canReference)
+                        const AppMenuItem(
+                          value: 'reference',
+                          label: '引用到对话',
+                          icon: Icons.attach_file_rounded,
+                        ),
+                      const AppMenuItem(
+                        value: 'delete',
+                        label: '删除资料',
+                        icon: Icons.delete_outline_rounded,
+                        destructive: true,
+                      ),
+                    ],
                   ),
                 ],
               ),
@@ -2786,33 +2775,31 @@ class _CreateNoteDialogState extends State<_CreateNoteDialog> {
   }
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
-    title: const Text('新建文本笔记'),
-    content: SizedBox(
-      width: 440,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          TextField(
-            controller: _nameController,
-            decoration: const InputDecoration(
-              labelText: '文件名（可选，默认 .md）',
-              hintText: '例如：项目要点.md',
-            ),
+  Widget build(BuildContext context) => AppDialog(
+    title: '新建文本笔记',
+    scrollable: true,
+    content: Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        TextField(
+          controller: _nameController,
+          decoration: const InputDecoration(
+            labelText: '文件名（可选，默认 .md）',
+            hintText: '例如：项目要点.md',
           ),
-          const SizedBox(height: AppMetrics.spaceSm),
-          TextField(
-            controller: _contentController,
-            minLines: 4,
-            maxLines: 8,
-            decoration: const InputDecoration(
-              labelText: '正文内容',
-              hintText: '写下要长期保存在资料空间的内容…',
-              alignLabelWithHint: true,
-            ),
+        ),
+        const SizedBox(height: AppMetrics.dialogSectionGap),
+        TextField(
+          controller: _contentController,
+          minLines: 4,
+          maxLines: 8,
+          decoration: const InputDecoration(
+            labelText: '正文内容',
+            hintText: '写下要长期保存在资料空间的内容…',
+            alignLabelWithHint: true,
           ),
-        ],
-      ),
+        ),
+      ],
     ),
     actions: [
       TextButton(

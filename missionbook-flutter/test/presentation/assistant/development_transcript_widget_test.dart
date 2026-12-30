@@ -8,6 +8,7 @@ import 'package:mission_book/core/theme/app_tokens.dart';
 import 'package:mission_book/core/theme/app_theme.dart';
 import 'package:mission_book/presentation/assistant/chat/development_mode_view.dart';
 import 'package:mission_book/presentation/assistant/chat/development_transcript.dart';
+import 'package:mission_book/presentation/widgets/app_sheets.dart';
 
 UserChatItem user(int seq, String text) => UserChatItem(
   seq: seq,
@@ -234,7 +235,7 @@ void main() {
     await tester.tap(select);
     await tester.pumpAndSettle();
     final selected = find.descendant(
-      of: find.byType(AlertDialog),
+      of: find.byType(AppDialog),
       matching: find.byType(SelectableText),
     );
     expect(tester.widget<SelectableText>(selected).data, reply);

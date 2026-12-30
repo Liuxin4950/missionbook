@@ -585,58 +585,74 @@ class _AssistantSettingsPageState extends State<_GeneralSettings>
       builder: (sheetContext) => SafeArea(
         top: false,
         child: SingleChildScrollView(
-          padding: const EdgeInsets.all(AppMetrics.spaceXl),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Wrap(
-                alignment: WrapAlignment.spaceBetween,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                spacing: AppMetrics.spaceSm,
-                runSpacing: AppMetrics.spaceXs,
-                children: [
-                  Text('生效提示词预览', style: textTheme.titleLarge),
-                  TextButton.icon(
-                    onPressed: () async {
-                      try {
-                        await Clipboard.setData(ClipboardData(text: rolePrompt));
-                        if (!mounted) return;
-                        showAppNotice(context, '已复制');
-                      } on PlatformException {
-                        if (!mounted) return;
-                        showAppNotice(context, '复制失败，请重试');
-                      }
-                    },
-                    icon: const Icon(
-                      Icons.copy_outlined,
-                      size: AppMetrics.iconSm,
-                    ),
-                    label: const Text('复制'),
+              AppDialogHeader(
+                title: const Text('生效提示词预览'),
+                trailing: TextButton.icon(
+                  onPressed: () async {
+                    try {
+                      await Clipboard.setData(ClipboardData(text: rolePrompt));
+                      if (!mounted) return;
+                      showAppNotice(context, '已复制');
+                    } on PlatformException {
+                      if (!mounted) return;
+                      showAppNotice(context, '复制失败，请重试');
+                    }
+                  },
+                  icon: const Icon(
+                    Icons.copy_outlined,
+                    size: AppMetrics.iconSm,
                   ),
-                ],
-              ),
-              const SizedBox(height: AppMetrics.spaceXs),
-              Text(
-                '以下内容会注入对话、悬浮入口、总结、执行监督与主动提醒（工具权限始终由宿主决定）。',
-                style: textTheme.bodySmall?.copyWith(
-                  color: colors.textSecondary,
+                  label: const Text('复制'),
                 ),
+                bottomGap:
+                    AppMetrics.spaceSm,
               ),
-              const SizedBox(height: AppMetrics.spaceLg),
-              Container(
-                padding: const EdgeInsets.all(AppMetrics.spaceMd),
-                decoration: BoxDecoration(
-                  color: colors.surfaceMuted,
-                  borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
-                  border: Border.all(color: colors.hairline),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  AppMetrics.dialogHorizontalPadding,
+                  0,
+                  AppMetrics.dialogHorizontalPadding,
+                  AppMetrics.dialogBottomPadding -
+                      AppMetrics.dialogButtonPaddedInset,
                 ),
-                child: SelectableText(rolePrompt, style: textTheme.bodyMedium),
-              ),
-              const SizedBox(height: AppMetrics.spaceLg),
-              OutlinedButton(
-                onPressed: () => Navigator.pop(sheetContext),
-                child: const Text('关闭'),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      '以下内容会注入对话、悬浮入口、总结、执行监督与主动提醒（工具权限始终由宿主决定）。',
+                      style: textTheme.bodySmall?.copyWith(
+                        color: colors.textSecondary,
+                      ),
+                    ),
+                    const SizedBox(height: AppMetrics.dialogSectionGap),
+                    Container(
+                      padding: const EdgeInsets.all(AppMetrics.spaceMd),
+                      decoration: BoxDecoration(
+                        color: colors.surfaceMuted,
+                        borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
+                        border: Border.all(color: colors.hairline),
+                      ),
+                      child: SelectableText(
+                        rolePrompt,
+                        style: textTheme.bodyMedium,
+                      ),
+                    ),
+                    const SizedBox(
+                      height:
+                          AppMetrics.dialogActionsGap -
+                          AppMetrics.dialogButtonPaddedInset,
+                    ),
+                    OutlinedButton(
+                      onPressed: () => Navigator.pop(sheetContext),
+                      child: const Text('关闭'),
+                    ),
+                  ],
+                ),
               ),
             ],
           ),
@@ -980,44 +996,42 @@ class _AssistantSettingsPageState extends State<_GeneralSettings>
       final current = _controller.persona;
       final picked = await showAppDialog<AssistantPersona>(
         context: context,
-        builder: (context) => AlertDialog(
-          title: Text('角色版本历史（${history.length}）'),
-          content: SizedBox(
-            width: 560,
-            child: history.isEmpty
-                ? const Text('尚无历史版本')
-                : ListView(
-                    shrinkWrap: true,
-                    children: [
-                      for (final revision in history)
-                        AppExpansionTile(
-                          insetHeader: false,
-                          title: Text(
-                            '${revision.persona.name} · '
-                            '${switch (revision.source) {
-                              'assistant' => '助手修改',
-                              'rollback' => '回滚前备份',
-                              _ => '手动保存',
-                            }} · '
-                            '${MaterialLocalizations.of(context).formatShortDate(revision.archivedAt)} '
-                            '${TimeOfDay.fromDateTime(revision.archivedAt).format(context)}',
-                          ),
-                          children: [
-                            ..._personaChanges(
-                              context,
-                              revision.persona,
-                              current,
-                            ),
-                            TextButton(
-                              onPressed: () =>
-                                  Navigator.pop(context, revision.persona),
-                              child: const Text('恢复此版本'),
-                            ),
-                          ],
+        builder: (context) => AppDialog(
+          title: '角色版本历史（${history.length}）',
+          maxWidth: 560,
+          content: history.isEmpty
+              ? const Text('尚无历史版本')
+              : ListView(
+                  shrinkWrap: true,
+                  children: [
+                    for (final revision in history)
+                      AppExpansionTile(
+                        insetHeader: false,
+                        title: Text(
+                          '${revision.persona.name} · '
+                          '${switch (revision.source) {
+                            'assistant' => '助手修改',
+                            'rollback' => '回滚前备份',
+                            _ => '手动保存',
+                          }} · '
+                          '${MaterialLocalizations.of(context).formatShortDate(revision.archivedAt)} '
+                          '${TimeOfDay.fromDateTime(revision.archivedAt).format(context)}',
                         ),
-                    ],
-                  ),
-          ),
+                        children: [
+                          ..._personaChanges(
+                            context,
+                            revision.persona,
+                            current,
+                          ),
+                          TextButton(
+                            onPressed: () =>
+                                Navigator.pop(context, revision.persona),
+                            child: const Text('恢复此版本'),
+                          ),
+                        ],
+                      ),
+                  ],
+                ),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context),

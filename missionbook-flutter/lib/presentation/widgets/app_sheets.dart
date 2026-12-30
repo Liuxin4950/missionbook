@@ -72,6 +72,224 @@ Future<T?> showAppBottomSheet<T>({
   sheetAnimationStyle: AppMotion.overlayStyle(context),
 );
 
+/// 统一对话框标题栏：补偿关闭按钮 48dp 隐形热区留白，保持与正文边缘和标题垂直居中对齐。
+class AppDialogHeader extends StatelessWidget {
+  const AppDialogHeader({
+    super.key,
+    required this.title,
+    this.trailing,
+    this.onClose,
+    this.closeTooltip = '关闭',
+    this.bottomGap = AppMetrics.dialogTitleGap,
+  });
+
+  final Widget title;
+  final Widget? trailing;
+  final VoidCallback? onClose;
+  final String closeTooltip;
+  final double bottomGap;
+
+  @override
+  Widget build(BuildContext context) {
+    final titleStyle =
+        Theme.of(context).dialogTheme.titleTextStyle ??
+        Theme.of(context).textTheme.titleLarge;
+    final titleWidget = Semantics(
+      namesRoute: true,
+      header: true,
+      child: DefaultTextStyle.merge(style: titleStyle, child: title),
+    );
+    if (onClose != null) {
+      const inset = AppMetrics.dialogHeaderButtonInset;
+      return Padding(
+        padding: EdgeInsets.fromLTRB(
+          AppMetrics.dialogHorizontalPadding,
+          (AppMetrics.dialogTopPadding - inset).clamp(0.0, double.infinity),
+          (AppMetrics.dialogHorizontalPadding - inset).clamp(
+            0.0,
+            double.infinity,
+          ),
+          (bottomGap - inset).clamp(0.0, double.infinity),
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: inset),
+                child: titleWidget,
+              ),
+            ),
+            if (trailing != null) ...[
+              const SizedBox(width: AppMetrics.spaceSm),
+              trailing!,
+            ],
+            const SizedBox(width: AppMetrics.spaceXs),
+            IconButton(
+              tooltip: closeTooltip,
+              onPressed: onClose,
+              icon: const Icon(Icons.close_rounded, size: AppMetrics.iconMd),
+            ),
+          ],
+        ),
+      );
+    }
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        AppMetrics.dialogHorizontalPadding,
+        AppMetrics.dialogTopPadding,
+        AppMetrics.dialogHorizontalPadding,
+        bottomGap,
+      ),
+      child: trailing == null
+          ? titleWidget
+          : SizedBox(
+              width: double.infinity,
+              child: Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: AppMetrics.spaceSm,
+                runSpacing: AppMetrics.spaceXs,
+                children: [titleWidget, trailing!],
+              ),
+            ),
+    );
+  }
+}
+
+/// 统一对话框底部操作区：补偿常规 padded 按钮的 6dp 上下隐形留白。
+class AppDialogActions extends StatelessWidget {
+  const AppDialogActions({
+    super.key,
+    required this.actions,
+    this.padding,
+    this.paddedButtons = true,
+  });
+
+  final List<Widget> actions;
+  final EdgeInsetsGeometry? padding;
+  final bool paddedButtons;
+
+  @override
+  Widget build(BuildContext context) {
+    final halo = paddedButtons ? AppMetrics.dialogButtonPaddedInset : 0.0;
+    return Padding(
+      padding:
+          padding ??
+          EdgeInsets.fromLTRB(
+            AppMetrics.dialogHorizontalPadding,
+            AppMetrics.dialogActionsGap - halo,
+            AppMetrics.dialogHorizontalPadding,
+            AppMetrics.dialogBottomPadding - halo,
+          ),
+      child: OverflowBar(
+        alignment: MainAxisAlignment.end,
+        spacing: AppMetrics.spaceSm,
+        overflowAlignment: OverflowBarAlignment.end,
+        overflowSpacing: AppMetrics.spaceXs,
+        children: actions,
+      ),
+    );
+  }
+}
+
+/// 统一对话框容器：取代默认留白叠加、与 actionsPadding 错位的 AlertDialog。
+class AppDialog extends StatelessWidget {
+  const AppDialog({
+    super.key,
+    this.title,
+    this.titleWidget,
+    this.headerTrailing,
+    this.onClose,
+    this.closeTooltip = '关闭',
+    this.content,
+    this.actions,
+    this.scrollable = false,
+    this.contentPadding,
+    this.maxWidth,
+    this.maxHeight,
+    this.backgroundColor,
+    this.insetPadding,
+  }) : assert(title == null || titleWidget == null);
+
+  final String? title;
+  final Widget? titleWidget;
+  final Widget? headerTrailing;
+  final VoidCallback? onClose;
+  final String closeTooltip;
+  final Widget? content;
+  final List<Widget>? actions;
+  final bool scrollable;
+  final EdgeInsetsGeometry? contentPadding;
+  final double? maxWidth;
+  final double? maxHeight;
+  final Color? backgroundColor;
+  final EdgeInsets? insetPadding;
+
+  @override
+  Widget build(BuildContext context) {
+    final hasHeader = title != null || titleWidget != null;
+    final hasActions = actions != null && actions!.isNotEmpty;
+    final contentStyle =
+        Theme.of(context).dialogTheme.contentTextStyle ??
+        Theme.of(context).textTheme.bodyMedium;
+    final effectiveContentPadding =
+        contentPadding ??
+        EdgeInsets.fromLTRB(
+          AppMetrics.dialogHorizontalPadding,
+          hasHeader ? 0 : AppMetrics.dialogTopPadding,
+          AppMetrics.dialogHorizontalPadding,
+          hasActions ? 0 : AppMetrics.dialogBottomPadding,
+        );
+
+    return Dialog(
+      backgroundColor: backgroundColor,
+      clipBehavior: Clip.antiAlias,
+      insetPadding: insetPadding,
+      constraints: BoxConstraints(
+        minWidth: 280,
+        maxWidth: maxWidth ?? AppMetrics.dialogMaxWidth,
+        maxHeight: maxHeight ?? double.infinity,
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (hasHeader)
+            AppDialogHeader(
+              title: titleWidget ?? Text(title!),
+              trailing: headerTrailing,
+              onClose: onClose,
+              closeTooltip: closeTooltip,
+              bottomGap: content == null
+                  ? (hasActions ? 0 : AppMetrics.dialogBottomPadding)
+                  : AppMetrics.dialogTitleGap,
+            ),
+          if (content != null)
+            Flexible(
+              child: scrollable
+                  ? SingleChildScrollView(
+                      padding: effectiveContentPadding,
+                      child: DefaultTextStyle.merge(
+                        style: contentStyle,
+                        child: content!,
+                      ),
+                    )
+                  : Padding(
+                      padding: effectiveContentPadding,
+                      child: DefaultTextStyle.merge(
+                        style: contentStyle,
+                        child: content!,
+                      ),
+                    ),
+            ),
+          if (hasActions) AppDialogActions(actions: actions!),
+        ],
+      ),
+    );
+  }
+}
+
 /// 统一单输入弹窗：共享对话框样式、校验与回车提交。
 Future<String?> showAppTextInputDialog({
   required BuildContext context,
@@ -175,38 +393,37 @@ class _AppTextInputDialogState extends State<_AppTextInputDialog> {
   }
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
-    title: Text(widget.title),
-    content: SingleChildScrollView(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (widget.message case final message?) ...[
-            Text(message, style: AppTypography.proseStyle(context)),
-            const SizedBox(height: AppMetrics.spaceMd),
-          ],
-          AppTextField(
-            fieldKey: widget.fieldKey,
-            label: widget.label,
-            hint: widget.hint,
-            controller: _controller,
-            autofocus: true,
-            minLines: widget.minLines,
-            maxLines: widget.maxLines,
-            maxLength: widget.maxLength,
-            keyboardType: widget.keyboardType,
-            errorText: _error,
-            textInputAction: widget.maxLines == 1
-                ? TextInputAction.done
-                : TextInputAction.newline,
-            onChanged: (_) {
-              if (_error != null) setState(() => _error = null);
-            },
-            onSubmitted: widget.maxLines == 1 ? (_) => _submit() : null,
-          ),
+  Widget build(BuildContext context) => AppDialog(
+    title: widget.title,
+    scrollable: true,
+    content: Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (widget.message case final message?) ...[
+          Text(message, style: AppTypography.proseStyle(context)),
+          const SizedBox(height: AppMetrics.dialogSectionGap),
         ],
-      ),
+        AppTextField(
+          fieldKey: widget.fieldKey,
+          label: widget.label,
+          hint: widget.hint,
+          controller: _controller,
+          autofocus: true,
+          minLines: widget.minLines,
+          maxLines: widget.maxLines,
+          maxLength: widget.maxLength,
+          keyboardType: widget.keyboardType,
+          errorText: _error,
+          textInputAction: widget.maxLines == 1
+              ? TextInputAction.done
+              : TextInputAction.newline,
+          onChanged: (_) {
+            if (_error != null) setState(() => _error = null);
+          },
+          onSubmitted: widget.maxLines == 1 ? (_) => _submit() : null,
+        ),
+      ],
     ),
     actions: [
       TextButton(
@@ -234,6 +451,7 @@ Future<T?> showAdaptiveSheet<T>({
   bool isDismissible = true,
   bool enableDrag = true,
   BoxConstraints? constraints,
+  double? dialogMaxWidth,
   Color? backgroundColor,
 }) {
   // 操作与设置面板按平台，编辑表单继续按可用宽度选择并保留退出保护。
@@ -254,7 +472,7 @@ Future<T?> showAdaptiveSheet<T>({
       backgroundColor: backgroundColor,
     );
   }
-  // 宽屏：居中对话框。高度封顶九成屏高、宽度封顶 detailPaneMaxWidth；
+  // 宽屏：居中对话框。高度封顶九成屏高、宽度默认 dialogMaxWidth；
   // 内容自带的高度/滚动约束（FractionallySizedBox、ListView 等）照常生效。
   return showAppDialog<T>(
     context: context,
@@ -262,14 +480,12 @@ Future<T?> showAdaptiveSheet<T>({
     builder: (dialogContext) => Dialog(
       backgroundColor: backgroundColor ?? context.appColors.background,
       clipBehavior: Clip.antiAlias,
-      insetPadding: const EdgeInsets.all(AppMetrics.spaceXxl),
-      child: ConstrainedBox(
-        constraints: BoxConstraints(
-          maxWidth: AppLayout.detailPaneMaxWidth,
-          maxHeight: MediaQuery.sizeOf(dialogContext).height * .9,
-        ),
-        child: builder(dialogContext),
+      insetPadding: const EdgeInsets.all(AppMetrics.dialogHorizontalPadding),
+      constraints: BoxConstraints(
+        maxWidth: dialogMaxWidth ?? AppMetrics.dialogMaxWidth,
+        maxHeight: MediaQuery.sizeOf(dialogContext).height * .9,
       ),
+      child: builder(dialogContext),
     ),
   );
 }
@@ -285,18 +501,35 @@ Future<void> showAppInfoSheet(
   builder: (context) => SafeArea(
     top: false,
     child: SingleChildScrollView(
-      padding: const EdgeInsets.all(AppMetrics.spaceXxl),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(title, style: Theme.of(context).textTheme.titleLarge),
-          const SizedBox(height: AppMetrics.spaceMd),
-          Text(message, style: AppTypography.proseStyle(context)),
-          const SizedBox(height: AppMetrics.spaceLg),
-          OutlinedButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('知道了'),
+          AppDialogHeader(title: Text(title)),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              AppMetrics.dialogHorizontalPadding,
+              0,
+              AppMetrics.dialogHorizontalPadding,
+              AppMetrics.dialogBottomPadding -
+                  AppMetrics.dialogButtonPaddedInset,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(message, style: AppTypography.proseStyle(context)),
+                const SizedBox(
+                  height:
+                      AppMetrics.dialogActionsGap -
+                      AppMetrics.dialogButtonPaddedInset,
+                ),
+                OutlinedButton(
+                  onPressed: () => Navigator.pop(context),
+                  child: const Text('知道了'),
+                ),
+              ],
+            ),
           ),
         ],
       ),
@@ -362,15 +595,22 @@ class AppConfirmDialog extends StatelessWidget {
       backgroundColor: colors.surfaceContainerLow,
       surfaceTintColor: Colors.transparent,
       elevation: 0,
-      insetPadding: const EdgeInsets.all(AppMetrics.spaceXl),
-      constraints: const BoxConstraints(maxWidth: 360),
+      insetPadding: const EdgeInsets.all(AppMetrics.dialogHorizontalPadding),
+      constraints: const BoxConstraints(
+        maxWidth: AppMetrics.dialogCompactMaxWidth,
+      ),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(AppMetrics.radiusXl),
         side: BorderSide(color: colors.outlineVariant),
       ),
       // 高度由内容决定；横屏或大字体时整个内容可以滚动。
       child: SingleChildScrollView(
-        padding: const EdgeInsets.all(AppMetrics.spaceXl),
+        padding: const EdgeInsets.fromLTRB(
+          AppMetrics.dialogHorizontalPadding,
+          AppMetrics.dialogTopPadding,
+          AppMetrics.dialogHorizontalPadding,
+          AppMetrics.dialogBottomPadding,
+        ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -379,14 +619,14 @@ class AppConfirmDialog extends StatelessWidget {
               namesRoute: true,
               child: Text(title, style: theme.textTheme.titleLarge),
             ),
-            const SizedBox(height: AppMetrics.spaceMd),
+            const SizedBox(height: AppMetrics.dialogTitleGap),
             Text(
               message,
               style: theme.textTheme.bodyMedium?.copyWith(
                 color: colors.onSurfaceVariant,
               ),
             ),
-            const SizedBox(height: AppMetrics.spaceXxl),
+            const SizedBox(height: AppMetrics.dialogActionsGap),
             LayoutBuilder(
               builder: (context, constraints) {
                 // 窄屏或放大字号时改成纵排，给按钮文字留出完整空间。

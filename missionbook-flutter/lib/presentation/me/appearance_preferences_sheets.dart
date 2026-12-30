@@ -9,6 +9,7 @@ import '../motion/app_motion_widgets.dart';
 import '../widgets/adaptive_columns.dart';
 import '../widgets/app_expansion.dart';
 import '../widgets/app_inputs.dart';
+import '../widgets/app_sheets.dart';
 
 /// 动效强度、曲线和页面风格共用的预览、选择与错误反馈布局。
 class MotionSettingsPanel extends StatelessWidget {
@@ -34,31 +35,24 @@ class MotionSettingsPanel extends StatelessWidget {
   @override
   Widget build(BuildContext context) => SafeArea(
     child: SingleChildScrollView(
-      padding: const EdgeInsets.symmetric(vertical: AppMetrics.spaceSm),
+      padding: const EdgeInsets.only(bottom: AppMetrics.dialogBottomPadding),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: AppMetrics.spaceLg),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    title,
-                    style: Theme.of(context).textTheme.titleMedium,
-                  ),
-                ),
-                TextButton.icon(
-                  key: replayKey,
-                  onPressed: onReplay,
-                  icon: const Icon(Icons.replay, size: AppMetrics.iconSm),
-                  label: const Text('重播'),
-                ),
-              ],
+          AppDialogHeader(
+            title: Text(title, style: Theme.of(context).textTheme.titleMedium),
+            trailing: TextButton.icon(
+              key: replayKey,
+              onPressed: onReplay,
+              icon: const Icon(Icons.replay, size: AppMetrics.iconSm),
+              label: const Text('重播'),
             ),
+            bottomGap: AppMetrics.spaceSm,
           ),
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: AppMetrics.spaceLg),
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppMetrics.dialogHorizontalPadding,
+            ),
             child: Material(
               color: Theme.of(context).colorScheme.surfaceContainerLow,
               borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
@@ -73,7 +67,9 @@ class MotionSettingsPanel extends StatelessWidget {
             ),
           const SizedBox(height: AppMetrics.spaceSm),
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: AppMetrics.spaceLg),
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppMetrics.dialogHorizontalPadding,
+            ),
             child: AdaptiveColumns(
               minColumnWidth: 156,
               maxColumns: maxOptionColumns,
@@ -83,7 +79,12 @@ class MotionSettingsPanel extends StatelessWidget {
           ),
           if (error != null)
             Padding(
-              padding: const EdgeInsets.all(AppMetrics.spaceMd),
+              padding: const EdgeInsets.fromLTRB(
+                AppMetrics.dialogHorizontalPadding,
+                AppMetrics.spaceMd,
+                AppMetrics.dialogHorizontalPadding,
+                0,
+              ),
               child: Text(
                 error!,
                 style: Theme.of(context).textTheme.bodySmall?.copyWith(
@@ -171,39 +172,46 @@ class _AppearanceChoices extends StatelessWidget {
   @override
   Widget build(BuildContext context) => SafeArea(
     child: SingleChildScrollView(
-      padding: const EdgeInsets.symmetric(
-        horizontal: AppMetrics.spaceLg,
-        vertical: AppMetrics.spaceMd,
-      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
         children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  title,
-                  style: Theme.of(context).textTheme.titleMedium,
-                ),
-              ),
-              if (value case final status?)
-                Text(status, style: Theme.of(context).textTheme.bodyMedium),
-            ],
+          AppDialogHeader(
+            title: Text(title),
+            trailing: value == null
+                ? null
+                : Text(value!, style: Theme.of(context).textTheme.bodyMedium),
           ),
-          const SizedBox(height: AppMetrics.spaceSm),
-          for (final option in options)
-            Padding(
-              padding: const EdgeInsets.only(bottom: AppMetrics.spaceXs),
-              child: option,
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              AppMetrics.dialogHorizontalPadding,
+              0,
+              AppMetrics.dialogHorizontalPadding,
+              AppMetrics.dialogBottomPadding,
             ),
-          if (error case final message?)
-            Text(
-              message,
-              style: Theme.of(
-                context,
-              ).textTheme.bodyMedium?.copyWith(color: context.appColors.error),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (var i = 0; i < options.length; i++)
+                  Padding(
+                    padding: EdgeInsets.only(
+                      bottom: i == options.length - 1 ? 0 : AppMetrics.spaceXs,
+                    ),
+                    child: options[i],
+                  ),
+                if (error case final message?) ...[
+                  const SizedBox(height: AppMetrics.spaceSm),
+                  Text(
+                    message,
+                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                      color: context.appColors.error,
+                    ),
+                  ),
+                ],
+              ],
             ),
+          ),
         ],
       ),
     ),

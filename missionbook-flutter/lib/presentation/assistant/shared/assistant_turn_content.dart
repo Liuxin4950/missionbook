@@ -13,7 +13,7 @@ import '../../../core/theme/colors.dart';
 import '../../../domain/entities/interaction_entities.dart';
 import '../../../domain/rules/interaction_rules.dart';
 import '../../widgets/app_chrome.dart';
-import '../../widgets/app_sheets.dart';
+import '../../widgets/app_menu.dart';
 import '../chat/planning_html_preview_page.dart';
 import '../operations/assistant_operation_card.dart';
 import 'assistant_interaction_card.dart';
@@ -524,45 +524,33 @@ class _LibraryDeliveryCardState extends State<_LibraryDeliveryCard> {
     final file = widget.file;
     final ext = file['extension'] as String?;
     final isHtml = isHtmlLibraryFile(ext, name);
-    final choice = await showAdaptiveSheet<String>(
-      context: context,
-      showDragHandle: true,
-      builder: (context) => SafeArea(
-        top: false,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (isHtml && widget.controller.library != null)
-              ListTile(
-                key: Key('library-delivery-action-preview-$fileId'),
-                leading: const Icon(Icons.web_outlined),
-                title: const Text('预览网页'),
-                onTap: () => Navigator.of(context).pop('preview'),
-              ),
-            if (widget.onExport != null)
-              ListTile(
-                key: Key('library-delivery-action-export-$fileId'),
-                leading: const Icon(Icons.download_outlined),
-                title: const Text('下载 / 另存为'),
-                onTap: () => Navigator.of(context).pop('export'),
-              ),
-            if (widget.onOpen != null)
-              ListTile(
-                key: Key('library-delivery-action-open-$fileId'),
-                leading: const Icon(Icons.open_in_new_rounded),
-                title: const Text('打开查看'),
-                onTap: () => Navigator.of(context).pop('open'),
-              ),
-            if (widget.controller.library != null && file['kind'] == 'text')
-              ListTile(
-                leading: const Icon(Icons.copy_rounded),
-                title: const Text('复制文件全文'),
-                onTap: () => Navigator.of(context).pop('copy'),
-              ),
-          ],
+    final actions = <AppMenuAction<String>>[
+      if (isHtml && widget.controller.library != null)
+        AppMenuAction(
+          'preview',
+          '预览网页',
+          Icons.web_outlined,
+          key: Key('library-delivery-action-preview-$fileId'),
         ),
-      ),
-    );
+      if (widget.onExport != null)
+        AppMenuAction(
+          'export',
+          '下载 / 另存为',
+          Icons.download_outlined,
+          key: Key('library-delivery-action-export-$fileId'),
+        ),
+      if (widget.onOpen != null)
+        AppMenuAction(
+          'open',
+          '打开查看',
+          Icons.open_in_new_rounded,
+          key: Key('library-delivery-action-open-$fileId'),
+        ),
+      if (widget.controller.library != null && file['kind'] == 'text')
+        const AppMenuAction('copy', '复制文件全文', Icons.copy_rounded),
+    ];
+    if (actions.isEmpty) return;
+    final choice = await showAppActions<String>(context, actions);
     if (!context.mounted || choice == null) return;
     switch (choice) {
       case 'preview':

@@ -240,7 +240,6 @@ class _OwnershipPickerState extends State<_OwnershipPicker> {
                   child: AppSearchField(
                     fieldKey: const Key('ownership-search'),
                     controller: _search,
-                    dense: false,
                     hintText: '搜索目标或节点',
                     onChanged: (_) => setState(() {}),
                     onSubmitted: (_) => FocusScope.of(context).unfocus(),

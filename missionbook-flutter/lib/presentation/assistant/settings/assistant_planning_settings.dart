@@ -412,72 +412,68 @@ class _PlanningAuthorizationDialogState
   }
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
-    title: const AppHelpLabel(label: '排期授权', message: _authorizationHelp),
-    content: SizedBox(
-      width: 420,
-      child: FutureBuilder<void>(
-        future: _goalsLoad,
-        builder: (context, _) => SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              AppDropdownFormField<String?>(
-                key: const Key('planning-authorization-scope'),
-                initialValue: _goalId,
-                decoration: const InputDecoration(labelText: '任务范围'),
-                items: [
-                  const DropdownMenuItem<String?>(
-                    value: null,
-                    child: Text('所有目标与独立任务'),
-                  ),
-                  for (final goal in _availableGoals)
-                    DropdownMenuItem<String?>(
-                      value: goal.id,
-                      child: Text(goal.title, overflow: TextOverflow.ellipsis),
-                    ),
-                ],
-                onChanged: (value) => setState(() => _goalId = value),
+  Widget build(BuildContext context) => AppDialog(
+    titleWidget: const AppHelpLabel(label: '排期授权', message: _authorizationHelp),
+    scrollable: true,
+    content: FutureBuilder<void>(
+      future: _goalsLoad,
+      builder: (context, _) => Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          AppDropdownFormField<String?>(
+            key: const Key('planning-authorization-scope'),
+            initialValue: _goalId,
+            decoration: const InputDecoration(labelText: '任务范围'),
+            items: [
+              const DropdownMenuItem<String?>(
+                value: null,
+                child: Text('所有目标与独立任务'),
               ),
-              const SizedBox(height: AppMetrics.spaceSm),
-              TextField(
-                key: const Key('planning-authorization-load'),
-                controller: _loadLimit,
-                keyboardType: TextInputType.number,
-                decoration: const InputDecoration(labelText: '每日排期上限（分钟）'),
-              ),
-              const SizedBox(height: AppMetrics.spaceSm),
-              TextField(
-                key: const Key('planning-authorization-windows'),
-                controller: _forbiddenWindows,
-                decoration: const InputDecoration(
-                  labelText: '禁止排期时段',
-                  hintText: '例如 12:00-13:00, 22:00-07:00',
-                ),
-              ),
-              const SizedBox(height: AppMetrics.spaceSm),
-              OutlinedButton.icon(
-                key: const Key('planning-authorization-expiry'),
-                onPressed: _pickExpiry,
-                icon: const Icon(Icons.event_outlined),
-                label: Text(
-                  '到期日 ${_expiryDate.year}-${_expiryDate.month.toString().padLeft(2, '0')}-${_expiryDate.day.toString().padLeft(2, '0')}',
-                ),
-              ),
-              if (_error != null)
-                Padding(
-                  padding: const EdgeInsets.only(top: AppMetrics.spaceSm),
-                  child: Text(
-                    _error!,
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: context.appColors.error,
-                    ),
-                  ),
+              for (final goal in _availableGoals)
+                DropdownMenuItem<String?>(
+                  value: goal.id,
+                  child: Text(goal.title, overflow: TextOverflow.ellipsis),
                 ),
             ],
+            onChanged: (value) => setState(() => _goalId = value),
           ),
-        ),
+          const SizedBox(height: AppMetrics.dialogSectionGap),
+          TextField(
+            key: const Key('planning-authorization-load'),
+            controller: _loadLimit,
+            keyboardType: TextInputType.number,
+            decoration: const InputDecoration(labelText: '每日排期上限（分钟）'),
+          ),
+          const SizedBox(height: AppMetrics.dialogSectionGap),
+          TextField(
+            key: const Key('planning-authorization-windows'),
+            controller: _forbiddenWindows,
+            decoration: const InputDecoration(
+              labelText: '禁止排期时段',
+              hintText: '例如 12:00-13:00, 22:00-07:00',
+            ),
+          ),
+          const SizedBox(height: AppMetrics.dialogSectionGap),
+          OutlinedButton.icon(
+            key: const Key('planning-authorization-expiry'),
+            onPressed: _pickExpiry,
+            icon: const Icon(Icons.event_outlined),
+            label: Text(
+              '到期日 ${_expiryDate.year}-${_expiryDate.month.toString().padLeft(2, '0')}-${_expiryDate.day.toString().padLeft(2, '0')}',
+            ),
+          ),
+          if (_error != null)
+            Padding(
+              padding: const EdgeInsets.only(top: AppMetrics.spaceSm),
+              child: Text(
+                _error!,
+                style: Theme.of(
+                  context,
+                ).textTheme.bodySmall?.copyWith(color: context.appColors.error),
+              ),
+            ),
+        ],
       ),
     ),
     actions: [

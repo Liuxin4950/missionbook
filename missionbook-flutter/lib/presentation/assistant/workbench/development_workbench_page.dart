@@ -1270,39 +1270,35 @@ class _SkillNameDialogState extends State<_SkillNameDialog> {
   }
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
-    title: const Text('新建项目技能'),
+  Widget build(BuildContext context) => AppDialog(
+    title: '新建项目技能',
     scrollable: true,
-    insetPadding: const EdgeInsets.all(AppMetrics.spaceLg),
-    content: SizedBox(
-      width: 420,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          TextField(
-            key: const Key('workbench-create-skill-name'),
-            controller: _controller,
-            autofocus: true,
-            onSubmitted: (_) => _submit(),
-            onChanged: (_) {
-              if (_error != null) setState(() => _error = null);
-            },
-            decoration: InputDecoration(
-              labelText: '技能名称',
-              helperText: '将生成 .dsh/skills/<名称>/SKILL.md 的创建提示',
-              errorText: _error,
-            ),
+    content: Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        TextField(
+          key: const Key('workbench-create-skill-name'),
+          controller: _controller,
+          autofocus: true,
+          onSubmitted: (_) => _submit(),
+          onChanged: (_) {
+            if (_error != null) setState(() => _error = null);
+          },
+          decoration: InputDecoration(
+            labelText: '技能名称',
+            helperText: '将生成 .dsh/skills/<名称>/SKILL.md 的创建提示',
+            errorText: _error,
           ),
-          const SizedBox(height: AppMetrics.spaceSm),
-          Text(
-            'App 只把结构化提示填入输入框，由 Agent 在现有工具审批下创建文件。',
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-              color: context.appColors.textSecondary,
-            ),
+        ),
+        const SizedBox(height: AppMetrics.spaceSm),
+        Text(
+          'App 只把结构化提示填入输入框，由 Agent 在现有工具审批下创建文件。',
+          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+            color: context.appColors.textSecondary,
           ),
-        ],
-      ),
+        ),
+      ],
     ),
     actions: [
       TextButton(

@@ -39,27 +39,10 @@ class _RecordDetailState extends State<RecordDetail> {
       return;
     }
     if (!mounted) return;
-    final input = TextEditingController(text: draft.content ?? '');
-    final route = DialogRoute<String>(
+    final result = await showAppDialog<String>(
       context: context,
-      builder: (c) => AlertDialog(
-        title: const Text('修改记录文字'),
-        content: TextField(controller: input, minLines: 3, maxLines: 10),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(c),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(c, input.text),
-            child: const Text('保存'),
-          ),
-        ],
-      ),
+      builder: (_) => _EditRecordDialog(initialText: draft.content ?? ''),
     );
-    final result = await Navigator.of(context).push<String>(route);
-    await route.completed;
-    input.dispose();
     if (result == null || !mounted) return;
     try {
       await service.updateContent(widget.id, draft.content, result);
@@ -273,3 +256,38 @@ class _RecordDetailState extends State<RecordDetail> {
 }
 
 /// 小型入口复用于今天、历史、目标与节点；点击后进入同一列表。
+
+class _EditRecordDialog extends StatefulWidget {
+  const _EditRecordDialog({required this.initialText});
+  final String initialText;
+
+  @override
+  State<_EditRecordDialog> createState() => _EditRecordDialogState();
+}
+
+class _EditRecordDialogState extends State<_EditRecordDialog> {
+  late final _input = TextEditingController(text: widget.initialText);
+
+  @override
+  void dispose() {
+    _input.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AppDialog(
+    title: '修改记录文字',
+    scrollable: true,
+    content: TextField(controller: _input, minLines: 3, maxLines: 10),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('取消'),
+      ),
+      FilledButton(
+        onPressed: () => Navigator.pop(context, _input.text),
+        child: const Text('保存'),
+      ),
+    ],
+  );
+}

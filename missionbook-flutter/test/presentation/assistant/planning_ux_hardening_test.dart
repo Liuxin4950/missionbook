@@ -6,6 +6,8 @@ import 'package:mission_book/application/assistant/planning_library.dart';
 import 'package:mission_book/core/theme/app_theme.dart';
 import 'package:mission_book/presentation/assistant/chat/planning_library_page.dart';
 import 'package:mission_book/presentation/assistant/operations/assistant_outline_editor.dart';
+import 'package:mission_book/presentation/widgets/app_inputs.dart';
+import 'package:mission_book/presentation/widgets/app_menu.dart';
 
 class _UxFakeLibrary implements PlanningLibrary {
   final files = <Map<String, Object?>>[
@@ -99,6 +101,13 @@ void main() {
 
     expect(find.byKey(const Key('library-storage-summary')), findsOneWidget);
     expect(find.textContaining('共 1 份'), findsOneWidget);
+    final search = tester.widget<AppSearchField>(
+      find.ancestor(
+        of: find.byKey(const Key('library-search-input')),
+        matching: find.byType(AppSearchField),
+      ),
+    );
+    expect(search.dense, isTrue);
 
     await tester.tap(find.byKey(const Key('library-filter-text')));
     await tester.pumpAndSettle();
@@ -118,8 +127,16 @@ void main() {
     );
     await tester.pumpAndSettle();
 
+    expect(
+      find.ancestor(
+        of: find.byTooltip('更多操作'),
+        matching: find.byType(AppMenuButton<String>),
+      ),
+      findsOneWidget,
+    );
     await tester.tap(find.byTooltip('更多操作'));
     await tester.pumpAndSettle();
+    expect(find.byType(Dialog), findsNothing);
     await tester.tap(find.text('重命名'));
     await tester.pumpAndSettle();
     await tester.enterText(

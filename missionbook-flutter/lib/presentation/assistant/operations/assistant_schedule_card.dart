@@ -35,11 +35,11 @@ class AssistantScheduleCard extends StatelessWidget {
       operation.status == AssistantOperationStatus.waitingConfirmation;
 
   Future<void> _edit(BuildContext context, Map<String, Object?> row) =>
-      showAppBottomSheet<void>(
+      showAdaptiveSheet<void>(
         context: context,
         isScrollControlled: true,
-        useSafeArea: true,
-        constraints: const BoxConstraints(maxWidth: 640),
+        backgroundColor: context.appColors.card,
+        dialogMaxWidth: AppLayout.detailPaneMaxWidth,
         builder: (_) => _PlanItemEditor(
           row: row,
           original: operation.planOriginals[row['itemId']],

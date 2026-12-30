@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../../core/layout/app_layout.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
 import '../../widgets/app_sheets.dart';
@@ -221,19 +222,16 @@ Future<void> showDevelopmentFilePreview(
   BuildContext context, {
   required String title,
   required String content,
-}) => showAppBottomSheet<void>(
+}) => showAdaptiveSheet<void>(
   context: context,
   isScrollControlled: true,
   showDragHandle: true,
-  useSafeArea: true,
-  backgroundColor: Theme.of(context).colorScheme.surface,
-  shape: RoundedRectangleBorder(
-    borderRadius: BorderRadius.vertical(
-      top: Radius.circular(AppMetrics.radiusXxl),
+  backgroundColor: context.appColors.card,
+  dialogMaxWidth: AppLayout.detailPaneMaxWidth,
+  builder: (sheetContext) => ConstrainedBox(
+    constraints: BoxConstraints(
+      maxHeight: MediaQuery.sizeOf(sheetContext).height * 0.85,
     ),
-  ),
-  builder: (sheetContext) => SizedBox(
-    height: MediaQuery.sizeOf(sheetContext).height * 0.85,
     child: DevelopmentFilePreview(title: title, content: content),
   ),
 );

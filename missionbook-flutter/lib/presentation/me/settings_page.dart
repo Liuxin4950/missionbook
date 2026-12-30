@@ -174,12 +174,14 @@ class _SettingsPageState extends State<SettingsPage>
       isScrollControlled: true,
       builder: (sheetContext) => SafeArea(
         child: SingleChildScrollView(
+          padding: const EdgeInsets.only(bottom: AppMetrics.dialogBottomPadding),
           child: Column(
             mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const Padding(
-                padding: EdgeInsets.all(AppMetrics.spaceLg),
-                child: Text('计划任务提醒时间'),
+              const AppDialogHeader(
+                title: Text('计划任务提醒时间'),
+                bottomGap: AppMetrics.spaceSm,
               ),
               for (final value in [-1, 0, 5, 10, 15, 30, 60])
                 ListTile(
@@ -302,7 +304,6 @@ class _SettingsPageState extends State<SettingsPage>
     clearKey: const Key('settings-search-clear'),
     controller: _searchController,
     autofocus: true,
-    dense: false,
     hintText: '搜索设置',
     onChanged: (value) => setState(() => _searchQuery = value),
     onClear: () {

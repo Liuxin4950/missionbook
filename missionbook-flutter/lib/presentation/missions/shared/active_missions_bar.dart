@@ -102,25 +102,34 @@ class _ActiveMissionsBarState extends State<ActiveMissionsBar>
             constraints: BoxConstraints(
               maxHeight: MediaQuery.sizeOf(sheetContext).height * .65,
             ),
-            child: ListView(
-              shrinkWrap: true,
-              padding: const EdgeInsets.all(AppMetrics.spaceLg),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Text(
-                  '当前任务',
-                  style: Theme.of(sheetContext).textTheme.titleMedium,
+                const AppDialogHeader(
+                  title: Text('当前任务'),
+                  bottomGap: AppMetrics.spaceSm,
                 ),
-                const SizedBox(height: AppMetrics.spaceMd),
-                for (final detail in active)
-                  ListTile(
-                    leading: MissionPhaseIcon(phase: detail.phase),
-                    title: Text(detail.mission.title),
-                    subtitle: MissionLiveStatus(
-                      detail: detail,
-                      clock: widget.clock,
+                Flexible(
+                  child: ListView(
+                    shrinkWrap: true,
+                    padding: const EdgeInsets.only(
+                      bottom: AppMetrics.dialogBottomPadding,
                     ),
-                    onTap: () => Navigator.of(sheetContext).pop(detail),
+                    children: [
+                      for (final detail in active)
+                        ListTile(
+                          leading: MissionPhaseIcon(phase: detail.phase),
+                          title: Text(detail.mission.title),
+                          subtitle: MissionLiveStatus(
+                            detail: detail,
+                            clock: widget.clock,
+                          ),
+                          onTap: () => Navigator.of(sheetContext).pop(detail),
+                        ),
+                    ],
                   ),
+                ),
               ],
             ),
           ),

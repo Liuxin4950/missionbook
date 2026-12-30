@@ -35,97 +35,110 @@ class _AssociationDialogState extends State<_AssociationDialog> {
   }
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
-    title: Text(widget.material ? '用作任务材料' : '记录归属'),
-    content: SizedBox(
-      width: 440,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxHeight: 440),
-        child: Column(
-          children: [
-            if (!widget.material)
-              AppDropdownFormField<String>(
-                initialValue: _kind,
-                decoration: const InputDecoration(labelText: '关联类型'),
-                items: const [
-                  DropdownMenuItem(value: 'goal', child: Text('目标')),
-                  DropdownMenuItem(value: 'node', child: Text('目标节点')),
-                ],
-                onChanged: (v) {
-                  if (v == null) return;
-                  _kind = v;
-                  _offset = 0;
-                  load();
-                },
-              ),
-            const SizedBox(height: AppMetrics.spaceMd),
-            AppSearchField(
-              hintText: '搜索名称',
-              onChanged: (value) {
-                _search = value;
+  Widget build(BuildContext context) => AppDialog(
+    title: widget.material ? '用作任务材料' : '记录归属',
+    content: ConstrainedBox(
+      constraints: const BoxConstraints(maxHeight: 440),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (!widget.material) ...[
+            AppDropdownFormField<String>(
+              initialValue: _kind,
+              decoration: const InputDecoration(labelText: '关联类型'),
+              items: const [
+                DropdownMenuItem(value: 'goal', child: Text('目标')),
+                DropdownMenuItem(value: 'node', child: Text('目标节点')),
+              ],
+              onChanged: (v) {
+                if (v == null) return;
+                _kind = v;
                 _offset = 0;
                 load();
               },
             ),
-            Expanded(
-              child: FutureBuilder<Map<String, Object?>>(
-                future: _data,
-                builder: (c, s) {
-                  if (s.hasError) {
-                    return Center(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Text('关联选项读取失败'),
-                          TextButton(onPressed: load, child: const Text('重试')),
-                        ],
-                      ),
-                    );
-                  }
-                  if (!s.hasData) {
-                    return const Center(child: CircularProgressIndicator());
-                  }
-                  final d = s.data!;
-                  return ListView(
-                    children: [
-                      for (final e in d['items'] as List<Map<String, Object?>>)
-                        ListTile(
-                          title: Text(e['title'] as String),
-                          subtitle: Text(e['id'] as String),
-                          onTap: () => Navigator.pop(context, {
-                            _kind: e['id'] as String,
-                            'title': e['title'] as String,
-                          }),
-                        ),
-                      Row(
-                        children: [
-                          TextButton(
-                            onPressed: _offset == 0
-                                ? null
-                                : () {
-                                    _offset -= 20;
-                                    load();
-                                  },
-                            child: const Text('上一页'),
-                          ),
-                          TextButton(
-                            onPressed: d['nextOffset'] == null
-                                ? null
-                                : () {
-                                    _offset = d['nextOffset'] as int;
-                                    load();
-                                  },
-                            child: const Text('下一页'),
-                          ),
-                        ],
-                      ),
-                    ],
-                  );
-                },
-              ),
-            ),
+            const SizedBox(height: AppMetrics.dialogSectionGap),
           ],
-        ),
+          AppSearchField(
+            hintText: '搜索名称',
+            onChanged: (value) {
+              _search = value;
+              _offset = 0;
+              load();
+            },
+          ),
+          const SizedBox(height: AppMetrics.spaceSm),
+          Flexible(
+            child: FutureBuilder<Map<String, Object?>>(
+              future: _data,
+              builder: (c, s) {
+                if (s.hasError) {
+                  return Padding(
+                    padding: const EdgeInsets.symmetric(
+                      vertical: AppMetrics.spaceLg,
+                    ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Text('关联选项读取失败'),
+                        TextButton(onPressed: load, child: const Text('重试')),
+                      ],
+                    ),
+                  );
+                }
+                if (!s.hasData) {
+                  return const Padding(
+                    padding: EdgeInsets.symmetric(
+                      vertical: AppMetrics.spaceXl,
+                    ),
+                    child: Center(
+                      widthFactor: 1,
+                      heightFactor: 1,
+                      child: CircularProgressIndicator(),
+                    ),
+                  );
+                }
+                final d = s.data!;
+                return ListView(
+                  shrinkWrap: true,
+                  children: [
+                    for (final e in d['items'] as List<Map<String, Object?>>)
+                      ListTile(
+                        title: Text(e['title'] as String),
+                        subtitle: Text(e['id'] as String),
+                        onTap: () => Navigator.pop(context, {
+                          _kind: e['id'] as String,
+                          'title': e['title'] as String,
+                        }),
+                      ),
+                    Row(
+                      children: [
+                        TextButton(
+                          onPressed: _offset == 0
+                              ? null
+                              : () {
+                                  _offset -= 20;
+                                  load();
+                                },
+                          child: const Text('上一页'),
+                        ),
+                        TextButton(
+                          onPressed: d['nextOffset'] == null
+                              ? null
+                              : () {
+                                  _offset = d['nextOffset'] as int;
+                                  load();
+                                },
+                          child: const Text('下一页'),
+                        ),
+                      ],
+                    ),
+                  ],
+                );
+              },
+            ),
+          ),
+        ],
       ),
     ),
     actions: [

@@ -625,6 +625,7 @@ class DevelopmentSidebar extends StatelessWidget {
     required this.onNewSession,
     required this.onOpenSession,
     this.onRenameSession,
+    this.highlightSelected = true,
   });
 
   final DevelopmentModeController controller;
@@ -632,6 +633,7 @@ class DevelopmentSidebar extends StatelessWidget {
   final VoidCallback onNewSession;
   final ValueChanged<String> onOpenSession;
   final ValueChanged<SessionSummary>? onRenameSession;
+  final bool highlightSelected;
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -680,7 +682,9 @@ class DevelopmentSidebar extends StatelessWidget {
                   title: controller.sessionTitle(session),
                   timeLabel: _timeLabel(session.updatedAt),
                   icon: Icons.terminal_rounded,
-                  selected: session.sessionId == controller.currentSessionId,
+                  selected:
+                      highlightSelected &&
+                      session.sessionId == controller.currentSessionId,
                   running: session.running,
                   onTap: () => onOpenSession(session.sessionId),
                   onRename: onRenameSession == null
@@ -1673,28 +1677,19 @@ class _DevelopmentComposerState extends State<DevelopmentComposer> {
     required bool canSendDuringRun,
   }) {
     final toolStyle = chatComposerToolStyle(context);
-    final colors = Theme.of(context).colorScheme;
-    final ratio = _controller.sessionUsage.contextFraction ?? 0.0;
     final wideTools = MediaQuery.sizeOf(context).width >= 560;
     final contextUsageButton = !_controller.connected
         ? null
-        : IconButton(
-            key: const Key('development-context-usage'),
-            tooltip: '查看上下文用量',
+        : ChatUsageControl(
+            buttonKey: const Key('development-context-usage'),
+            listenable: _controller,
             style: toolStyle,
-            onPressed: () => showDevelopmentUsage(context, _controller),
-            icon: SizedBox.square(
-              dimension: 20,
-              child: CircularProgressIndicator(
-                value: ratio,
-                strokeWidth: 3,
-                backgroundColor: colors.surfaceContainerHighest,
-                color: ratio >= .9
-                    ? colors.error
-                    : ratio >= .75
-                    ? context.appColors.warning
-                    : colors.primary,
-              ),
+            tooltip: '查看上下文用量',
+            ratio: () => _controller.sessionUsage.contextFraction ?? 0.0,
+            panelBuilder: (context, onClose) => buildDevelopmentUsagePanel(
+              context,
+              _controller,
+              onClose: onClose,
             ),
           );
     final voice = widget.voice;
@@ -1881,9 +1876,9 @@ class _CreateFolderDialogState extends State<_CreateFolderDialog> {
   }
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
+  Widget build(BuildContext context) => AppDialog(
     scrollable: true,
-    title: const Text('新建文件夹'),
+    title: '新建文件夹',
     content: TextField(
       controller: _controller,
       autofocus: true,
@@ -1910,19 +1905,17 @@ Future<Workspace?> showDevelopmentWorkspacePicker(
   final workspaces = controller.workspaces;
   final selected = await showAppDialog<Workspace>(
     context: context,
-    builder: (context) => AlertDialog(
-      scrollable: true,
-      insetPadding: const EdgeInsets.symmetric(
-        horizontal: AppMetrics.spaceLg,
-        vertical: AppMetrics.spaceMd,
-      ),
-      title: const Text('选择项目目录'),
-      content: SizedBox(
-        width: _developmentDialogContentWidth(context, 520),
-        height: _developmentDialogContentHeight(context, 420),
-        child: workspaces.isEmpty
-            ? const Center(child: Text('还没有工作区，可以直接浏览本机目录。'))
-            : ListView.separated(
+    builder: (context) => AppDialog(
+      title: '选择项目目录',
+      maxWidth: 520,
+      content: workspaces.isEmpty
+          ? const Text('还没有工作区，可以直接浏览本机目录。')
+          : ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: _developmentDialogContentHeight(context, 420),
+              ),
+              child: ListView.separated(
+                shrinkWrap: true,
                 itemCount: workspaces.length,
                 separatorBuilder: (_, _) => const Divider(height: 1),
                 itemBuilder: (context, index) {
@@ -1940,7 +1933,7 @@ Future<Workspace?> showDevelopmentWorkspacePicker(
                   );
                 },
               ),
-      ),
+            ),
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
@@ -2029,13 +2022,9 @@ class _DirectoryBrowserDialogState extends State<_DirectoryBrowserDialog> {
   @override
   Widget build(BuildContext context) {
     final level = _level;
-    return AlertDialog(
-      scrollable: true,
-      insetPadding: const EdgeInsets.symmetric(
-        horizontal: AppMetrics.spaceLg,
-        vertical: AppMetrics.spaceMd,
-      ),
-      title: Text(level?.path ?? '选择目录'),
+    return AppDialog(
+      title: level?.path ?? '选择目录',
+      maxWidth: 560,
       content: SizedBox(
         width: _developmentDialogContentWidth(context, 560),
         height: _developmentDialogContentHeight(context, 460),

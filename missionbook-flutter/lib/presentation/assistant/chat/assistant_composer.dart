@@ -843,56 +843,41 @@ extension _AssistantComposer on _AssistantPageState {
     }
   }
 
-  Widget _contextIndicator(AssistantController controller) {
-    final used = controller.estimatedContextTokens;
-    final limit = controller.contextInputLimit;
-    final ratio = (limit <= 0 ? 1.0 : used / limit).clamp(0.0, 1.0);
-    final session = controller.sessionUsage;
-    final cacheRate = session.cacheHitRate;
-    final last = session.lastConversationUsage;
-    final label = [
-      '输入占用约 ${(ratio * 100).toStringAsFixed(1)}%',
-      '输入估算 $used / 可用输入 $limit tokens',
-      '输出预留 ${controller.reservedOutputTokens} tokens',
-      '上下文总窗口 ${controller.contextWindowTokens} tokens',
-      if (session.hasUsage)
-        '会话累计输入 ${session.usage.inputTokens} / 输出 ${session.usage.outputTokens} tokens',
-      if (cacheRate != null) '正文缓存命中率 ${(cacheRate * 100).toStringAsFixed(1)}%',
-      if (last != null) '最近一次正文输入 ${last.inputTokens} tokens',
-      if (session.hasIncompleteUsage)
-        '${session.incompleteReports} 次请求未完整结束，用量可能偏低',
-      '点按或长按查看图表和详细用量',
-    ].join('；');
-    final colors = Theme.of(context).colorScheme;
-    return Semantics(
-      label: label,
-      button: true,
-      onTap: () => showAssistantUsage(context, controller),
-      child: ExcludeSemantics(
-        child: IconButton(
-          key: const Key('assistant-context-usage'),
-          style: _toolStyle,
-          tooltip: '用量',
-          onPressed: () => showAssistantUsage(context, controller),
-          onLongPress: () => showAssistantUsage(context, controller),
-          icon: SizedBox.square(
-            dimension: 20,
-            child: CircularProgressIndicator(
-              value: ratio,
-              strokeWidth: 3,
-              backgroundColor: colors.surfaceContainerHighest,
-              color: ratio >= .9
-                  ? colors.error
-                  : ratio >= .75
-                  ? context.appColors.warning
-                  : colors.primary,
-              semanticsValue: '${(ratio * 100).round()}%',
-            ),
-          ),
-        ),
-      ),
-    );
-  }
+  Widget _contextIndicator(AssistantController controller) => ChatUsageControl(
+    buttonKey: const Key('assistant-context-usage'),
+    listenable: controller,
+    style: _toolStyle,
+    tooltip: '用量',
+    supportLongPress: true,
+    ratio: () {
+      final limit = controller.contextInputLimit;
+      return (limit <= 0 ? 1.0 : controller.estimatedContextTokens / limit)
+          .clamp(0.0, 1.0);
+    },
+    semanticsLabel: () {
+      final used = controller.estimatedContextTokens;
+      final limit = controller.contextInputLimit;
+      final ratio = (limit <= 0 ? 1.0 : used / limit).clamp(0.0, 1.0);
+      final session = controller.sessionUsage;
+      final cacheRate = session.cacheHitRate;
+      final last = session.lastConversationUsage;
+      return [
+        '输入占用约 ${(ratio * 100).toStringAsFixed(1)}%',
+        '输入估算 $used / 可用输入 $limit tokens',
+        '输出预留 ${controller.reservedOutputTokens} tokens',
+        '上下文总窗口 ${controller.contextWindowTokens} tokens',
+        if (session.hasUsage)
+          '会话累计输入 ${session.usage.inputTokens} / 输出 ${session.usage.outputTokens} tokens',
+        if (cacheRate != null) '正文缓存命中率 ${(cacheRate * 100).toStringAsFixed(1)}%',
+        if (last != null) '最近一次正文输入 ${last.inputTokens} tokens',
+        if (session.hasIncompleteUsage)
+          '${session.incompleteReports} 次请求未完整结束，用量可能偏低',
+        '点按或长按查看图表和详细用量',
+      ].join('；');
+    },
+    panelBuilder: (context, onClose) =>
+        buildAssistantUsagePanel(context, controller, onClose: onClose),
+  );
 
   Future<void> _send() async {
     final controller = widget.controller;

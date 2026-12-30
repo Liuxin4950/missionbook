@@ -34,6 +34,7 @@
 
 - 圆角：`radiusXxs 2` / `radiusXs 4` / `radiusSm 8`（常规按钮、芯片、标签、紧凑搜索框） / `radiusMd 12`（输入框、通栏主操作、选项行、代码块） / `radiusLg 16`（弹出菜单、提示横幅、分段外框、聊天气泡） / `radiusXl 20`（卡片、对话框） / `radiusXxl 24`（底部弹层） / `radiusPill 999`。
 - 间距（4 的倍数）：`spaceXs 4` / `spaceSm 8` / `spaceMd 12` / `spaceLg 16` / `spaceXl 20` / `spaceXxl 24` / `space3Xl 32`；`sectionGap = spaceLg`。
+- 对话框布局令牌：`dialogMaxWidth 460` / `dialogCompactMaxWidth 360` / `dialogDatePickerMaxWidth 400`、`dialogHorizontalPadding 20`、`dialogTopPadding 16`（与 24dp 行高标题叠加约 20dp 视觉顶距）、`dialogBottomPadding 16`、`dialogTitleGap 12`、`dialogSectionGap 12`、`dialogActionsGap 20`；同时通过 `dialogButtonPaddedInset`（6dp）与 `dialogHeaderButtonInset`（12dp）在保持 48dp `padded` 命中区不缩小的前提下抵消隐形触控留白，避免标题/关闭按钮/底部按钮留白叠加。
 - 结构高度：`touchTargetMin 48`、`actionMinHeight 52`、`topBarHeight 64`、`searchFieldHeight 36`、`dashboardScheduleMinHeight 560`、`inlinePreviewHeight 400`（聊天内嵌预览）。
 - 描边/阴影：`strokeThin 1`、`strokeFocus 1.5`、`shadowBlur 24`、`shadowOffsetY 4`。
 - 行内元信息用 `iconXs 14`，行内操作与菜单用 `iconSm 18`，普通操作与返回用 `iconMd 20`，主导航与重点状态用 `iconLg 24`。空态与插画可用 `iconDisplay 32` 和 `iconXl 40`。
@@ -85,7 +86,7 @@
 
 - `AppTheme` 统一配置：`inputDecorationTheme`（状态化 `fillColor`、禁用/聚焦/错误描边、标签与图标状态色）、`switchTheme`、`checkboxTheme`、`radioTheme`、`sliderTheme`、`tabBarTheme`、`datePickerTheme`、`timePickerTheme`、`progressIndicatorTheme`、`chipTheme`、`dialogTheme`、`bottomSheetTheme`、`menuTheme`、`popupMenuTheme`、`iconButtonTheme`（标准 32dp 紧凑反馈圆 + 带底色/描边按钮兜底反馈层）及 `surfaceIconButtonStyle`。
 - 统一输入与选择组件（`app_inputs.dart`）：`AppLabeledField`、`AppTextField`、`AppSearchField`（支持 `dense` 36dp / 常规 48dp）、`AppDropdownFormField`、`AppSelectorField`、`AppSelectionTile`、`AppSelectionOption`、`AppSegmentedControl`。
-- 统一弹层与选择器入口（`app_sheets.dart` / `app_date_picker.dart`）：`showAppDialog`、`showAppBottomSheet`、`showAppTextInputDialog`、`showAdaptiveSheet`、`AppConfirmDialog`（支持 `destructive`、`confirmKey`）、`showAppDatePicker`、`showAppTimePicker`。业务页面禁止直接调用裸 `showDialog` / `showModalBottomSheet` / `showDatePicker` / `showTimePicker` / `DropdownButtonFormField` / `ExpansionTile` / `Switch.adaptive`。
+- 统一弹层与选择器入口（`app_sheets.dart` / `app_date_picker.dart`）：`AppDialog`、`AppDialogHeader`、`AppDialogActions`、`showAppDialog`、`showAppBottomSheet`、`showAppTextInputDialog`、`showAdaptiveSheet`、`AppConfirmDialog`（支持 `destructive`、`confirmKey`）、`showAppDatePicker`、`AppCalendar`（按当月实际周数 4/5/6 行自适应高度）、`showAppTimePicker`。业务页面禁止直接调用裸 `AlertDialog` / `DialogRoute` / `showDialog` / `showModalBottomSheet` / `showDatePicker` / `showTimePicker` / `CalendarDatePicker` / `DropdownButtonFormField` / `ExpansionTile` / `Switch.adaptive`（由 `design_token_contract_test.dart` 与 `dialog_layout_contract_test.dart` 守护）。
 
 ### 跨端原生同步
 
@@ -115,7 +116,7 @@
 | [app_motion_widgets.dart](../../../missionbook-flutter/lib/presentation/motion/app_motion_widgets.dart) | `MotionSettingsHost` / `MotionSettingsScope` / `AppPageMotion` / `AppAnimatedSwitcher` / `AppContentTransition` / `AppPageTransitionsBuilder` |
 | [appearance_preferences_sheets.dart](../../../missionbook-flutter/lib/presentation/me/appearance_preferences_sheets.dart) | 外观、界面比例、动效强度、动画曲线（含实时曲线图预览）与 12 种页面切换设置弹层 |
 | [app_inputs.dart](../../../missionbook-flutter/lib/presentation/widgets/app_inputs.dart) | `AppLabeledField` / `AppTextField` / `AppSearchField` / `AppDropdownFormField` / `AppSelectorField` / `AppSelectionTile` / `AppSegmentedControl` |
-| [app_sheets.dart](../../../missionbook-flutter/lib/presentation/widgets/app_sheets.dart) / [app_date_picker.dart](../../../missionbook-flutter/lib/presentation/widgets/app_date_picker.dart) | 统一 `showAppDialog` / `showAppBottomSheet` / `showAppTextInputDialog` / `showAdaptiveSheet` / `AppConfirmDialog` / `showAppDatePicker` / `showAppTimePicker` |
+| [app_sheets.dart](../../../missionbook-flutter/lib/presentation/widgets/app_sheets.dart) / [app_date_picker.dart](../../../missionbook-flutter/lib/presentation/widgets/app_date_picker.dart) | 统一 `AppDialog` / `AppDialogHeader` / `AppDialogActions` / `showAppDialog` / `showAppBottomSheet` / `showAppTextInputDialog` / `showAdaptiveSheet` / `AppConfirmDialog` / `showAppDatePicker` / `AppCalendar` / `showAppTimePicker` |
 | [app_top_bar.dart](../../../missionbook-flutter/lib/presentation/widgets/app_top_bar.dart) | `AppTopBar` 和 `AppBackButton` 统一顶栏、返回入口与操作图标 |
 | [app_common_widgets.dart](../../../missionbook-flutter/lib/presentation/widgets/app_common_widgets.dart) | `AppInteractiveSurface` 交互行、`AppPillButton` 胶囊按钮、`AppStatusBadge` 状态标签、`AppEmptyState` 空态 |
 | [app_menu.dart](../../../missionbook-flutter/lib/presentation/widgets/app_menu.dart) | `AppMenuButton`、`AppMenuItem`、`AppMenuLabel` 与跨平台操作入口 `showAppActions` |

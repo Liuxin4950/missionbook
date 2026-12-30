@@ -30,6 +30,9 @@ extension _AssistantPageDevelopment on _AssistantPageState {
         controller: controller,
         development: _development,
         embedded: true,
+        initialTab: _developmentModeSelected
+            ? PlanningScheduleTab.development
+            : PlanningScheduleTab.planning,
       );
     }
     final launchUrl = _development.webLaunchUrl;
@@ -364,6 +367,7 @@ extension _AssistantPageDevelopment on _AssistantPageState {
       DevelopmentSidebar(
         controller: _development,
         search: _sidebarSearch,
+        highlightSelected: !_showingSidebarUtility,
         onNewSession: () {
           if (closeDrawer) _closeSidebarDrawer();
           if (_showingSidebarUtility) {

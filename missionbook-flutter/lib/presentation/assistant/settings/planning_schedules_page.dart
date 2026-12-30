@@ -18,6 +18,9 @@ import '../../widgets/app_settings_widgets.dart';
 import '../../widgets/app_sheets.dart';
 import '../../widgets/app_top_bar.dart';
 
+/// 定时任务分类标签。
+enum PlanningScheduleTab { planning, development }
+
 /// 规划模式与开发环境（DSH）统一查看与管理定时任务的响应式页面。
 class PlanningSchedulesPage extends StatefulWidget {
   const PlanningSchedulesPage({
@@ -25,21 +28,34 @@ class PlanningSchedulesPage extends StatefulWidget {
     required this.controller,
     this.development,
     this.embedded = false,
+    this.initialTab = PlanningScheduleTab.planning,
   });
 
   final AssistantController controller;
   final DevelopmentModeController? development;
   final bool embedded;
+  final PlanningScheduleTab initialTab;
 
   @override
   State<PlanningSchedulesPage> createState() => _PlanningSchedulesPageState();
 }
 
-class _PlanningSchedulesPageState extends State<PlanningSchedulesPage> {
+class _PlanningSchedulesPageState extends State<PlanningSchedulesPage>
+    with SingleTickerProviderStateMixin {
   List<dsh.ScheduleTask> _dshTasks = const [];
   bool _loadingDsh = false;
   String? _dshError;
   String? _busyTaskId;
+  late PlanningScheduleTab _tab =
+      widget.initialTab == PlanningScheduleTab.development &&
+          widget.development != null
+      ? PlanningScheduleTab.development
+      : PlanningScheduleTab.planning;
+  late final TabController _tabController = TabController(
+    length: 2,
+    vsync: this,
+    initialIndex: _tab == PlanningScheduleTab.development ? 1 : 0,
+  )..addListener(_onTabChanged);
 
   PlanningScheduleService? get _service => widget.controller.planningSchedules;
 
@@ -56,9 +72,25 @@ class _PlanningSchedulesPageState extends State<PlanningSchedulesPage> {
 
   @override
   void dispose() {
+    _tabController.removeListener(_onTabChanged);
+    _tabController.dispose();
     _service?.removeListener(_onChanged);
     widget.development?.removeListener(_onDevChanged);
     super.dispose();
+  }
+
+  void _onTabChanged() {
+    final next = _tabController.index == 1
+        ? PlanningScheduleTab.development
+        : PlanningScheduleTab.planning;
+    if (next == _tab || !mounted) return;
+    setState(() => _tab = next);
+    if (next == PlanningScheduleTab.development &&
+        widget.development?.client != null &&
+        _dshTasks.isEmpty &&
+        !_loadingDsh) {
+      unawaited(_refreshDsh());
+    }
   }
 
   void _onChanged() {
@@ -224,125 +256,162 @@ class _PlanningSchedulesPageState extends State<PlanningSchedulesPage> {
     final devClient = widget.development?.client;
     final enabledCount = tasks.where((task) => task.enabled).length;
 
-    final content = PageContentFrame(
-      maxWidth: AppLayout.settingsMaxWidth,
-      child: ListView(
-        padding: AppLayout.pagePadding(context),
-        children: [
-          AppSettingsGrid(
-            minColumnWidth: 420,
-            children: [
-              AppSettingsSection(
-                title: '规划模式定时任务',
-                help: '按设定时间自动将指令投递到规划会话队列；停机错过多次时仅合并投递一次。',
-                child: service == null
-                    ? const AppSettingsRow(
-                        icon: Icons.schedule_send_outlined,
-                        title: '规划定时任务未启用',
-                        help: '当前环境未启用规划定时任务服务',
-                        enabled: false,
-                      )
-                    : AppSettingsCardColumn(
-                        children: [
-                          AppSettingsRow(
-                            key: const Key('planning-schedule-create-row'),
-                            icon: Icons.add_alarm_outlined,
-                            title: '新建规划定时任务',
-                            help: '按设定时间自动发送指令；也可在对话中直接让规划助手创建',
-                            value: tasks.isEmpty
-                                ? '暂无任务'
-                                : '$enabledCount 个启用 / ${tasks.length} 个',
-                            onTap: _openCreateDialog,
-                          ),
-                          if (tasks.isEmpty)
-                            const AppSettingsRow(
-                              icon: Icons.inbox_outlined,
-                              title: '还没有规划定时任务',
-                              help: '点击上方「新建规划定时任务」，或在对话中直接让规划助手帮你创建',
-                            )
-                          else
-                            for (final task in tasks)
-                              _PlanningScheduleCard(
-                                task: task,
-                                busy: _busyTaskId == task.id,
-                                onToggle: (v) =>
-                                    service.setEnabled(task.id, v),
-                                onEdit: () => _openEditDialog(task),
-                                onRunNow: () => _runNow(task),
-                                onDelete: () =>
-                                    _confirmDeletePlanningTask(task),
-                              ),
-                        ],
-                      ),
-              ),
-              AppSettingsSection(
-                title: '开发环境（DSH）定时任务',
-                help: '开发环境未连接时仅展示状态；启动开发模式后可同步查看与管理 DSH 托管的定时任务。',
-                child: AppSettingsCardColumn(
-                  children: [
-                    AppSettingsRow(
-                      icon: Icons.dns_outlined,
-                      title: 'DSH 实例',
-                      help: devClient == null
-                          ? '启动开发模式并连接 DSH 后，可查看与管理其托管的定时任务'
-                          : '已连接当前 DSH 实例的定时任务目录',
-                      value: devClient == null
-                          ? '未连接'
-                          : _loadingDsh
-                          ? '读取中…'
-                          : '已连接 · ${_dshTasks.length} 个任务',
-                      trailing: devClient == null
-                          ? null
-                          : IconButton(
-                              tooltip: '刷新 DSH 定时任务',
-                              onPressed: _loadingDsh ? null : _refreshDsh,
-                              icon: const Icon(
-                                Icons.refresh_rounded,
-                                size: AppMetrics.iconMd,
-                              ),
-                            ),
-                    ),
-                    if (_dshError != null)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: AppMetrics.rowHorizontalInset,
-                          vertical: AppMetrics.spaceSm,
-                        ),
-                        child: Text(
-                          _dshError!,
-                          style: Theme.of(context).textTheme.bodySmall
-                              ?.copyWith(color: context.appColors.error),
-                        ),
-                      )
-                    else if (_loadingDsh)
-                      const Padding(
-                        padding: EdgeInsets.symmetric(
-                          horizontal: AppMetrics.rowHorizontalInset,
-                          vertical: AppMetrics.spaceMd,
-                        ),
-                        child: LinearProgressIndicator(),
-                      )
-                    else if (devClient != null && _dshTasks.isEmpty)
-                      const AppSettingsRow(
-                        icon: Icons.inbox_outlined,
-                        title: '暂无 DSH 定时任务',
-                        help: '当前 DSH 实例没有托管的定时任务',
-                      )
-                    else
-                      for (final task in _dshTasks)
-                        _DshScheduleCard(
-                          task: task,
-                          busy: _busyTaskId == task.id,
-                          onRunNow: () => _runDshTask(task),
-                          onDelete: () => _deleteDshTask(task),
-                        ),
-                  ],
+    final planningSection = AppSettingsSection(
+      title: '规划模式定时任务',
+      help: '按设定时间自动将指令投递到规划会话队列；停机错过多次时仅合并投递一次。',
+      child: service == null
+          ? const AppSettingsRow(
+              icon: Icons.schedule_send_outlined,
+              title: '规划定时任务未启用',
+              help: '当前环境未启用规划定时任务服务',
+              enabled: false,
+            )
+          : AppSettingsCardColumn(
+              children: [
+                AppSettingsRow(
+                  key: const Key('planning-schedule-create-row'),
+                  icon: Icons.add_alarm_outlined,
+                  title: '新建规划定时任务',
+                  help: '按设定时间自动发送指令；也可在对话中直接让规划助手创建',
+                  value: tasks.isEmpty
+                      ? '暂无任务'
+                      : '$enabledCount 个启用 / ${tasks.length} 个',
+                  onTap: _openCreateDialog,
                 ),
-              ),
-            ],
+                if (tasks.isEmpty)
+                  const AppSettingsRow(
+                    icon: Icons.inbox_outlined,
+                    title: '还没有规划定时任务',
+                    help: '点击上方「新建规划定时任务」，或在对话中直接让规划助手帮你创建',
+                  )
+                else
+                  for (final task in tasks)
+                    _PlanningScheduleCard(
+                      task: task,
+                      busy: _busyTaskId == task.id,
+                      onToggle: (v) => service.setEnabled(task.id, v),
+                      onEdit: () => _openEditDialog(task),
+                      onRunNow: () => _runNow(task),
+                      onDelete: () => _confirmDeletePlanningTask(task),
+                    ),
+              ],
+            ),
+    );
+    final developmentSection = AppSettingsSection(
+      title: '开发环境（DSH）定时任务',
+      help: '开发环境未连接时仅展示状态；启动开发模式后可同步查看与管理 DSH 托管的定时任务。',
+      child: AppSettingsCardColumn(
+        children: [
+          AppSettingsRow(
+            icon: Icons.dns_outlined,
+            title: 'DSH 实例',
+            help: devClient == null
+                ? '启动开发模式并连接 DSH 后，可查看与管理其托管的定时任务'
+                : '已连接当前 DSH 实例的定时任务目录',
+            value: devClient == null
+                ? '未连接'
+                : _loadingDsh
+                ? '读取中…'
+                : '已连接 · ${_dshTasks.length} 个任务',
+            trailing: devClient == null
+                ? null
+                : IconButton(
+                    tooltip: '刷新 DSH 定时任务',
+                    onPressed: _loadingDsh ? null : _refreshDsh,
+                    icon: const Icon(
+                      Icons.refresh_rounded,
+                      size: AppMetrics.iconMd,
+                    ),
+                  ),
           ),
+          if (_dshError != null)
+            Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppMetrics.rowHorizontalInset,
+                vertical: AppMetrics.spaceSm,
+              ),
+              child: Text(
+                _dshError!,
+                style: Theme.of(
+                  context,
+                ).textTheme.bodySmall?.copyWith(color: context.appColors.error),
+              ),
+            )
+          else if (_loadingDsh)
+            const Padding(
+              padding: EdgeInsets.symmetric(
+                horizontal: AppMetrics.rowHorizontalInset,
+                vertical: AppMetrics.spaceMd,
+              ),
+              child: LinearProgressIndicator(),
+            )
+          else if (devClient != null && _dshTasks.isEmpty)
+            const AppSettingsRow(
+              icon: Icons.inbox_outlined,
+              title: '暂无 DSH 定时任务',
+              help: '当前 DSH 实例没有托管的定时任务',
+            )
+          else
+            for (final task in _dshTasks)
+              _DshScheduleCard(
+                task: task,
+                busy: _busyTaskId == task.id,
+                onRunNow: () => _runDshTask(task),
+                onDelete: () => _deleteDshTask(task),
+              ),
         ],
       ),
+    );
+    final showTabs = widget.development != null;
+    final horizontalPadding = AppLayout.horizontalPadding(context);
+
+    final content = PageContentFrame(
+      maxWidth: AppLayout.settingsMaxWidth,
+      child: showTabs
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding: EdgeInsets.fromLTRB(
+                    horizontalPadding,
+                    AppMetrics.spaceSm,
+                    horizontalPadding,
+                    0,
+                  ),
+                  child: TabBar(
+                    controller: _tabController,
+                    isScrollable: true,
+                    tabAlignment: TabAlignment.start,
+                    tabs: [
+                      Tab(
+                        key: const Key('schedules-tab-planning'),
+                        text: tasks.isEmpty ? '规划模式' : '规划模式 (${tasks.length})',
+                      ),
+                      Tab(
+                        key: const Key('schedules-tab-development'),
+                        text: devClient == null
+                            ? '开发环境（DSH）'
+                            : '开发环境（DSH · ${_dshTasks.length}）',
+                      ),
+                    ],
+                  ),
+                ),
+                Expanded(
+                  child: ListView(
+                    padding: AppLayout.pagePadding(context),
+                    children: [
+                      _tab == PlanningScheduleTab.planning
+                          ? planningSection
+                          : developmentSection,
+                    ],
+                  ),
+                ),
+              ],
+            )
+          : ListView(
+              padding: AppLayout.pagePadding(context),
+              children: [planningSection],
+            ),
     );
     if (widget.embedded) return content;
 
@@ -351,12 +420,18 @@ class _PlanningSchedulesPageState extends State<PlanningSchedulesPage> {
         title: '定时任务',
         maxContentWidth: AppLayout.settingsMaxWidth,
         actions: [
-          if (service != null)
+          if (service != null && _tab == PlanningScheduleTab.planning)
             IconButton(
               key: const Key('planning-schedule-add-button'),
               tooltip: '新建规划定时任务',
               icon: const Icon(Icons.add_alarm_outlined),
               onPressed: _openCreateDialog,
+            ),
+          if (devClient != null && _tab == PlanningScheduleTab.development)
+            IconButton(
+              tooltip: '刷新 DSH 定时任务',
+              icon: const Icon(Icons.refresh_rounded),
+              onPressed: _loadingDsh ? null : _refreshDsh,
             ),
         ],
       ),
@@ -790,15 +865,13 @@ class _PlanningScheduleDialogState extends State<_PlanningScheduleDialog> {
       () => _sessionId == 'default' ? '当前默认会话' : _sessionId,
     );
 
-    return AlertDialog(
-      title: Text(_isEditing ? '编辑规划定时任务' : '新建规划定时任务'),
-      content: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 460),
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
+    return AppDialog(
+      title: _isEditing ? '编辑规划定时任务' : '新建规划定时任务',
+      scrollable: true,
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
               TextField(
                 controller: _title,
                 decoration: const InputDecoration(
@@ -930,9 +1003,7 @@ class _PlanningScheduleDialogState extends State<_PlanningScheduleDialog> {
                   style: textTheme.bodySmall?.copyWith(color: colors.error),
                 ),
               ],
-            ],
-          ),
-        ),
+        ],
       ),
       actions: [
         TextButton(

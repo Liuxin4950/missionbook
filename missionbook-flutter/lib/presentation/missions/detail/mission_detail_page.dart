@@ -406,16 +406,23 @@ class _MissionDetailPageState extends State<MissionDetailPage>
         context: context,
         builder: (sheetContext) => SafeArea(
           child: SingleChildScrollView(
-            padding: const EdgeInsets.all(AppMetrics.spaceLg),
             child: Column(
+              mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Text(
-                  '已撤销的执行历史',
-                  style: Theme.of(sheetContext).textTheme.titleLarge,
-                ),
-                const SizedBox(height: AppMetrics.spaceMd),
-                if (archives.isEmpty) const Text('没有撤销历史'),
+                const AppDialogHeader(title: Text('已撤销的执行历史')),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    AppMetrics.dialogHorizontalPadding,
+                    0,
+                    AppMetrics.dialogHorizontalPadding,
+                    AppMetrics.dialogBottomPadding,
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (archives.isEmpty) const Text('没有撤销历史'),
                 for (final archive in archives) ...[
                   Text(
                     '撤销于 ${DateTime.fromMillisecondsSinceEpoch(archive['archivedAt'] as int).toLocal()}',
@@ -470,6 +477,9 @@ class _MissionDetailPageState extends State<MissionDetailPage>
                 TextButton(
                   onPressed: () => Navigator.pop(sheetContext),
                   child: const Text('关闭'),
+                ),
+                    ],
+                  ),
                 ),
               ],
             ),

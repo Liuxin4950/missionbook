@@ -33,22 +33,27 @@ class _ExecutionPauseDialogState extends State<ExecutionPauseDialog> {
     backgroundColor: context.appColors.card,
     surfaceTintColor: Colors.transparent,
     elevation: 0,
-    insetPadding: const EdgeInsets.all(AppMetrics.spaceXl),
-    constraints: const BoxConstraints(maxWidth: 360),
+    insetPadding: const EdgeInsets.all(AppMetrics.dialogHorizontalPadding),
+    constraints: const BoxConstraints(maxWidth: AppMetrics.dialogCompactMaxWidth),
     shape: RoundedRectangleBorder(
       borderRadius: BorderRadius.circular(AppMetrics.radiusXl),
       side: BorderSide(color: context.appColors.hairline),
     ),
     child: SingleChildScrollView(
-      padding: const EdgeInsets.all(AppMetrics.spaceXl),
+      padding: const EdgeInsets.fromLTRB(
+        AppMetrics.dialogHorizontalPadding,
+        AppMetrics.dialogTopPadding,
+        AppMetrics.dialogHorizontalPadding,
+        AppMetrics.dialogBottomPadding,
+      ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text('暂停任务', style: Theme.of(context).textTheme.titleLarge),
-          const SizedBox(height: AppMetrics.spaceMd),
+          const SizedBox(height: AppMetrics.dialogTitleGap),
           const Text('需要记录暂停原因吗？可选填，确认后暂停计时。'),
-          const SizedBox(height: AppMetrics.spaceLg),
+          const SizedBox(height: AppMetrics.dialogSectionGap),
           TextField(
             key: const Key('pause-reason'),
             controller: _reason,
@@ -56,7 +61,7 @@ class _ExecutionPauseDialogState extends State<ExecutionPauseDialog> {
             maxLines: 3,
             decoration: const InputDecoration(labelText: '暂停原因（选填）'),
           ),
-          const SizedBox(height: AppMetrics.spaceXxl),
+          const SizedBox(height: AppMetrics.dialogActionsGap),
           MissionActionPair(
             primary: OutlinedButton(
               key: const Key('pause-cancel'),

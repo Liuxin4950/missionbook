@@ -382,33 +382,31 @@ Future<String?> pickConversationFolder(
   return showAppDialog<String>(
     context: context,
     builder: (context) => StatefulBuilder(
-      builder: (context, update) => AlertDialog(
+      builder: (context, update) => AppDialog(
         scrollable: true,
-        title: const Text('移动到文件夹'),
-        content: SizedBox(
-          width: 320,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                key: const Key('assistant-folder-name'),
-                maxLength: 80,
-                decoration: const InputDecoration(labelText: '新文件夹名称'),
-                onChanged: (value) => update(() => name = value.trim()),
-                onSubmitted: (value) {
-                  if (value.trim().isNotEmpty) {
-                    Navigator.pop(context, value.trim());
-                  }
-                },
+        maxWidth: AppMetrics.dialogCompactMaxWidth,
+        title: '移动到文件夹',
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              key: const Key('assistant-folder-name'),
+              maxLength: 80,
+              decoration: const InputDecoration(labelText: '新文件夹名称'),
+              onChanged: (value) => update(() => name = value.trim()),
+              onSubmitted: (value) {
+                if (value.trim().isNotEmpty) {
+                  Navigator.pop(context, value.trim());
+                }
+              },
+            ),
+            for (final folder in ['', ...names])
+              ListTile(
+                title: Text(folder.isEmpty ? '移出文件夹' : folder),
+                selected: folder == (current ?? ''),
+                onTap: () => Navigator.pop(context, folder),
               ),
-              for (final folder in ['', ...names])
-                ListTile(
-                  title: Text(folder.isEmpty ? '移出文件夹' : folder),
-                  selected: folder == (current ?? ''),
-                  onTap: () => Navigator.pop(context, folder),
-                ),
-            ],
-          ),
+          ],
         ),
         actions: [
           TextButton(
@@ -456,9 +454,9 @@ class _AssistantRenameDialogState extends State<_AssistantRenameDialog> {
   }
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
+  Widget build(BuildContext context) => AppDialog(
     scrollable: true,
-    title: const Text('重命名会话'),
+    title: '重命名会话',
     content: TextField(
       key: const Key('assistant-rename-input'),
       controller: _controller,

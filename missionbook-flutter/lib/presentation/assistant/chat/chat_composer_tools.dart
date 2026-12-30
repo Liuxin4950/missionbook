@@ -295,10 +295,10 @@ class ChatModelControlState extends State<ChatModelControl> {
         final availableAbove =
             info.anchorRect.top -
             safeTop -
-            _AnchorAboveDelegate.margin -
-            _AnchorAboveDelegate.gap;
+            ComposerPopoverLayoutDelegate.margin -
+            ComposerPopoverLayoutDelegate.gap;
         return CustomSingleChildLayout(
-          delegate: _AnchorAboveDelegate(
+          delegate: ComposerPopoverLayoutDelegate(
             anchorRect: info.anchorRect,
             safeTop: safeTop,
             safeBottom: safeBottom,
@@ -378,8 +378,8 @@ class ChatModelControlState extends State<ChatModelControl> {
   }
 }
 
-class _AnchorAboveDelegate extends SingleChildLayoutDelegate {
-  const _AnchorAboveDelegate({
+class ComposerPopoverLayoutDelegate extends SingleChildLayoutDelegate {
+  const ComposerPopoverLayoutDelegate({
     required this.anchorRect,
     required this.safeTop,
     required this.safeBottom,
@@ -429,7 +429,7 @@ class _AnchorAboveDelegate extends SingleChildLayoutDelegate {
   }
 
   @override
-  bool shouldRelayout(_AnchorAboveDelegate oldDelegate) =>
+  bool shouldRelayout(ComposerPopoverLayoutDelegate oldDelegate) =>
       oldDelegate.anchorRect != anchorRect ||
       oldDelegate.safeTop != safeTop ||
       oldDelegate.safeBottom != safeBottom;
@@ -1063,46 +1063,44 @@ Future<void> showAssistantShortcutsDialog(BuildContext context) {
   ];
   return showAppDialog<void>(
     context: context,
-    builder: (context) => AlertDialog(
-      title: const Text('快捷键与拖放操作'),
-      content: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 520, maxHeight: 460),
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              for (final (keys, desc) in rows)
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 5),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      SizedBox(
-                        width: 170,
-                        child: Text(
-                          keys,
-                          style: text.labelMedium?.copyWith(
-                            color: colors.primary,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
+    builder: (context) => AppDialog(
+      title: '快捷键与拖放操作',
+      maxWidth: 520,
+      maxHeight: 560,
+      scrollable: true,
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (final (keys, desc) in rows)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 5),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SizedBox(
+                    width: 170,
+                    child: Text(
+                      keys,
+                      style: text.labelMedium?.copyWith(
+                        color: colors.primary,
+                        fontWeight: FontWeight.w600,
                       ),
-                      const SizedBox(width: AppMetrics.spaceSm),
-                      Expanded(
-                        child: Text(
-                          desc,
-                          style: text.bodySmall?.copyWith(
-                            color: colors.textSecondary,
-                          ),
-                        ),
-                      ),
-                    ],
+                    ),
                   ),
-                ),
-            ],
-          ),
-        ),
+                  const SizedBox(width: AppMetrics.spaceSm),
+                  Expanded(
+                    child: Text(
+                      desc,
+                      style: text.bodySmall?.copyWith(
+                        color: colors.textSecondary,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+        ],
       ),
       actions: [
         TextButton(

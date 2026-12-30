@@ -505,24 +505,25 @@ abstract final class AppTheme {
         circularTrackColor: palette.surfaceMuted,
         borderRadius: BorderRadius.circular(AppMetrics.radiusPill),
       ),
-      // 全局对话框统一使用 20dp 圆角、细描边与 460dp 最大宽度，收紧默认 M3 弧度。
+      // 全局对话框统一使用 20dp 圆角、细描边、460dp 最大宽度与补偿后的操作区底距。
       dialogTheme: DialogThemeData(
         backgroundColor: palette.card,
         surfaceTintColor: Colors.transparent,
         elevation: 0,
-        constraints: const BoxConstraints(maxWidth: 460),
+        clipBehavior: Clip.antiAlias,
+        constraints: const BoxConstraints(maxWidth: AppMetrics.dialogMaxWidth),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(AppMetrics.radiusXl),
           side: BorderSide(color: palette.hairline),
         ),
-        insetPadding: const EdgeInsets.all(AppMetrics.spaceXl),
+        insetPadding: const EdgeInsets.all(AppMetrics.dialogHorizontalPadding),
         titleTextStyle: textTheme.titleLarge,
         contentTextStyle: textTheme.bodyMedium,
         actionsPadding: const EdgeInsets.fromLTRB(
-          AppMetrics.spaceXl,
+          AppMetrics.dialogHorizontalPadding,
           0,
-          AppMetrics.spaceXl,
-          AppMetrics.spaceXl,
+          AppMetrics.dialogHorizontalPadding,
+          AppMetrics.dialogBottomPadding - AppMetrics.dialogButtonPaddedInset,
         ),
       ),
       bottomSheetTheme: BottomSheetThemeData(

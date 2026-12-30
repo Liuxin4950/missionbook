@@ -113,46 +113,65 @@ class _DataExportCardState extends State<DataExportCard> {
   Future<void> _showDetails() => showAdaptiveSheet<void>(
     context: context,
     builder: (sheetContext) {
-      final text = Theme.of(sheetContext).textTheme;
       return SafeArea(
         child: SingleChildScrollView(
-          padding: const EdgeInsets.all(AppMetrics.spaceXl),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Row(
-                children: [
-                  Icon(
-                    Icons.archive_outlined,
-                    size: AppMetrics.iconMd,
-                    color: sheetContext.appColors.primary,
-                  ),
-                  const SizedBox(width: AppMetrics.spaceSm),
-                  Expanded(child: Text('本地备份说明', style: text.titleMedium)),
-                ],
+              AppDialogHeader(
+                title: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.archive_outlined,
+                      size: AppMetrics.iconMd,
+                      color: sheetContext.appColors.primary,
+                    ),
+                    const SizedBox(width: AppMetrics.spaceSm),
+                    const Flexible(child: Text('本地备份说明')),
+                  ],
+                ),
               ),
-              const SizedBox(height: AppMetrics.spaceLg),
-              _detail(
-                sheetContext,
-                '包含',
-                '数据库完整快照、正式材料原件和已保存的助手会话；导出前可勾选是否带走助手设置（不含 API Key 等凭据）、本机资料与偏好、离线语音模型。',
-              ),
-              const SizedBox(height: AppMetrics.spaceMd),
-              _detail(sheetContext, '不含', '未发送草稿与缓存文件。'),
-              const SizedBox(height: AppMetrics.spaceMd),
-              _detail(
-                sheetContext,
-                '恢复',
-                widget.backup is BackupRestorer
-                    ? '在数据备份页选择 ZIP，核对范围后恢复；恢复会替换当前业务数据。'
-                    : '当前只支持导出，应用内暂不支持导入恢复。',
-              ),
-              const SizedBox(height: AppMetrics.spaceXl),
-              FilledButton(
-                key: const Key('backup-info-close'),
-                onPressed: () => Navigator.of(sheetContext).pop(),
-                child: const Text('知道了'),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  AppMetrics.dialogHorizontalPadding,
+                  0,
+                  AppMetrics.dialogHorizontalPadding,
+                  AppMetrics.dialogBottomPadding -
+                      AppMetrics.dialogButtonPaddedInset,
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _detail(
+                      sheetContext,
+                      '包含',
+                      '数据库完整快照、正式材料原件和已保存的助手会话；导出前可勾选是否带走助手设置（不含 API Key 等凭据）、本机资料与偏好、离线语音模型。',
+                    ),
+                    const SizedBox(height: AppMetrics.dialogSectionGap),
+                    _detail(sheetContext, '不含', '未发送草稿与缓存文件。'),
+                    const SizedBox(height: AppMetrics.dialogSectionGap),
+                    _detail(
+                      sheetContext,
+                      '恢复',
+                      widget.backup is BackupRestorer
+                          ? '在数据备份页选择 ZIP，核对范围后恢复；恢复会替换当前业务数据。'
+                          : '当前只支持导出，应用内暂不支持导入恢复。',
+                    ),
+                    const SizedBox(
+                      height:
+                          AppMetrics.dialogActionsGap -
+                          AppMetrics.dialogButtonPaddedInset,
+                    ),
+                    FilledButton(
+                      key: const Key('backup-info-close'),
+                      onPressed: () => Navigator.of(sheetContext).pop(),
+                      child: const Text('知道了'),
+                    ),
+                  ],
+                ),
               ),
             ],
           ),

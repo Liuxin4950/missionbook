@@ -989,7 +989,9 @@ class _AssistantPageState extends State<AssistantPage> {
                 if (inDrawer) _closeSidebarDrawer();
                 _inputFocus.unfocus();
                 setState(
-                  () => _sidebarSection = _AssistantSidebarSection.library,
+                  () => _sidebarSection = _librarySpaceSelected
+                      ? _AssistantSidebarSection.chat
+                      : _AssistantSidebarSection.library,
                 );
               },
             ),
@@ -1005,7 +1007,9 @@ class _AssistantPageState extends State<AssistantPage> {
                 if (inDrawer) _closeSidebarDrawer();
                 _inputFocus.unfocus();
                 setState(
-                  () => _sidebarSection = _AssistantSidebarSection.schedules,
+                  () => _sidebarSection = _schedulesSelected
+                      ? _AssistantSidebarSection.chat
+                      : _AssistantSidebarSection.schedules,
                 );
               },
             ),
@@ -1288,25 +1292,31 @@ class _AssistantPageState extends State<AssistantPage> {
                   },
             entries: [
               for (final item in group.value)
-                AssistantSessionEntry(
-                  id: item.id,
-                  title: item.title,
-                  timeLabel: assistantConversationTimeLabel(item),
-                  selected: item.id == controller.currentSessionId,
-                  enabled: !controller.isBusy,
-                  onTap: controller.isBusy
-                      ? null
-                      : () {
-                          if (closeDrawer) {
-                            _closeSidebarDrawer();
-                          }
-                          unawaited(_selectConversation(item.id));
-                        },
-                  onMove: () =>
-                      moveAssistantConversation(context, controller, item),
-                  onRename: () => _renameConversation(item),
-                  onDelete: () => _deleteConversation(item),
-                ),
+                () {
+                  final isCurrent = item.id == controller.currentSessionId;
+                  final canTap =
+                      !controller.isBusy ||
+                      (_showingSidebarUtility && isCurrent);
+                  return AssistantSessionEntry(
+                    id: item.id,
+                    title: item.title,
+                    timeLabel: assistantConversationTimeLabel(item),
+                    selected: !_showingSidebarUtility && isCurrent,
+                    enabled: canTap,
+                    onTap: !canTap
+                        ? null
+                        : () {
+                            if (closeDrawer) {
+                              _closeSidebarDrawer();
+                            }
+                            unawaited(_selectConversation(item.id));
+                          },
+                    onMove: () =>
+                        moveAssistantConversation(context, controller, item),
+                    onRename: () => _renameConversation(item),
+                    onDelete: () => _deleteConversation(item),
+                  );
+                }(),
             ],
           ),
       ],
@@ -1360,6 +1370,7 @@ class _AssistantPageState extends State<AssistantPage> {
     if (_showingSidebarUtility) {
       setState(() => _sidebarSection = _AssistantSidebarSection.chat);
     }
+    if (id == widget.controller.currentSessionId) return;
     try {
       await widget.controller.openConversation(id);
     } catch (_) {
@@ -1901,104 +1912,120 @@ class _AssistantPageState extends State<AssistantPage> {
       unawaited(call.start());
     }
     if (!mounted) return;
-    await showAppBottomSheet<void>(
+    await showAdaptiveSheet<void>(
       context: context,
+      backgroundColor: context.appColors.card,
       builder: (sheetContext) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(AppMetrics.spaceLg),
-          child: ListenableBuilder(
-            listenable: call,
-            builder: (context, _) {
-              final theme = Theme.of(context);
-              final statusLabel = switch (call.phase) {
-                AssistantCallPhase.idle => '已挂断',
-                AssistantCallPhase.starting => '正在连接…',
-                AssistantCallPhase.listening => '正在聆听…',
-                AssistantCallPhase.transcribing => '正在识别语音…',
-                AssistantCallPhase.speaking => '正在播报回复…',
-                AssistantCallPhase.error => call.error ?? '通话发生异常',
-              };
-              return Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text('语音通话', style: theme.textTheme.titleMedium),
-                  const SizedBox(height: AppMetrics.spaceSm),
-                  Text(
-                    statusLabel,
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      color: call.phase == AssistantCallPhase.error
-                          ? context.appColors.error
-                          : context.appColors.textSecondary,
-                    ),
+        top: false,
+        child: ListenableBuilder(
+          listenable: call,
+          builder: (context, _) {
+            final theme = Theme.of(context);
+            final statusLabel = switch (call.phase) {
+              AssistantCallPhase.idle => '已挂断',
+              AssistantCallPhase.starting => '正在连接…',
+              AssistantCallPhase.listening => '正在聆听…',
+              AssistantCallPhase.transcribing => '正在识别语音…',
+              AssistantCallPhase.speaking => '正在播报回复…',
+              AssistantCallPhase.error => call.error ?? '通话发生异常',
+            };
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const AppDialogHeader(
+                  title: Text('语音通话'),
+                  bottomGap: AppMetrics.spaceSm,
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    AppMetrics.dialogHorizontalPadding,
+                    0,
+                    AppMetrics.dialogHorizontalPadding,
+                    AppMetrics.dialogBottomPadding,
                   ),
-                  if (call.transcript.trim().isNotEmpty) ...[
-                    const SizedBox(height: AppMetrics.spaceMd),
-                    Text(
-                      '你：${call.transcript}',
-                      style: theme.textTheme.bodySmall,
-                    ),
-                  ],
-                  if (call.reply.trim().isNotEmpty) ...[
-                    const SizedBox(height: AppMetrics.spaceXs),
-                    Text(
-                      '助手：${call.reply}',
-                      maxLines: 4,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.bodySmall,
-                    ),
-                  ],
-                  const SizedBox(height: AppMetrics.spaceLg),
-                  Wrap(
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    alignment: WrapAlignment.spaceEvenly,
-                    spacing: AppMetrics.spaceMd,
-                    runSpacing: AppMetrics.spaceSm,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      OutlinedButton.icon(
-                        onPressed: call.active
-                            ? () => unawaited(call.setMuted(!call.muted))
-                            : null,
-                        icon: Icon(
-                          call.muted
-                              ? Icons.mic_off_outlined
-                              : Icons.mic_outlined,
+                      Text(
+                        statusLabel,
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          color: call.phase == AssistantCallPhase.error
+                              ? context.appColors.error
+                              : context.appColors.textSecondary,
                         ),
-                        label: Text(call.muted ? '取消静音' : '静音'),
                       ),
-                      OutlinedButton.icon(
-                        onPressed: call.active
-                            ? () => unawaited(call.setSpeaker(!call.speaker))
-                            : null,
-                        icon: Icon(
-                          call.speaker
-                              ? Icons.volume_up_outlined
-                              : Icons.volume_off_outlined,
+                      if (call.transcript.trim().isNotEmpty) ...[
+                        const SizedBox(height: AppMetrics.spaceMd),
+                        Text(
+                          '你：${call.transcript}',
+                          style: theme.textTheme.bodySmall,
                         ),
-                        label: Text(call.speaker ? '扬声器' : '听筒'),
-                      ),
-                      FilledButton.tonalIcon(
-                        onPressed: () async {
-                          if (call.active) {
-                            await call.hangUp();
-                          }
-                          if (sheetContext.mounted) {
-                            Navigator.of(sheetContext).pop();
-                          }
-                        },
-                        icon: Icon(
-                          call.active
-                              ? Icons.call_end_rounded
-                              : Icons.close_rounded,
+                      ],
+                      if (call.reply.trim().isNotEmpty) ...[
+                        const SizedBox(height: AppMetrics.spaceXs),
+                        Text(
+                          '助手：${call.reply}',
+                          maxLines: 4,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.bodySmall,
                         ),
-                        label: Text(call.active ? '挂断' : '关闭'),
+                      ],
+                      const SizedBox(height: AppMetrics.spaceLg),
+                      Wrap(
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        alignment: WrapAlignment.spaceEvenly,
+                        spacing: AppMetrics.spaceMd,
+                        runSpacing: AppMetrics.spaceSm,
+                        children: [
+                          OutlinedButton.icon(
+                            onPressed: call.active
+                                ? () => unawaited(call.setMuted(!call.muted))
+                                : null,
+                            icon: Icon(
+                              call.muted
+                                  ? Icons.mic_off_outlined
+                                  : Icons.mic_outlined,
+                            ),
+                            label: Text(call.muted ? '取消静音' : '静音'),
+                          ),
+                          OutlinedButton.icon(
+                            onPressed: call.active
+                                ? () =>
+                                      unawaited(call.setSpeaker(!call.speaker))
+                                : null,
+                            icon: Icon(
+                              call.speaker
+                                  ? Icons.volume_up_outlined
+                                  : Icons.volume_off_outlined,
+                            ),
+                            label: Text(call.speaker ? '扬声器' : '听筒'),
+                          ),
+                          FilledButton.tonalIcon(
+                            onPressed: () async {
+                              if (call.active) {
+                                await call.hangUp();
+                              }
+                              if (sheetContext.mounted) {
+                                Navigator.of(sheetContext).pop();
+                              }
+                            },
+                            icon: Icon(
+                              call.active
+                                  ? Icons.call_end_rounded
+                                  : Icons.close_rounded,
+                            ),
+                            label: Text(call.active ? '挂断' : '关闭'),
+                          ),
+                        ],
                       ),
                     ],
                   ),
-                ],
-              );
-            },
-          ),
+                ),
+              ],
+            );
+          },
         ),
       ),
     );
@@ -2458,21 +2485,18 @@ class _EditMessageDialogState extends State<_EditMessageDialog> {
   }
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
-    title: const Text('编辑后重发'),
+  Widget build(BuildContext context) => AppDialog(
+    title: '编辑后重发',
     scrollable: true,
-    insetPadding: const EdgeInsets.all(AppMetrics.spaceLg),
-    content: SizedBox(
-      width: 560,
-      child: TextField(
-        key: const Key('assistant-edit-message-input'),
-        controller: _controller,
-        minLines: 3,
-        maxLines: 6,
-        autofocus: true,
-        onChanged: (_) => setState(() {}),
-        decoration: const InputDecoration(labelText: '消息内容'),
-      ),
+    maxWidth: 560,
+    content: TextField(
+      key: const Key('assistant-edit-message-input'),
+      controller: _controller,
+      minLines: 3,
+      maxLines: 6,
+      autofocus: true,
+      onChanged: (_) => setState(() {}),
+      decoration: const InputDecoration(labelText: '消息内容'),
     ),
     actions: [
       TextButton(

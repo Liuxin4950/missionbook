@@ -4,6 +4,7 @@ import '../../../application/assistant/fixed_schedule_import.dart';
 import '../../../application/assistant/missionbook_bridge.dart';
 import '../../../application/assistant/bridge_business.dart';
 import '../operations/assistant_operation_card.dart' show assistantToolLabel;
+import '../../../core/layout/app_layout.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../widgets/app_sheets.dart';
 
@@ -97,8 +98,8 @@ class DevelopmentReview extends StatelessWidget {
           ];
     final applied = await showAppDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('核对未确认的写入'),
+      builder: (context) => AppDialog(
+        title: '核对未确认的写入',
         scrollable: true,
         content: Text('请先在应用内核对以下数据。确认结果后将恢复写入权限。\n\n${details.join('\n')}'),
         actions: [
@@ -128,25 +129,32 @@ class DevelopmentReview extends StatelessWidget {
 
   Future<void> _review(BuildContext context, BridgeProposal plan) async {
     final business = plan.business;
-    final choice = await showAppBottomSheet<bool>(
+    final choice = await showAdaptiveSheet<bool>(
       context: context,
       isScrollControlled: true,
-      useSafeArea: true,
       showDragHandle: true,
+      dialogMaxWidth: AppLayout.detailPaneMaxWidth,
       builder: (context) => business != null
           ? _BusinessSheet(operation: business)
           : SafeArea(
-              child: SizedBox(
-                height: MediaQuery.sizeOf(context).height * .68,
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxHeight: MediaQuery.sizeOf(context).height * .68,
+                ),
                 child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Text(
-                      '新增 ${plan.schedule!.items.length} 项固定任务 · 上海时间',
-                      style: Theme.of(context).textTheme.titleMedium,
+                    AppDialogHeader(
+                      title: Text(
+                        '新增 ${plan.schedule!.items.length} 项固定任务 · 上海时间',
+                      ),
+                      bottomGap: AppMetrics.spaceSm,
                     ),
-                    const Divider(),
-                    Expanded(
+                    const Divider(height: 1),
+                    Flexible(
                       child: ListView.builder(
+                        shrinkWrap: true,
                         itemCount: plan.schedule!.items.length,
                         itemBuilder: (context, index) {
                           final item = plan.schedule!.items[index];
@@ -168,22 +176,17 @@ class DevelopmentReview extends StatelessWidget {
                         },
                       ),
                     ),
-                    Padding(
-                      padding: const EdgeInsets.all(AppMetrics.spaceMd),
-                      child: Wrap(
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        spacing: AppMetrics.spaceMd,
-                        children: [
-                          TextButton(
-                            onPressed: () => Navigator.pop(context, false),
-                            child: const Text('拒绝导入'),
-                          ),
-                          FilledButton(
-                            onPressed: () => Navigator.pop(context, true),
-                            child: const Text('确认保存'),
-                          ),
-                        ],
-                      ),
+                    AppDialogActions(
+                      actions: [
+                        TextButton(
+                          onPressed: () => Navigator.pop(context, false),
+                          child: const Text('拒绝导入'),
+                        ),
+                        FilledButton(
+                          onPressed: () => Navigator.pop(context, true),
+                          child: const Text('确认保存'),
+                        ),
+                      ],
                     ),
                   ],
                 ),

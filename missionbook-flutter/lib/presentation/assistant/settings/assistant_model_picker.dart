@@ -6,6 +6,7 @@ import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
 import '../../widgets/app_common_widgets.dart';
 import '../../widgets/app_inputs.dart';
+import '../../widgets/app_sheets.dart';
 import 'assistant_model_presentation.dart';
 
 /// 按服务分组选择模型，返回 profileId，取消返回 null。
@@ -74,7 +75,7 @@ class _AssistantModelChoicePickerState
                     ? 0
                     : AppMetrics.spaceMd,
                 AppMetrics.spaceMd,
-                6,
+                AppMetrics.spaceXs,
               ),
               child: Semantics(
                 header: true,
@@ -217,57 +218,45 @@ class _ModelPickerDialogState extends State<_ModelPickerDialog> {
 
   @override
   Widget build(BuildContext context) => Dialog(
-    insetPadding: const EdgeInsets.all(AppMetrics.spaceXl),
+    insetPadding: const EdgeInsets.all(AppMetrics.dialogHorizontalPadding),
     backgroundColor: context.appColors.card,
     clipBehavior: Clip.antiAlias,
-    constraints: const BoxConstraints(maxWidth: 460, maxHeight: 520),
+    constraints: const BoxConstraints(
+      maxWidth: AppMetrics.dialogMaxWidth,
+      maxHeight: 520,
+    ),
     child: CustomScrollView(
       shrinkWrap: true,
       slivers: [
+        SliverToBoxAdapter(
+          child: AppDialogHeader(
+            title: Text(widget.title),
+            onClose: () => Navigator.of(context).pop(),
+            closeTooltip: '取消',
+          ),
+        ),
         SliverPadding(
           padding: const EdgeInsets.fromLTRB(
-            AppMetrics.spaceXl,
-            AppMetrics.spaceXl,
-            AppMetrics.spaceXl,
-            AppMetrics.spaceLg,
+            AppMetrics.dialogHorizontalPadding,
+            0,
+            AppMetrics.dialogHorizontalPadding,
+            AppMetrics.spaceMd,
           ),
           sliver: SliverToBoxAdapter(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        widget.title,
-                        style: Theme.of(context).textTheme.titleLarge,
-                      ),
-                    ),
-                    IconButton(
-                      tooltip: '取消',
-                      onPressed: () => Navigator.of(context).pop(),
-                      icon: const Icon(
-                        Icons.close_rounded,
-                        size: AppMetrics.iconMd,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: AppMetrics.spaceMd),
-                AppSearchField(
-                  hintText: widget.searchLabel,
-                  controller: _searchController,
-                  onChanged: widget.onSearch,
-                ),
-              ],
+            child: AppSearchField(
+              hintText: widget.searchLabel,
+              controller: _searchController,
+              onChanged: widget.onSearch,
             ),
           ),
         ),
         SliverPadding(
-          padding: const EdgeInsets.symmetric(horizontal: AppMetrics.spaceXl),
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppMetrics.dialogHorizontalPadding,
+          ),
           sliver: SliverMainAxisGroup(slivers: widget.slivers),
         ),
-        const SliverToBoxAdapter(child: SizedBox(height: AppMetrics.spaceLg)),
+        const SliverToBoxAdapter(child: SizedBox(height: AppMetrics.spaceMd)),
       ],
     ),
   );
@@ -294,10 +283,10 @@ class _ModelChoiceRow extends StatelessWidget {
     child: AppInteractiveSurface(
       selected: selected,
       onTap: onTap,
-      borderRadius: 10,
+      borderRadius: AppMetrics.radiusMd,
       padding: const EdgeInsets.symmetric(
         horizontal: AppMetrics.spaceMd,
-        vertical: 10,
+        vertical: AppMetrics.spaceSm,
       ),
       child: Row(
         children: [
@@ -340,7 +329,7 @@ class _ModelChoiceRow extends StatelessWidget {
 
 Widget _emptyModels(String message) => SliverToBoxAdapter(
   child: Padding(
-    padding: const EdgeInsets.all(AppMetrics.spaceXxl),
+    padding: const EdgeInsets.symmetric(vertical: AppMetrics.spaceXl),
     child: Text(message, textAlign: TextAlign.center),
   ),
 );

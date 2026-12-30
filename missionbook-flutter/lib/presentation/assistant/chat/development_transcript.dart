@@ -998,9 +998,9 @@ class _DevelopmentFinalAnswerState extends State<DevelopmentFinalAnswer> {
     if (text.isEmpty) return;
     await showAppDialog<void>(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (context) => AppDialog(
         scrollable: true,
-        title: const Text('选择文字'),
+        title: '选择文字',
         content: SelectableText(
           text,
           style: AppTypography.proseStyle(context),

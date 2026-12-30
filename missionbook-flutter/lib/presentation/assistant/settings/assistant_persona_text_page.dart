@@ -157,44 +157,61 @@ class _AssistantPersonaTextPageState extends State<AssistantPersonaTextPage> {
       builder: (sheetContext) => SafeArea(
         top: false,
         child: SingleChildScrollView(
-          padding: const EdgeInsets.all(AppMetrics.spaceXl),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text('$_title怎么写', style: textTheme.titleLarge),
-              const SizedBox(height: AppMetrics.spaceLg),
-              _HelpBlock(
-                title: '参考示例',
-                content: _example,
-                copyLabel: '复制示例',
-                onCopy: () => _copy(_example),
-              ),
-              const SizedBox(height: AppMetrics.spaceLg),
-              _HelpBlock(
-                title: '让 AI 帮你写',
-                content: _generationPrompt,
-                copyLabel: '复制提示词',
-                onCopy: () => _copy(_generationPrompt),
-              ),
-              const SizedBox(height: AppMetrics.spaceLg),
-              Container(
-                padding: const EdgeInsets.all(AppMetrics.spaceMd),
-                decoration: BoxDecoration(
-                  color: colors.surfaceMuted,
-                  borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
+              AppDialogHeader(title: Text('$_title怎么写')),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  AppMetrics.dialogHorizontalPadding,
+                  0,
+                  AppMetrics.dialogHorizontalPadding,
+                  AppMetrics.dialogBottomPadding -
+                      AppMetrics.dialogButtonPaddedInset,
                 ),
-                child: Text(
-                  '你也可以在对话中直接告诉助手想怎么调整，助手会通过工具读取并更新此处内容。',
-                  style: textTheme.bodySmall?.copyWith(
-                    color: colors.textSecondary,
-                  ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _HelpBlock(
+                      title: '参考示例',
+                      content: _example,
+                      copyLabel: '复制示例',
+                      onCopy: () => _copy(_example),
+                    ),
+                    const SizedBox(height: AppMetrics.spaceLg),
+                    _HelpBlock(
+                      title: '让 AI 帮你写',
+                      content: _generationPrompt,
+                      copyLabel: '复制提示词',
+                      onCopy: () => _copy(_generationPrompt),
+                    ),
+                    const SizedBox(height: AppMetrics.spaceLg),
+                    Container(
+                      padding: const EdgeInsets.all(AppMetrics.spaceMd),
+                      decoration: BoxDecoration(
+                        color: colors.surfaceMuted,
+                        borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
+                      ),
+                      child: Text(
+                        '你也可以在对话中直接告诉助手想怎么调整，助手会通过工具读取并更新此处内容。',
+                        style: textTheme.bodySmall?.copyWith(
+                          color: colors.textSecondary,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(
+                      height:
+                          AppMetrics.dialogActionsGap -
+                          AppMetrics.dialogButtonPaddedInset,
+                    ),
+                    OutlinedButton(
+                      onPressed: () => Navigator.pop(sheetContext),
+                      child: const Text('知道了'),
+                    ),
+                  ],
                 ),
-              ),
-              const SizedBox(height: AppMetrics.spaceLg),
-              OutlinedButton(
-                onPressed: () => Navigator.pop(sheetContext),
-                child: const Text('知道了'),
               ),
             ],
           ),

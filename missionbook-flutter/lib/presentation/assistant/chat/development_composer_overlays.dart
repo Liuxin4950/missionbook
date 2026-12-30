@@ -950,20 +950,17 @@ Future<void> showDevelopmentFeedbackDialog(
   try {
     final text = await showAppDialog<String>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
+      builder: (dialogContext) => AppDialog(
+        title: '发送会话反馈',
         scrollable: true,
-        title: const Text('发送会话反馈'),
-        content: SizedBox(
-          width: math.min(460, MediaQuery.sizeOf(dialogContext).width - 80),
-          child: TextField(
-            controller: input,
-            autofocus: true,
-            minLines: 3,
-            maxLines: 6,
-            decoration: const InputDecoration(
-              labelText: '反馈内容',
-              hintText: '描述你对当前会话的体验、问题或建议',
-            ),
+        content: TextField(
+          controller: input,
+          autofocus: true,
+          minLines: 3,
+          maxLines: 6,
+          decoration: const InputDecoration(
+            labelText: '反馈内容',
+            hintText: '描述你对当前会话的体验、问题或建议',
           ),
         ),
         actions: [

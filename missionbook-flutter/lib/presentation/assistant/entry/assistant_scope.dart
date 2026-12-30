@@ -298,56 +298,45 @@ Future<void> showAssistantOperationReview(
         constraints: BoxConstraints(
           maxHeight: MediaQuery.sizeOf(sheetContext).height * .8,
         ),
-        child: Padding(
-          padding: const EdgeInsets.all(AppMetrics.spaceLg),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      '完整提案',
-                      style: Theme.of(sheetContext).textTheme.titleLarge,
-                    ),
-                  ),
-                  IconButton(
-                    tooltip: '关闭',
-                    onPressed: () => Navigator.of(sheetContext).pop(),
-                    icon: const Icon(
-                      Icons.close_rounded,
-                      size: AppMetrics.iconMd,
-                    ),
-                  ),
-                ],
-              ),
-              Flexible(
-                child: SingleChildScrollView(
-                  child: ListenableBuilder(
-                    listenable: controller,
-                    builder: (_, _) {
-                      final operation = controller.operationFor(callId);
-                      if (operation == null) return const Text('这份提案已失效，请重新提出');
-                      return AssistantOperationCard(
-                        key: ValueKey('review-$callId'),
-                        controller: controller,
-                        operation: operation,
-                        initiallyExpanded: true,
-                        onOpenReference: (type, id) {
-                          if (type == 'goal') {
-                            unawaited(openAssistantGoal(context, id));
-                          } else {
-                            unawaited(openAssistantMission(context, id));
-                          }
-                        },
-                      );
-                    },
-                  ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            AppDialogHeader(
+              title: const Text('完整提案'),
+              onClose: () => Navigator.of(sheetContext).pop(),
+            ),
+            Flexible(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(
+                  AppMetrics.dialogHorizontalPadding,
+                  0,
+                  AppMetrics.dialogHorizontalPadding,
+                  AppMetrics.dialogBottomPadding,
+                ),
+                child: ListenableBuilder(
+                  listenable: controller,
+                  builder: (_, _) {
+                    final operation = controller.operationFor(callId);
+                    if (operation == null) return const Text('这份提案已失效，请重新提出');
+                    return AssistantOperationCard(
+                      key: ValueKey('review-$callId'),
+                      controller: controller,
+                      operation: operation,
+                      initiallyExpanded: true,
+                      onOpenReference: (type, id) {
+                        if (type == 'goal') {
+                          unawaited(openAssistantGoal(context, id));
+                        } else {
+                          unawaited(openAssistantMission(context, id));
+                        }
+                      },
+                    );
+                  },
                 ),
               ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     ),

@@ -215,6 +215,12 @@ void main() {
       '日历选择统一使用 AppCalendar，禁止直接使用 CalendarDatePicker': RegExp(
         r'\bCalendarDatePicker\s*\(',
       ),
+      '对话框统一使用 AppDialog，禁止直接使用 AlertDialog': RegExp(
+        r'\bAlertDialog\s*\(',
+      ),
+      '对话框路由统一使用 showAppDialog，禁止直接使用 DialogRoute': RegExp(
+        r'\bDialogRoute(?:<[^>]+>)?\s*\(',
+      ),
       '开关统一使用 Switch': RegExp(r'\bSwitch\.adaptive\('),
     };
     const overlayAllowed = <String>{
