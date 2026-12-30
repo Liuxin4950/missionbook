@@ -1278,11 +1278,13 @@ class _DevelopmentComposerState extends State<DevelopmentComposer> {
     }
   }
 
-  Future<void> _selectReasoningEffort(ReasoningEffort effort) async {
+  Future<bool> _selectReasoningEffort(ReasoningEffort effort) async {
     try {
       await _controller.selectReasoningEffort(effort.name);
+      return true;
     } catch (error) {
       _showError(error);
+      return false;
     }
   }
 

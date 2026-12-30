@@ -246,6 +246,7 @@ class PlanningGoalSnapshot {
     this.revision = 1,
     required this.objective,
     this.phase = PlanningGoalPhase.active,
+    this.autoContinue = true,
     List<PlanningGoalStep> steps = const [],
     List<PlanningGoalCriterion> criteria = const [],
     this.roundsStarted = 0,
@@ -265,6 +266,7 @@ class PlanningGoalSnapshot {
   final int revision;
   final String objective;
   final PlanningGoalPhase phase;
+  final bool autoContinue;
   final List<PlanningGoalStep> steps;
   final List<PlanningGoalCriterion> criteria;
   final int roundsStarted;
@@ -291,6 +293,7 @@ class PlanningGoalSnapshot {
     int? revision,
     String? objective,
     PlanningGoalPhase? phase,
+    bool? autoContinue,
     List<PlanningGoalStep>? steps,
     List<PlanningGoalCriterion>? criteria,
     int? roundsStarted,
@@ -306,6 +309,7 @@ class PlanningGoalSnapshot {
     revision: revision ?? this.revision,
     objective: objective ?? this.objective,
     phase: phase ?? this.phase,
+    autoContinue: autoContinue ?? this.autoContinue,
     steps: steps ?? this.steps,
     criteria: criteria ?? this.criteria,
     roundsStarted: roundsStarted ?? this.roundsStarted,
@@ -326,6 +330,7 @@ class PlanningGoalSnapshot {
     'revision': revision,
     'objective': objective,
     'phase': phase.name,
+    'autoContinue': autoContinue,
     'steps': [for (final s in steps) s.toJson()],
     'criteria': [for (final c in criteria) c.toJson()],
     'roundsStarted': roundsStarted,
@@ -358,6 +363,9 @@ class PlanningGoalSnapshot {
           : 1,
       objective: objective,
       phase: phase,
+      autoContinue: map['autoContinue'] is bool
+          ? map['autoContinue']! as bool
+          : true,
       steps: rawSteps is List
           ? [for (final item in rawSteps) ?PlanningGoalStep.fromJson(item)]
           : const [],
@@ -675,6 +683,26 @@ Future<PlanningGoalVerificationReport> verifyPlanningGoal({
 
 /// 构造当前持续目标的会话上下文，让模型知道本轮处于持续目标模式。
 String buildPlanningGoalContext(PlanningGoalSnapshot goal) {
+  if (!goal.autoContinue) {
+    final buffer = StringBuffer()
+      ..writeln('当前会话已建立执行计划（${goal.phase.label}）：${goal.objective}');
+    if (goal.steps.isNotEmpty) {
+      buffer.writeln(
+        '步骤进度（${goal.completedStepCount}/${goal.steps.length}）：'
+        '${goal.steps.map((s) => '[${s.status.label}] ${s.title}').join('；')}',
+      );
+    }
+    if (goal.criteria.isNotEmpty) {
+      buffer.writeln('验收标准：${goal.criteria.map((c) => c.description).join('；')}');
+    }
+    if (goal.blockedReason case final blocked?) {
+      buffer.writeln('上次受阻原因：${blocked.message}');
+    }
+    buffer.write(
+      '可按需调用 planningGoal(method="update") 同步步骤；完成后可选调用 planningGoal(method="post", scope="verify") 提交核对依据。',
+    );
+    return buffer.toString().trim();
+  }
   final buffer = StringBuffer()
     ..writeln('当前会话已开启持续目标（${goal.phase.label}）：${goal.objective}')
     ..writeln('已推进 ${goal.roundsStarted}/${goal.maxGoalRounds} 轮。');

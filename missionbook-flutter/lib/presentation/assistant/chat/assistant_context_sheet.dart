@@ -1,7 +1,6 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../../../application/assistant/assistant_controller.dart';
 import '../../../application/assistant/development_mode_controller.dart';
@@ -67,9 +66,12 @@ class ChatUsageControl extends StatefulWidget {
 
 class _ChatUsageControlState extends State<ChatUsageControl> {
   final _menu = MenuController();
+  final _anchor = GlobalKey<ComposerPopoverAnchorState>();
 
   void _toggle() {
-    if (_menu.isOpen) {
+    if (_menu.isOpen && (_anchor.currentState?.isReversing ?? false)) {
+      _anchor.currentState?.reveal();
+    } else if (_menu.isOpen) {
       _menu.close();
     } else if (usesDesktopMenus) {
       _menu.open();
@@ -97,59 +99,37 @@ class _ChatUsageControlState extends State<ChatUsageControl> {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final ratio = widget.ratio().clamp(0.0, 1.0);
-    return RawMenuAnchor(
+    return ComposerPopoverAnchor(
+      key: _anchor,
       controller: _menu,
-      consumeOutsideTaps: true,
-      overlayBuilder: (context, info) {
-        final viewPadding = MediaQuery.viewPaddingOf(context);
-        final viewInsets = MediaQuery.viewInsetsOf(context);
-        final safeTop = viewPadding.top;
-        final safeBottom = math.max(viewPadding.bottom, viewInsets.bottom);
+      overlayBuilder: (context, info, _) {
         final appColors = context.appColors;
         final textScale = MediaQuery.textScalerOf(context).scale(1);
         final desiredWidth = (288.0 * textScale.clamp(1.0, 1.25)).clamp(
           288.0,
           340.0,
         );
-        return CustomSingleChildLayout(
-          delegate: ComposerPopoverLayoutDelegate(
-            anchorRect: info.anchorRect,
-            safeTop: safeTop,
-            safeBottom: safeBottom,
-          ),
-          child: FocusScope(
-            autofocus: true,
-            onKeyEvent: (_, event) {
-              if (event is KeyDownEvent &&
-                  event.logicalKey == LogicalKeyboardKey.escape) {
-                _menu.close();
-                return KeyEventResult.handled;
-              }
-              return KeyEventResult.ignored;
-            },
-            child: TapRegion(
-              groupId: info.tapRegionGroupId,
-              consumeOutsideTaps: true,
-              onTapOutside: (_) => _menu.close(),
-              child: LayoutBuilder(
-                builder: (context, constraints) => Material(
-                  color: appColors.card,
-                  surfaceTintColor: Colors.transparent,
-                  elevation: 6,
-                  shadowColor: appColors.shadow,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(AppMetrics.radiusLg),
-                    side: BorderSide(color: appColors.hairline),
-                  ),
-                  clipBehavior: Clip.antiAlias,
-                  child: SizedBox(
-                    width: math.min(desiredWidth, constraints.maxWidth),
-                    child: ListenableBuilder(
-                      listenable: widget.listenable,
-                      builder: (context, _) =>
-                          widget.panelBuilder(context, _menu.close),
-                    ),
-                  ),
+        return TapRegion(
+          groupId: info.tapRegionGroupId,
+          consumeOutsideTaps: true,
+          onTapOutside: (_) => _menu.close(),
+          child: LayoutBuilder(
+            builder: (context, constraints) => Material(
+              color: appColors.card,
+              surfaceTintColor: Colors.transparent,
+              elevation: 6,
+              shadowColor: appColors.shadow,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(AppMetrics.radiusLg),
+                side: BorderSide(color: appColors.hairline),
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: SizedBox(
+                width: math.min(desiredWidth, constraints.maxWidth),
+                child: ListenableBuilder(
+                  listenable: widget.listenable,
+                  builder: (context, _) =>
+                      widget.panelBuilder(context, _menu.close),
                 ),
               ),
             ),
@@ -471,10 +451,7 @@ class _UsagePanel extends StatelessWidget {
                 IconButton(
                   tooltip: '关闭用量面板',
                   onPressed: onClose,
-                  icon: const Icon(
-                    Icons.close_rounded,
-                    size: AppMetrics.iconSm,
-                  ),
+                  icon: const Icon(Icons.close_rounded),
                 ),
               ],
             ),

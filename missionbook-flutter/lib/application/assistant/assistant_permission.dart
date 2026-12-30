@@ -136,7 +136,8 @@ AssistantPermissionDecision decideAssistantToolPermission({
       }
     }
   }
-  if (canonicalName == 'forgetNote') {
+  if (canonicalName == 'forgetNote' &&
+      permissionMode != AssistantPermissionMode.full) {
     return const AssistantPermissionDecision(
       AssistantPermissionOutcome.confirm,
       reasonCode: 'confirm_forget_note',
@@ -184,6 +185,7 @@ AssistantPermissionDecision decideAssistantToolPermission({
   }
 
   if (canonicalName == 'markPlanningFile' ||
+      canonicalName == 'startPlanningGoal' ||
       canonicalName == 'updatePlanningGoal' ||
       canonicalName == 'verifyPlanningGoal' ||
       canonicalName == 'blockPlanningGoal') {

@@ -113,8 +113,13 @@ class _ActiveMissionsBarState extends State<ActiveMissionsBar>
                 Flexible(
                   child: ListView(
                     shrinkWrap: true,
-                    padding: const EdgeInsets.only(
-                      bottom: AppMetrics.dialogBottomPadding,
+                    padding: const EdgeInsets.fromLTRB(
+                      AppMetrics.dialogHorizontalPadding -
+                          AppMetrics.rowHorizontalInset,
+                      0,
+                      AppMetrics.dialogHorizontalPadding -
+                          AppMetrics.rowHorizontalInset,
+                      AppMetrics.dialogBottomPadding,
                     ),
                     children: [
                       for (final detail in active)

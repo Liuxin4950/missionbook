@@ -5,7 +5,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/application/assistant/assistant_provider_catalog.dart';
 import 'package:mission_book/core/theme/app_theme.dart';
 import 'package:mission_book/core/theme/app_tokens.dart';
+import 'package:mission_book/presentation/assistant/chat/assistant_context_sheet.dart';
 import 'package:mission_book/presentation/assistant/settings/assistant_model_picker.dart';
+import 'package:mission_book/presentation/missions/execution/execution_widgets.dart';
+import 'package:mission_book/presentation/widgets/app_common_widgets.dart';
 import 'package:mission_book/presentation/widgets/app_date_picker.dart';
 import 'package:mission_book/presentation/widgets/app_inputs.dart';
 import 'package:mission_book/presentation/widgets/app_sheets.dart';
@@ -98,9 +101,17 @@ void main() {
       expect(dialogRect.height, lessThan(220));
 
       if (hasClose) {
-        final closeButton = find.byTooltip('关闭');
+        final closeSurface = find.byTooltip('关闭');
+        final closeButton = find.ancestor(
+          of: closeSurface,
+          matching: find.byType(IconButton),
+        );
         final closeRect = tester.getRect(closeButton);
         expect(closeRect.size, const Size.square(AppMetrics.touchTargetMin));
+        expect(
+          tester.getSize(closeSurface),
+          const Size.square(AppMetrics.iconButtonSurface),
+        );
         expect(closeRect.center.dy, closeTo(titleRect.center.dy, 0.5));
         expect(
           dialogRect.right - closeRect.right,
@@ -211,13 +222,23 @@ void main() {
       ).first;
       final dialogRect = tester.getRect(dialogBox);
       final titleRect = tester.getRect(find.text('新会话默认模型'));
-      final closeRect = tester.getRect(find.byTooltip('取消'));
+      final closeSurface = find.byTooltip('取消');
+      final closeButton = find.ancestor(
+        of: closeSurface,
+        matching: find.byType(IconButton),
+      );
+      final closeRect = tester.getRect(closeButton);
       final searchRect = tester.getRect(find.byType(AppSearchField));
 
       expect(titleRect.top - dialogRect.top, AppMetrics.dialogTopPadding);
       expect(
         titleRect.left - dialogRect.left,
         AppMetrics.dialogHorizontalPadding,
+      );
+      expect(closeRect.size, const Size.square(AppMetrics.touchTargetMin));
+      expect(
+        tester.getSize(closeSurface),
+        const Size.square(AppMetrics.iconButtonSurface),
       );
       expect(closeRect.center.dy, closeTo(titleRect.center.dy, 0.5));
       expect(
@@ -346,6 +367,128 @@ void main() {
     expect(okSurface.top - lastDayCircle.bottom, lessThanOrEqualTo(24));
     expect(dialogRect.bottom - okSurface.bottom, AppMetrics.dialogBottomPadding);
     expect(dialogRect.height, lessThanOrEqualTo(430));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('AppDropdownFormField 选项间留有 4dp 间隔且总行高满足 48dp', (tester) async {
+    await tester.pumpWidget(
+      _host(
+        AppDropdownFormField<String>(
+          initialValue: 'a',
+          items: const [
+            DropdownMenuItem(value: 'a', child: Text('选项甲')),
+            DropdownMenuItem(value: 'b', child: Text('选项乙')),
+          ],
+          onChanged: (_) {},
+        ),
+      ),
+    );
+    await tester.tap(find.byType(AppDropdownFormField<String>));
+    await tester.pumpAndSettle();
+
+    final optionA = find.widgetWithText(AppSelectionOption, '选项甲');
+    final optionB = find.widgetWithText(AppSelectionOption, '选项乙');
+    final surfaceA = tester.getRect(
+      find.descendant(of: optionA, matching: find.byType(Material)).first,
+    );
+    final surfaceB = tester.getRect(
+      find.descendant(of: optionB, matching: find.byType(Material)).first,
+    );
+    expect(tester.getSize(optionA).height, greaterThanOrEqualTo(AppMetrics.touchTargetMin));
+    expect(surfaceB.top - surfaceA.bottom, AppMetrics.spaceXs);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('ExecutionPauseDialog 复用 AppDialog 间距契约', (tester) async {
+    await tester.pumpWidget(
+      _host(
+        Builder(
+          builder: (context) => TextButton(
+            onPressed: () => ExecutionPauseDialog.show(context),
+            child: const Text('暂停'),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('暂停'));
+    await tester.pumpAndSettle();
+    final dialogBox = find
+        .descendant(
+          of: find.byType(ExecutionPauseDialog),
+          matching: find.byType(Material),
+        )
+        .first;
+    final dialogRect = tester.getRect(dialogBox);
+    final titleRect = tester.getRect(find.text('暂停任务'));
+    final messageRect = tester.getRect(find.text('需要记录暂停原因吗？可选填，确认后暂停计时。'));
+    expect(titleRect.top - dialogRect.top, AppMetrics.dialogTopPadding);
+    expect(titleRect.left - dialogRect.left, AppMetrics.dialogHorizontalPadding);
+    expect(messageRect.top - titleRect.bottom, AppMetrics.dialogTitleGap);
+    expect(tester.takeException(), isNull);
+  });
+
+  test('menuTheme 与 popupMenuTheme 共享对称外边距（叠加 2dp 项边距凑齐 8dp）', () {
+    const expected = EdgeInsets.symmetric(
+      horizontal: AppMetrics.spaceSm,
+      vertical: AppMetrics.spaceSm - AppMetrics.spaceXs / 2,
+    );
+    for (final theme in [AppTheme.light, AppTheme.dark]) {
+      expect(theme.menuTheme.style?.padding?.resolve({}), expected);
+      expect(theme.popupMenuTheme.menuPadding, expected);
+    }
+  });
+
+  testWidgets('AppInteractiveSurface 与 ChatUsageControl 响应减少动效', (
+    tester,
+  ) async {
+    final notifier = ValueNotifier(0);
+    addTearDown(notifier.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light,
+        home: MediaQuery(
+          data: const MediaQueryData(
+            size: Size(1280, 800),
+            disableAnimations: true,
+          ),
+          child: Scaffold(
+            body: Column(
+              children: [
+                AppInteractiveSurface(
+                  onTap: () {},
+                  child: const Text('交互行'),
+                ),
+                ChatUsageControl(
+                  buttonKey: const Key('usage-anchor'),
+                  listenable: notifier,
+                  ratio: () => 0.4,
+                  tooltip: '用量',
+                  panelBuilder: (_, onClose) => TextButton(
+                    onPressed: onClose,
+                    child: const Text('用量详情'),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    final rowMaterial = tester.widget<Material>(
+      find
+          .descendant(
+            of: find.byType(AppInteractiveSurface),
+            matching: find.byType(Material),
+          )
+          .first,
+    );
+    expect(rowMaterial.animationDuration, Duration.zero);
+    await tester.tap(find.byKey(const Key('usage-anchor')));
+    await tester.pump();
+    expect(find.text('用量详情'), findsOneWidget);
+    await tester.tap(find.text('用量详情'));
+    await tester.pump();
+    expect(find.text('用量详情'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 }

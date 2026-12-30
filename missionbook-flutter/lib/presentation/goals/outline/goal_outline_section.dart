@@ -1,3 +1,4 @@
+import '../../widgets/app_inputs.dart';
 import '../../widgets/app_menu.dart';
 import '../../widgets/app_chrome.dart';
 import '../../../domain/entities/record_entities.dart';
@@ -283,81 +284,14 @@ class GoalOutlineSectionState extends State<GoalOutlineSection>
             if (shown.length > 6 || _searchController.text.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.only(bottom: AppMetrics.spaceSm),
-                child: ListenableBuilder(
-                  listenable: _searchFocus,
-                  builder: (context, _) => Stack(
-                    alignment: Alignment.center,
-                    children: [
-                      Positioned.fill(
-                        top: AppMetrics.spaceSm,
-                        bottom: AppMetrics.spaceSm,
-                        child: DecoratedBox(
-                          key: const Key('goal-node-search-surface'),
-                          decoration: BoxDecoration(
-                            color: context.appColors.card,
-                            borderRadius: BorderRadius.circular(
-                              AppMetrics.radiusMd,
-                            ),
-                            border: Border.all(
-                              color: _searchFocus.hasFocus
-                                  ? context.appColors.primary
-                                  : context.appColors.hairline,
-                              width: _searchFocus.hasFocus
-                                  ? AppMetrics.strokeFocus
-                                  : AppMetrics.strokeThin,
-                            ),
-                          ),
-                        ),
-                      ),
-                      TextField(
-                        key: const Key('goal-node-search'),
-                        controller: _searchController,
-                        focusNode: _searchFocus,
-                        style: theme.textTheme.bodyLarge,
-                        textAlignVertical: TextAlignVertical.center,
-                        textInputAction: TextInputAction.search,
-                        onSubmitted: (_) => FocusScope.of(context).unfocus(),
-                        onChanged: (_) => setState(() {}),
-                        decoration: InputDecoration(
-                          hintText: '搜索节点',
-                          filled: false,
-                          border: InputBorder.none,
-                          enabledBorder: InputBorder.none,
-                          focusedBorder: InputBorder.none,
-                          alignLabelWithHint: false,
-                          isDense: true,
-                          constraints: const BoxConstraints(
-                            minHeight: AppMetrics.touchTargetMin,
-                          ),
-                          contentPadding: const EdgeInsets.symmetric(
-                            horizontal: AppMetrics.spaceMd,
-                            vertical: AppMetrics.spaceSm,
-                          ),
-                          prefixIconConstraints: const BoxConstraints(
-                            minWidth: AppMetrics.touchTargetMin,
-                            minHeight: AppMetrics.touchTargetMin,
-                          ),
-                          hintStyle: theme.textTheme.bodySmall,
-                          prefixIcon: const Icon(
-                            Icons.search_rounded,
-                            size: AppMetrics.iconSm,
-                          ),
-                          suffixIcon: _searchController.text.isEmpty
-                              ? null
-                              : IconButton(
-                                  tooltip: '清除节点搜索',
-                                  onPressed: () => setState(() {
-                                    _searchController.clear();
-                                  }),
-                                  icon: const Icon(
-                                    Icons.close_rounded,
-                                    size: AppMetrics.iconSm,
-                                  ),
-                                ),
-                        ),
-                      ),
-                    ],
-                  ),
+                child: AppSearchField(
+                  fieldKey: const Key('goal-node-search'),
+                  controller: _searchController,
+                  focusNode: _searchFocus,
+                  hintText: '搜索节点',
+                  onChanged: (_) => setState(() {}),
+                  onSubmitted: (_) => FocusScope.of(context).unfocus(),
+                  onClear: () => setState(() {}),
                 ),
               ),
             if (_operationError != null)

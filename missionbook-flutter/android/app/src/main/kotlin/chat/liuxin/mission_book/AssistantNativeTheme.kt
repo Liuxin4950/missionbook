@@ -85,7 +85,7 @@ internal object AssistantNativeTheme {
     const val overlayIcon = 20
     const val overlayMenuIcon = 18
     const val overlayStatusIcon = 16
-    private const val overlayIconDiameter = 32
+    private const val overlayIconDiameter = 36
     const val overlayMenuWidth = 160
     const val overlayPanelWidth = 280
     const val overlayMinWidth = 240

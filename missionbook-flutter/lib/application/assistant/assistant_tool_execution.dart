@@ -164,22 +164,25 @@ extension _AssistantToolExecution on AssistantTools {
         if (result is! Map || result['recordId'] != input['recordId']) {
           return null;
         }
+        if (result['evidenceId'] is String &&
+            result['deadlineStatus'] is String) {
+          return ToolOutput.success(receipt.resultJson);
+        }
         final detail = await _missions.findDetail(
           missionId: input['missionId'] as String,
         );
         if (detail == null) return null;
-        final submittedAt = detail.evidence
+        final savedEvidence = detail.evidence
             .where((item) => item.sourceRecordId == input['recordId'])
-            .map((item) => item.submittedAt)
             .firstOrNull;
+        if (savedEvidence == null) return null;
+        final submittedAt = savedEvidence.submittedAt;
         final deadline = detail.schedule.evidenceDeadlineAt;
         final missed =
             detail.failures.any(
               (failure) => failure.trigger == evidenceDeadlineMissedTrigger,
             ) ||
-            (deadline != null &&
-                submittedAt != null &&
-                !submittedAt.isBefore(deadline));
+            (deadline != null && !submittedAt.isBefore(deadline));
         final deadlineResult = deadline == null
             ? EvidenceSubmissionResult.noDeadline
             : missed
@@ -188,6 +191,7 @@ extension _AssistantToolExecution on AssistantTools {
         return ToolOutput.success(
           jsonEncode({
             ...Map<String, Object?>.from(result),
+            'evidenceId': savedEvidence.id,
             'deadlineStatus': evidenceDeadlineStatus(deadlineResult),
           }),
         );
@@ -361,7 +365,7 @@ extension _AssistantToolExecution on AssistantTools {
         operationId: plan.callId ?? resolvedOperationId,
       );
       if (page['status'] != 'blocked') {
-        await _recordAdoptedSkill(prepared, plan);
+        await _recordAdoptedSkill(prepared, plan, page);
       }
       final rawAdjustments = prepared.snapshot['userAdjustmentsByItemId'];
       final adjustments = rawAdjustments is Map && rawAdjustments.isNotEmpty
@@ -404,29 +408,36 @@ extension _AssistantToolExecution on AssistantTools {
   Future<void> _recordAdoptedSkill(
     PreparedToolCall prepared,
     ScheduleProposal plan,
+    Map<String, Object?> page,
   ) async {
-    final knowledge = _knowledge;
-    if (knowledge == null) return;
     final rawApplied = prepared.snapshot['appliedSkill'];
     if (rawApplied is! Map) return;
-    final skillId = rawApplied['skillId'];
-    final revision = rawApplied['revision'];
-    final itemIds = rawApplied['itemIds'];
-    if (skillId is! String || revision is! int || itemIds is! List) return;
-    final expectedOutcome = rawApplied['expectedOutcome'] as String?;
-    final rawAdjustments = prepared.snapshot['userAdjustmentsByItemId'];
-    final adjustmentsByItem = rawAdjustments is Map
-        ? Map<String, Object?>.from(rawAdjustments)
-        : const <String, Object?>{};
+    final knowledge = _knowledge;
+    final applications = <Map<String, Object?>>[];
+    page['skillApplications'] = applications;
+    if (knowledge == null) {
+      page['skillWarning'] = '计划已保存，当前无法登记技能。请勿重复排期。';
+      return;
+    }
     try {
-      if (!await knowledge.isAutoLearningEnabled()) return;
+      final skillId = rawApplied['skillId'] as String;
+      final revision = rawApplied['revision'] as int;
+      final itemIds = rawApplied['itemIds'] as List;
+      final expectedOutcome = rawApplied['expectedOutcome'] as String?;
+      final adjustmentsByItem =
+          prepared.snapshot['userAdjustmentsByItemId'] as Map?;
+
+      if (!await knowledge.isAutoLearningEnabled()) {
+        page['skillWarning'] = '计划已保存，自动学习已关闭，未登记技能。请勿重复排期。';
+        return;
+      }
       for (final entry in plan.items) {
         if (entry.isSkip || !itemIds.contains(entry.id)) continue;
         final goalId = entry.isCreation
             ? entry.creation!.mission.goalId
             : entry.original?.mission.goalId;
-        final itemAdjustments = adjustmentsByItem[entry.id];
-        await knowledge.recordSkillApplication(
+        final itemAdjustments = adjustmentsByItem?[entry.id];
+        final record = await knowledge.recordSkillApplication(
           skillId: skillId,
           skillRevision: revision,
           missionId: entry.missionId,
@@ -436,10 +447,16 @@ extension _AssistantToolExecution on AssistantTools {
               ? Map<String, Object?>.from(itemAdjustments)
               : null,
         );
+        applications.add({
+          'itemId': entry.id,
+          'missionId': record.missionId,
+          'goalId': ?record.goalId,
+          'applicationId': record.id,
+        });
         _onSkillApplicationRecorded?.call();
       }
     } catch (_) {
-      // 技能采纳记录写入失败不影响已提交的排期事实。
+      page['skillWarning'] = '计划已保存，技能登记未全部完成。仅使用已返回的 applicationId，请勿重复排期。';
     }
   }
 

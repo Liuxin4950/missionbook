@@ -126,6 +126,7 @@ class AssistantPlanningLibraryResultCard extends StatelessWidget {
           AppExpansionTile(
             key: ValueKey('library-tool-read-${fileId ?? 'result'}'),
             insetHeader: false,
+            headerHorizontalPadding: 0,
             headerVerticalPadding: AppMetrics.spaceXs,
             childrenPadding: const EdgeInsets.only(bottom: AppMetrics.spaceSm),
             title: Text(
@@ -140,6 +141,7 @@ class AssistantPlanningLibraryResultCard extends StatelessWidget {
               'library-tool-files-${data['total'] ?? receipt.files.length}',
             ),
             insetHeader: false,
+            headerHorizontalPadding: 0,
             headerVerticalPadding: AppMetrics.spaceXs,
             title: Text(
               '查看文件列表 · ${receipt.files.length} 项',
@@ -161,6 +163,7 @@ class AssistantPlanningLibraryResultCard extends StatelessWidget {
         if (text != null && readText == null)
           AppExpansionTile(
             insetHeader: false,
+            headerHorizontalPadding: 0,
             headerVerticalPadding: AppMetrics.spaceXs,
             title: Text('查看结果预览', style: textTheme.bodySmall),
             children: [SelectableText(text, style: textTheme.bodySmall)],
@@ -181,6 +184,7 @@ class AssistantPlanningLibraryResultCard extends StatelessWidget {
           AppExpansionTile(
             key: ValueKey('library-tool-html-preview-$fileId'),
             insetHeader: false,
+            headerHorizontalPadding: 0,
             headerVerticalPadding: AppMetrics.spaceXs,
             title: Text('在聊天中预览网页', style: textTheme.bodySmall),
             children: [

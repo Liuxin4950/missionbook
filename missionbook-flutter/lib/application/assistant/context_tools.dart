@@ -8,6 +8,7 @@ import '../../domain/entities/assistant_knowledge.dart';
 import '../../domain/entities/execution_entities.dart';
 import '../../domain/entities/mission_entities.dart';
 import '../../domain/entities/record_entities.dart';
+import '../../domain/repositories/repositories.dart' show GoalReader;
 import '../analysis/analysis_service.dart';
 import '../memory/assistant_knowledge_service.dart';
 import '../missions/mission_service.dart';
@@ -16,6 +17,35 @@ import '../usage/app_usage_service.dart';
 import '../web/web_service.dart';
 import 'assistant_ports.dart';
 import 'assistant_tool_router.dart';
+
+Future<String?> resolveKnowledgeGoal(
+  Map<String, Object?> input,
+  String? current,
+  GoalReader? goals,
+) async {
+  final explicit = (input['goalId'] as String?)?.trim();
+  final requested = explicit != null && explicit.isNotEmpty ? explicit : null;
+  if (current != null && requested != null && requested != current) {
+    throw const ToolRejected(
+      'goal_mismatch',
+      '当前会话已绑定其他目标，请切回对应目标或通用会话再访问该目标的笔记或技能',
+    );
+  }
+  if (requested != null &&
+      current == null &&
+      goals != null &&
+      await goals.findById(requested) == null) {
+    throw ToolRejected(
+      'not_found',
+      '目标「$requested」不存在，请先用 goal(method="get") 核对编号',
+    );
+  }
+  final effective = requested ?? current;
+  if (input['scope'] == 'goal' && effective == null) {
+    throw const ToolRejected('goal_required', '访问目标笔记或技能时请提供 goalId，或先打开对应目标');
+  }
+  return effective;
+}
 
 String _commandId(ToolContext c) =>
     const Uuid().v5(Namespace.url.value, c.idempotencyKey);
@@ -185,6 +215,7 @@ ToolHandler missionOperationLookup({required MissionService missions}) =>
 /// 提供 [knowledge] 且 [exposePrivateKnowledge]=true 时挂载（开发模式默认不暴露私人目录）。
 List<AgentTool> contextTools({
   RecordService? records,
+  GoalReader? goals,
   required MissionService missions,
   AssistantKnowledgeService? knowledge,
   SkillCatalog? builtinSkills,
@@ -230,15 +261,8 @@ List<AgentTool> contextTools({
     execute: fn,
   );
 
-  String? currentGoal(Map<String, Object?> input) {
-    final current = defaultGoalId?.call();
-    final goal = input['goalId'] as String?;
-    if ((goal != null && goal != current) ||
-        (input['scope'] == 'goal' && current == null)) {
-      throw const ToolRejected('goal_required', '请先打开对应目标，再访问它的笔记或技能');
-    }
-    return current;
-  }
+  Future<String?> resolveTargetGoal(Map<String, Object?> input) =>
+      resolveKnowledgeGoal(input, defaultGoalId?.call(), goals);
 
   KnowledgeScopeKind parseScope(Object? raw, String? goalId) {
     if (raw is String && raw.trim().isNotEmpty) {
@@ -384,17 +408,14 @@ List<AgentTool> contextTools({
                 );
                 return {'saved': true};
               case 'useRecordAsMaterial':
+                final recordId = i['recordId'] as String;
+                final missionId = i['missionId'] as String;
                 final result = await records.useAsMaterial(
-                  i['recordId'] as String,
-                  i['missionId'] as String,
+                  recordId,
+                  missionId,
                   operationId: _commandId(c),
                 );
-                return {
-                  'saved': true,
-                  'recordId': i['recordId'],
-                  'missionId': i['missionId'],
-                  'deadlineStatus': evidenceDeadlineStatus(result),
-                };
+                return result.toReceiptJson(recordId, missionId);
               case 'updateRecord':
                 final recordId = i['recordId'] as String;
                 final existing = await records.reader.readDraft(recordId);
@@ -480,7 +501,7 @@ List<AgentTool> contextTools({
                     'message': '用户已关闭记忆访问',
                   };
                 }
-                final current = currentGoal(i);
+                final current = await resolveTargetGoal(i);
                 final rawGoal = i['scope'] == 'goal' || i['goalId'] != null
                     ? current
                     : null;
@@ -529,7 +550,7 @@ List<AgentTool> contextTools({
                   ],
                 };
               case 'writeNote':
-                final current = currentGoal(i);
+                final current = await resolveTargetGoal(i);
                 final rawGoal = i['scope'] == 'goal' || i['goalId'] != null
                     ? current
                     : null;
@@ -566,7 +587,7 @@ List<AgentTool> contextTools({
                 );
                 return result.toSafeReceiptJson();
               case 'forgetNote':
-                // 固定提案经用户确认后才会执行，模型参数不能指定确认身份或替换目标。
+                // 只执行权限决策已放行的固定快照，模型不能替换目标或版本。
                 final proposal = proposalSnapshot?.call(c.callId);
                 final id = proposal?['forgetNoteId'];
                 final revision = proposal?['revision'];
@@ -633,7 +654,9 @@ List<AgentTool> contextTools({
             'type': 'string',
             'enum': ['effective', 'ineffective', 'inconclusive', 'invalidated'],
           },
-          'note': s('scope=outcome 时的实测依据（判定 effective/ineffective 时必填，须基于执行报告、评价结果与方法实际使用情况）'),
+          'note': s(
+            'scope=outcome 时的实测依据（判定 effective/ineffective 时必填，须基于执行报告、评价结果与方法实际使用情况）',
+          ),
           'search': s('目录检索关键词'),
         },
         (raw, c) {
@@ -652,7 +675,7 @@ List<AgentTool> contextTools({
                     },
                 ];
                 final privateAllowed = await knowledge.isMemoryContextEnabled();
-                final rawGoal = currentGoal(i);
+                final rawGoal = await resolveTargetGoal(i);
                 final custom = !privateAllowed
                     ? const <AssistantSkill>[]
                     : (await knowledge.listSkills(
@@ -682,7 +705,7 @@ List<AgentTool> contextTools({
                   throw const ToolRejected('memory_disabled', '已关闭记忆与个人技能访问');
                 }
                 final found = await knowledge.findSkillByName(name);
-                final current = currentGoal(i);
+                final current = await resolveTargetGoal(i);
                 if (found == null || !found.isAvailableFor(current)) {
                   throw ToolRejected('not_found', '未找到技能「$name」');
                 }
@@ -700,7 +723,7 @@ List<AgentTool> contextTools({
                     'recentApplications': [for (final a in apps) a.toJson()],
                 };
               case 'saveSkill':
-                final current = currentGoal(i);
+                final current = await resolveTargetGoal(i);
                 final rawGoal = i['scope'] == 'goal' || i['goalId'] != null
                     ? current
                     : null;
@@ -763,7 +786,8 @@ List<AgentTool> contextTools({
                 final target = i['id'] is String
                     ? await knowledge.findSkillById(i['id'] as String)
                     : await knowledge.findSkillByName(i['name'] as String);
-                if (target == null || !target.isAvailableFor(currentGoal(i))) {
+                final current = await resolveTargetGoal(i);
+                if (target == null || !target.isAvailableFor(current)) {
                   throw const ToolRejected('not_found', '未找到对应技能');
                 }
                 final result = i['mode'] == 'delete'
@@ -783,7 +807,7 @@ List<AgentTool> contextTools({
               case 'evaluateSkillOutcome':
                 await knowledge.updateSkillApplicationOutcome(
                   applicationId: i['applicationId'] as String,
-                  goalId: currentGoal(i),
+                  goalId: await resolveTargetGoal(i),
                   status: SkillOutcomeStatus.parse(i['outcomeStatus']),
                   note: i['note'] as String?,
                 );
@@ -883,7 +907,7 @@ List<AgentTool> contextTools({
               final lastDay = result.end.subtract(
                 const Duration(microseconds: 1),
               );
-              return {
+              return <String, Object?>{
                 'ok': true,
                 'range': {
                   'start': calendarDate(result.start),

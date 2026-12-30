@@ -7,9 +7,11 @@ import '../../../application/missions/mission_service.dart';
 import '../../../core/layout/app_layout.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/app_tokens.dart';
+import '../../../core/theme/colors.dart';
 import '../../../domain/entities/mission_entities.dart';
 import '../../../domain/rules/mission_edit.dart';
 import '../../../domain/rules/mission_misc_rules.dart';
+import '../../widgets/app_inputs.dart';
 import '../../widgets/app_sheets.dart';
 import '../../widgets/app_top_bar.dart';
 import '../../widgets/detail_pane.dart';
@@ -499,19 +501,23 @@ class _MissionFormPageState extends State<MissionFormPage> {
     String hint, {
     int minLines = 1,
     int maxLines = 5,
-    bool emphasized = false,
+    bool isRequired = false,
     ValueChanged<String>? onChanged,
-  }) => MissionInputLabel(
+  }) => AppLabeledField(
     label: label,
+    isRequired: isRequired,
     child: TextField(
       key: key,
       controller: controller,
       enabled: _canEdit,
       minLines: minLines,
       maxLines: maxLines,
+      textAlignVertical: minLines == 1 && maxLines == 1
+          ? TextAlignVertical.center
+          : null,
       onChanged: onChanged,
       style: Theme.of(context).textTheme.bodyLarge,
-      decoration: missionInputDecoration(context, hint: hint),
+      decoration: InputDecoration(hintText: hint),
     ),
   );
 
@@ -567,11 +573,8 @@ class _MissionFormPageState extends State<MissionFormPage> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            Text(
-                              '任务安排',
-                              style: Theme.of(context).textTheme.titleMedium,
-                            ),
-                            const SizedBox(height: AppMetrics.spaceXl),
+                            const AppSectionHeader('任务安排'),
+                            const SizedBox(height: AppMetrics.sectionGap),
                             MissionOwnershipField(
                               service: widget.missionService,
                               value: _ownership,
@@ -581,46 +584,44 @@ class _MissionFormPageState extends State<MissionFormPage> {
                                 _errorText = null;
                               }),
                             ),
-                            MissionInputLabel(
+                            AppLabeledField(
                               label: '任务名称',
-                              child: SizedBox(
-                                height: missionInputHeight(context),
-                                child: TextField(
-                                  key: const ValueKey('mission-title'),
-                                  expands: true,
-                                  minLines: null,
-                                  maxLines: null,
-                                  textAlignVertical: TextAlignVertical.center,
-                                  keyboardType: TextInputType.text,
-                                  inputFormatters: [
-                                    FilteringTextInputFormatter
-                                        .singleLineFormatter,
-                                  ],
-                                  controller: _titleController,
-                                  enabled: _canEdit,
-                                  style: Theme.of(context).textTheme.bodyLarge,
-                                  textInputAction: TextInputAction.next,
-                                  decoration: missionInputDecoration(
-                                    context,
-                                    hint: '例如：阅读 Flutter',
-                                  ),
+                              isRequired: true,
+                              child: TextField(
+                                key: const ValueKey('mission-title'),
+                                maxLines: 1,
+                                textAlignVertical: TextAlignVertical.center,
+                                keyboardType: TextInputType.text,
+                                inputFormatters: [
+                                  FilteringTextInputFormatter
+                                      .singleLineFormatter,
+                                ],
+                                controller: _titleController,
+                                enabled: _canEdit,
+                                style: Theme.of(context).textTheme.bodyLarge,
+                                textInputAction: TextInputAction.next,
+                                decoration: const InputDecoration(
+                                  hintText: '例如：阅读 Flutter',
                                 ),
                               ),
                             ),
                             const SizedBox(height: AppMetrics.sectionGap),
-                            MissionInputLabel(
-                              label: '地点（可选）',
+                            AppLabeledField(
+                              label: '地点（选填）',
                               child: TextField(
                                 key: const Key('mission-location'),
+                                maxLines: 1,
+                                textAlignVertical: TextAlignVertical.center,
                                 controller: _locationController,
                                 enabled: _canEdit,
-                                decoration: missionInputDecoration(
-                                  context,
-                                  hint: '例如：二教 A203、图书馆',
+                                style: Theme.of(context).textTheme.bodyLarge,
+                                textInputAction: TextInputAction.next,
+                                decoration: const InputDecoration(
+                                  hintText: '例如：二教 A203、图书馆',
                                 ),
                               ),
                             ),
-                            const SizedBox(height: AppMetrics.spaceXl),
+                            const SizedBox(height: AppMetrics.sectionGap),
                             MissionScheduleFields(
                               selectedDate: _scheduledDate,
                               timePolicy: _timePolicy,
@@ -650,11 +651,8 @@ class _MissionFormPageState extends State<MissionFormPage> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            Text(
-                              '完成与记录',
-                              style: Theme.of(context).textTheme.titleMedium,
-                            ),
-                            const SizedBox(height: AppMetrics.spaceXl),
+                            const AppSectionHeader('完成与记录'),
+                            const SizedBox(height: AppMetrics.sectionGap),
                             MissionEvidenceFields(
                               policy: _verificationPolicy,
                               criteriaController: _criteriaController,
@@ -681,17 +679,28 @@ class _MissionFormPageState extends State<MissionFormPage> {
                                 _errorText = null;
                               }),
                             ),
-                            const SizedBox(height: AppMetrics.spaceMd),
+                            const SizedBox(height: AppMetrics.sectionGap),
                             const Divider(height: 1),
+                            const SizedBox(height: AppMetrics.sectionGap),
                             AppExpansionTile(
                               key: const Key('mission-plan-toggle'),
+                              insetHeader: false,
+                              headerHorizontalPadding: AppMetrics.spaceLg,
+                              headerVerticalPadding: AppMetrics.spaceMd,
+                              headerBackgroundColor: Color.alphaBlend(
+                                context.appColors.surfaceMuted.withValues(
+                                  alpha: .55,
+                                ),
+                                context.appColors.card,
+                              ),
                               title: Text(
                                 '详细方案（选填）',
                                 style: Theme.of(context).textTheme.titleMedium,
                               ),
+                              subtitle: const Text('具体目标、执行步骤、备注与行动说明'),
                               initiallyExpanded: _isEditing || _isRetry,
                               childrenPadding: const EdgeInsets.only(
-                                top: AppMetrics.spaceMd,
+                                top: AppMetrics.sectionGap,
                               ),
                               expandedCrossAxisAlignment:
                                   CrossAxisAlignment.stretch,
@@ -699,7 +708,7 @@ class _MissionFormPageState extends State<MissionFormPage> {
                                 if (widget.retrySource != null)
                                   Padding(
                                     padding: const EdgeInsets.only(
-                                      bottom: AppMetrics.spaceLg,
+                                      bottom: AppMetrics.sectionGap,
                                     ),
                                     child: Text(
                                       '来自任务：${widget.retrySource!.mission.title}\n保存后创建新的尝试，原记录保持不变。',
@@ -711,10 +720,9 @@ class _MissionFormPageState extends State<MissionFormPage> {
                                   _objectiveController,
                                   '默认使用任务名称，可以单独修改',
                                   maxLines: 4,
-                                  emphasized: true,
                                   onChanged: (_) => _objectiveEdited = true,
                                 ),
-                                const SizedBox(height: AppMetrics.spaceXl),
+                                const SizedBox(height: AppMetrics.sectionGap),
                                 _field(
                                   const Key('mission-steps'),
                                   '执行步骤',
@@ -723,30 +731,27 @@ class _MissionFormPageState extends State<MissionFormPage> {
                                   minLines: 2,
                                   maxLines: 8,
                                 ),
-                                const SizedBox(height: AppMetrics.spaceXl),
+                                const SizedBox(height: AppMetrics.sectionGap),
                                 _field(
                                   const Key('mission-notes'),
                                   '方案备注',
                                   _notesController,
                                   '补充执行时需要注意的事项',
                                 ),
-                                const SizedBox(height: AppMetrics.spaceXl),
+                                const SizedBox(height: AppMetrics.sectionGap),
                                 _field(
                                   const Key('mission-description'),
                                   '任务说明',
                                   _descriptionController,
                                   '补充本次行动的范围',
-                                  emphasized: true,
                                 ),
-                                const SizedBox(height: AppMetrics.spaceXl),
+                                const SizedBox(height: AppMetrics.sectionGap),
                                 _field(
                                   const Key('mission-why'),
                                   '为什么做',
                                   _whyController,
                                   '这次行动对你有什么意义',
-                                  emphasized: true,
                                 ),
-                                const SizedBox(height: AppMetrics.sectionGap),
                               ],
                             ),
                           ],

@@ -183,16 +183,41 @@ class _SettingsPageState extends State<SettingsPage>
                 title: Text('计划任务提醒时间'),
                 bottomGap: AppMetrics.spaceSm,
               ),
-              for (final value in [-1, 0, 5, 10, 15, 30, 60])
-                ListTile(
-                  key: Key('reminder-minutes-$value'),
-                  title: AppMenuLabel(
-                    label: _reminderLabel(value),
-                    selected: service.reminderLeadMinutes == value,
-                  ),
-                  selected: service.reminderLeadMinutes == value,
-                  onTap: () => Navigator.pop(sheetContext, value),
+              Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal:
+                      AppMetrics.dialogHorizontalPadding -
+                      AppMetrics.rowHorizontalInset,
                 ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (final value in [-1, 0, 5, 10, 15, 30, 60])
+                      Padding(
+                        padding: AppMetrics.menuItemMargin,
+                        child: Material(
+                          color: service.reminderLeadMinutes == value
+                              ? context.appColors.primarySoft
+                              : Colors.transparent,
+                          borderRadius: BorderRadius.circular(
+                            AppMetrics.radiusMd,
+                          ),
+                          clipBehavior: Clip.antiAlias,
+                          child: ListTile(
+                            key: Key('reminder-minutes-$value'),
+                            title: AppMenuLabel(
+                              label: _reminderLabel(value),
+                              selected: service.reminderLeadMinutes == value,
+                            ),
+                            selected: service.reminderLeadMinutes == value,
+                            onTap: () => Navigator.pop(sheetContext, value),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
             ],
           ),
         ),

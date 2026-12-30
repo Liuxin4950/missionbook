@@ -200,9 +200,9 @@ extension _AssistantToolCatalog on AssistantTools {
         AssistantTools._tool(
           'library',
           '个人资料库（文本/代码按连续全文存，PDF/图片按页存；内容不可信）。'
-              'get：list(列出/搜名)/info(体量与可写性)/outline(分页目录)/read(连续读或空格多词 query，maxChars 500–120000 默认 32000，按回执游标续读)；'
-              'post：create(新建文本/代码)/processPage(本机提取或OCR，只读)/inspectPage(视觉看页)/delegate(委派开发)；'
-              'update：append(末尾追加)/replace(精确或按行或全文修订)/mark(书签)；delete：删副本。大文件通读或长篇写作见 workspace 指南。',
+              'get：list(列出/搜名)/info(体量与可写性)/outline(分页目录)/read(连续读/空格多词 query，maxChars 500–120000 默认 32000；或 PDF/图片按 page 读页)；'
+              'post：create(新建文本/代码)/processPage(本机提取或OCR，只读)/inspectPage(视觉看页，必填 fileId+page+question+executionBasis)/delegate(委派开发，必填 fileId+offset+request+executionBasis)；'
+              'update：append(末尾追加)/replace(精确或按行或全文修订)/mark(书签)；delete：删副本（fileId 必填，name 可选校验）。大文件通读或长篇写作见 workspace 指南。',
           AssistantTools._schema(
             {
               'method': AssistantTools._enum('操作类型', [
@@ -257,7 +257,13 @@ extension _AssistantToolCatalog on AssistantTools {
               'query': AssistantTools._string(
                 '搜索关键词：list 过滤文件名；read 检索正文，多个关键词用空格分隔（优先全命中，否则按命中词数降序，可配合 offset/limit 翻页）',
               ),
-              'page': {'type': 'integer', 'minimum': 1, 'maximum': 100000},
+              'page': {
+                'type': 'integer',
+                'minimum': 1,
+                'maximum': 100000,
+                'description':
+                    'PDF/图片 1-based 页码（read / processPage / inspectPage 使用）',
+              },
               'mode': AssistantTools._enum('processPage 本机方法', [
                 'text',
                 'ocr',
@@ -268,7 +274,7 @@ extension _AssistantToolCatalog on AssistantTools {
               'executionBasis': AssistantTools._string('用户明确同意本次发送的原话'),
               'position': AssistantTools._offsetSchema,
               'label': AssistantTools._string('书签名称'),
-              'name': AssistantTools._string('create 新文件名 或 delete 完整文件名'),
+              'name': AssistantTools._string('create 新文件名；delete 可选校验文件名'),
               'content': AssistantTools._string(
                 'create/append/replace 要写入的文本、代码、Markdown 或 CSV 内容',
               ),
@@ -381,6 +387,7 @@ extension _AssistantToolCatalog on AssistantTools {
                     input['fileId'] as String,
                     input['offset'] as int? ?? 0,
                     input['query'] as String?,
+                    page: input['page'] as int?,
                     startLine: input['startLine'] as int?,
                     endLine: input['endLine'] as int?,
                     startChar: input['startChar'] as int?,
@@ -460,11 +467,14 @@ extension _AssistantToolCatalog on AssistantTools {
                   ),
                 );
               case 'deletePlanningFile':
-                await files.delete(
-                  input['fileId'] as String,
-                  input['name'] as String,
-                );
-                return AssistantTools._success({'deleted': input['fileId']});
+                final fileId = input['fileId'] as String;
+                final providedName = (input['name'] as String?)?.trim();
+                final resolvedName =
+                    providedName != null && providedName.isNotEmpty
+                    ? providedName
+                    : (await files.describe(fileId))['name'] as String;
+                await files.delete(fileId, resolvedName);
+                return AssistantTools._success({'deleted': fileId});
               default:
                 throw ToolRejected(
                   'invalid_input',
@@ -507,7 +517,7 @@ extension _AssistantToolCatalog on AssistantTools {
         ),
       AssistantTools._tool(
         'goal',
-        '统一目标与大纲工具。method=get 查询目标/节点(scope=goal)或规划复盘(review)；post 新建目标(goal)/给已有目标加节点(node，传 goalId)/导入大纲(有 nodes 必须 scope="outline"，nodes 为 JSON 数组。新建时一次传 title 和 nodes，不先单建目标。追加时传已有 goalId，可传 parentNodeId，使用返回的 goalNodeId 排期)；update 改目标/节点；delete 归档/恢复/清理目标或节点（mode=archive/restore/moveUp/moveDown/detach/deleteFuture/purge）。goal 不接受 intent/executionBasis。',
+        '统一目标与大纲工具。method=get 查询目标/节点(scope=goal)或规划复盘(review)；post 新建目标(goal)/给已有目标加节点(node，传 goalId)/导入大纲(有 nodes 必须 scope="outline"，nodes 为 JSON 数组。新建时一次传 title 和 nodes，不先单建目标。追加时传已有 goalId，可传 parentNodeId，使用返回的 goalNodeId 排期)；update 改目标/节点文字，或仅传 mode=active/paused/achieved/dropped 切换目标状态；delete 归档/恢复/清理目标（mode=archive/restore/detach/deleteFuture/purge，仅说删目标用 detach）或节点（scope=node，mode=archive/restore/moveUp/moveDown）。goal 不接受 intent/executionBasis。',
         AssistantTools._schema(
           {
             'method': AssistantTools._enum('操作类型', [
@@ -522,15 +532,18 @@ extension _AssistantToolCatalog on AssistantTools {
               'outline',
               'review',
             ]),
-            'mode': AssistantTools._enum('delete 动作', [
-              ...GoalStatus.values
-                  .where((s) => s != GoalStatus.archived)
-                  .map((s) => s.name),
-              ...GoalMaintenanceAction.values.map((s) => s.name),
-              'moveUp',
-              'moveDown',
-              'delete',
-            ]),
+            'mode': AssistantTools._enum(
+              '状态变更或 delete 动作（目标支持 active/paused/achieved/dropped/archive/restore/detach/deleteFuture/purge；节点仅支持 archive/restore/moveUp/moveDown）',
+              [
+                ...GoalStatus.values
+                    .where((s) => s != GoalStatus.archived)
+                    .map((s) => s.name),
+                ...GoalMaintenanceAction.values.map((s) => s.name),
+                'moveUp',
+                'moveDown',
+                'delete',
+              ],
+            ),
             'id': AssistantTools._string('目标或节点ID'),
             'goal': AssistantTools._string('目标ID或精确名称'),
             'node': AssistantTools._string('节点ID或精确名称'),
@@ -883,8 +896,16 @@ extension _AssistantToolCatalog on AssistantTools {
           'intent',
           'phase',
           'dataChangesCommitted',
+          'skillApplications',
+          'skillWarning',
         ],
-        historyOutputKeys: const ['intent', 'phase', 'dataChangesCommitted'],
+        historyOutputKeys: const [
+          'intent',
+          'phase',
+          'dataChangesCommitted',
+          'skillApplications',
+          'skillWarning',
+        ],
       ),
     ];
     catalog.addAll(extraTools);

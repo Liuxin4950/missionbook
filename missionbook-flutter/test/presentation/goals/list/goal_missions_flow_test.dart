@@ -361,11 +361,7 @@ void main() {
       closeTo(tester.getRect(progress).right, .01),
     );
     final search = find.byKey(const Key('goal-node-search'));
-    expect(tester.getSize(search).height, 48);
-    expect(
-      tester.getSize(find.byKey(const Key('goal-node-search-surface'))).height,
-      32,
-    );
+    expect(tester.getSize(search).height, AppMetrics.searchFieldHeight);
     final header = find.byKey(Key('node-header-${parent.id}'));
     expect(tester.getSize(header).height, lessThanOrEqualTo(56));
     expect(
@@ -406,8 +402,9 @@ void main() {
     await tester.enterText(search, '界面');
     await tester.pumpAndSettle();
     expect(find.text('其他节点 0'), findsNothing);
-    final clearSearch = find.byTooltip('清除节点搜索');
-    expect(tester.getSize(clearSearch).height, greaterThanOrEqualTo(48));
+    final clearSearch = find.byTooltip('清空搜索');
+    expect(tester.getSize(clearSearch).height, AppMetrics.inlineHelpSize);
+    expect(tester.getSize(search).height, AppMetrics.searchFieldHeight);
     await tester.tap(clearSearch);
     await tester.pumpAndSettle();
     expect(find.text('其他节点 0'), findsOneWidget);
@@ -425,10 +422,11 @@ void main() {
       final search = find.byKey(const Key('goal-node-search'));
       await tester.ensureVisible(search);
       await tester.pumpAndSettle();
-      Rect surfaceRect() =>
-          tester.getRect(find.byKey(const Key('goal-node-search-surface')));
+      Rect surfaceRect() => tester.getRect(search);
+      final baseHeight = surfaceRect().height;
       void expectCentered() {
         final bounds = surfaceRect();
+        expect(bounds.height, closeTo(baseHeight, 0.5));
         final icon = find.descendant(
           of: search,
           matching: find.byIcon(Icons.search_rounded),
@@ -456,9 +454,9 @@ void main() {
       await tester.enterText(search, '界面');
       await tester.pumpAndSettle();
       expectCentered();
-      final clear = find.byTooltip('清除节点搜索');
+      final clear = find.byTooltip('清空搜索');
       expect(tester.getCenter(clear).dy, closeTo(surfaceRect().center.dy, 1));
-      expect(tester.getSize(clear).height, greaterThanOrEqualTo(48));
+      expect(tester.getSize(clear).height, AppMetrics.inlineHelpSize);
       await tester.tap(clear);
       await tester.pumpAndSettle();
       expectCentered();

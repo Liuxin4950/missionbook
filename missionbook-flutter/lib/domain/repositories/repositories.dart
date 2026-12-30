@@ -274,7 +274,7 @@ abstract interface class MissionEvidenceRepository {
   Future<Set<String>> referencedAttachmentKeys();
 
   /// 关联既有记录也复用材料提交规则；任何阶段可保留材料，超时事实不被覆盖。
-  Future<EvidenceSubmissionResult> attachRecordEvidence(
+  Future<RecordEvidenceReceipt> attachRecordEvidence(
     String recordId,
     String missionId, {
     EvidenceDraft? expected,

@@ -149,6 +149,7 @@ class _DeliveryLibrary implements PlanningLibrary {
     String id,
     int offset,
     String? query, {
+    int? page,
     int? startLine,
     int? endLine,
     int? startChar,

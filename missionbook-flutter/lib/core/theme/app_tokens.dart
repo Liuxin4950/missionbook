@@ -39,7 +39,7 @@ abstract final class AppMetrics {
   static const guideActionMaxWidth = 420.0;
   static const topBarHeight = 64.0;
 
-  /// 全局紧凑搜索框高度；对应图标槽的触控区域仍至少为 48dp。
+  /// 全局紧凑搜索框高度；图标槽命中区在常规态仍保持 48dp，紧凑态使用 28dp 独立清空按钮。
   static const searchFieldHeight = 36.0;
 
   /// 宽屏今天页计划区的最低展示高度，与右侧摘要卡形成稳定层级。
@@ -63,8 +63,7 @@ abstract final class AppMetrics {
   static const iconXl = 40.0;
   static const iconDisplay = 32.0; // 空态/引导区的装饰图标。
 
-  /// 点击范围由按钮提供。以下尺寸只描述可见的反馈和底色。
-  static const iconButtonFeedback = 32.0;
+  /// 点击范围由常规按钮 padded 热区（48dp）提供；以下尺寸描述可见圆面与控件高度。
   static const controlSurfaceMinHeight = 36.0;
   static const iconButtonSurface = controlSurfaceMinHeight;
   static const inlineHelpSize = 28.0;
@@ -293,21 +292,25 @@ abstract final class AppTypography {
     fontSize: 14,
     height: 20 / 14,
     fontWeight: FontWeight.w600,
+    leadingDistribution: TextLeadingDistribution.even,
   );
   static const itemTitle = TextStyle(
     fontSize: 12,
     height: 16 / 12,
     fontWeight: FontWeight.w500,
+    leadingDistribution: TextLeadingDistribution.even,
   );
   static const readingBody = TextStyle(
     fontSize: 14,
     height: 20 / 14,
     fontWeight: FontWeight.w400,
+    leadingDistribution: TextLeadingDistribution.even,
   );
   static const metadata = TextStyle(
     fontSize: 12,
     height: 16 / 12,
     fontWeight: FontWeight.w400,
+    leadingDistribution: TextLeadingDistribution.even,
   );
 
   /// 密集周表的星期和日期；保留系统缩放，完整信息由日期入口提供。
@@ -330,11 +333,13 @@ abstract final class AppTypography {
     fontSize: 14,
     height: 20 / 14,
     fontWeight: FontWeight.w600,
+    leadingDistribution: TextLeadingDistribution.even,
   );
   static const secondaryAction = TextStyle(
     fontSize: 12,
     height: 16 / 12,
     fontWeight: FontWeight.w500,
+    leadingDistribution: TextLeadingDistribution.even,
   );
 
   /// 补齐 Material 所有文字档位，避免未指定的档位回落到系统的大字号。

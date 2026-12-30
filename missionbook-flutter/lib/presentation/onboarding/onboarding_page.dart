@@ -96,6 +96,7 @@ class _OnboardingPageState extends State<OnboardingPage>
   void didChangeDependencies() {
     super.didChangeDependencies();
     _reduceMotion = MediaQuery.disableAnimationsOf(context);
+    _progress.duration = AppMotion.resolve(context, _storyTransitionDuration);
     if (_reduceMotion && _progress.isAnimating) {
       _progress.stop();
       _progress.value = _destination.toDouble();

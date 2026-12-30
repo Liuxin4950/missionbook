@@ -238,7 +238,7 @@ class MissionService {
   }
 
   /// 从记录提交材料快照；附件清理与提交互斥，事务内复核预览内容。
-  Future<EvidenceSubmissionResult> useRecordAsMaterial(
+  Future<RecordEvidenceReceipt> useRecordAsMaterial(
     String recordId,
     String missionId, {
     EvidenceDraft? expected,

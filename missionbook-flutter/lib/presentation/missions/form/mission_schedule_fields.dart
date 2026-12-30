@@ -1,11 +1,14 @@
-import '../../../domain/calendar_date.dart';
-import '../../widgets/app_date_picker.dart';
-import '../../widgets/app_inputs.dart';
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import '../../../domain/entities/mission_entities.dart';
-import '../../../core/theme/app_theme.dart';
+
 import '../../../core/theme/app_tokens.dart';
+import '../../../domain/calendar_date.dart';
+import '../../../domain/entities/mission_entities.dart';
+import '../../widgets/app_chrome.dart';
+import '../../widgets/app_date_picker.dart';
+import '../../widgets/app_inputs.dart';
 
 /// 日期、时长和时间安排；只管理日历展开，排期草稿仍由页面保存。
 class MissionScheduleFields extends StatefulWidget {
@@ -38,102 +41,49 @@ class _MissionScheduleFieldsState extends State<MissionScheduleFields> {
   bool _calendarExpanded = false; // 只影响本区域显示，不参与保存和丢弃判断。
 
   Widget _dateField() {
-    final colors = Theme.of(context).colorScheme;
-    return MissionInputLabel(
-      label: '计划日期',
-      fieldSemantics: false,
-      child: Semantics(
-        label: '计划日期',
-        value: calendarDate(widget.selectedDate),
-        button: true,
-        expanded: _calendarExpanded,
-        enabled: widget.enabled,
-        child: Material(
-          color: colors.primaryContainer.withValues(alpha: 0.45),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
-            side: BorderSide(color: colors.outlineVariant),
-          ),
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            key: const ValueKey('mission-date'),
-            onTap: widget.enabled
-                ? () {
-                    FocusScope.of(context).unfocus();
-                    setState(() {
-                      _calendarExpanded = !_calendarExpanded;
-                    });
-                  }
-                : null,
-            child: ConstrainedBox(
-              constraints: BoxConstraints(
-                minHeight: missionInputHeight(context),
-              ),
-              child: ExcludeSemantics(
-                child: LayoutBuilder(
-                  builder: (context, constraints) {
-                    final scale =
-                        MediaQuery.textScalerOf(context).scale(18) / 18;
-                    final showCalendarIcon =
-                        constraints.maxWidth >= 240 * scale;
-                    return Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: AppMetrics.spaceMd,
-                        vertical: AppMetrics.spaceMd,
-                      ),
-                      child: Row(
-                        children: [
-                          if (showCalendarIcon) ...[
-                            Icon(
-                              Icons.calendar_today_outlined,
-                              color: colors.onSurface,
-                              size: AppMetrics.iconLg,
-                            ),
-                            const SizedBox(width: AppMetrics.spaceMd),
-                          ],
-                          Expanded(
-                            child: Text(
-                              '${widget.selectedDate.year}年${widget.selectedDate.month}月${widget.selectedDate.day}日',
-                              style: Theme.of(context).textTheme.bodyLarge,
-                            ),
-                          ),
-                          Icon(
-                            _calendarExpanded
-                                ? Icons.expand_less_rounded
-                                : Icons.expand_more_rounded,
-                            size: AppMetrics.iconMd,
-                          ),
-                        ],
-                      ),
-                    );
-                  },
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final scale = MediaQuery.textScalerOf(context).scale(18) / 18;
+        final showCalendarIcon = constraints.maxWidth >= 200 * scale;
+        return AppSelectorField(
+          label: '计划日期',
+          isRequired: true,
+          inkWellKey: const ValueKey('mission-date'),
+          value:
+              '${widget.selectedDate.year}年${widget.selectedDate.month}月${widget.selectedDate.day}日',
+          prefixIcon: showCalendarIcon ? Icons.calendar_today_outlined : null,
+          trailingIcon: _calendarExpanded
+              ? Icons.expand_less_rounded
+              : Icons.expand_more_rounded,
+          semanticLabel: '计划日期',
+          semanticValue: calendarDate(widget.selectedDate),
+          semanticExpanded: _calendarExpanded,
+          enabled: widget.enabled,
+          onTap: () {
+            FocusScope.of(context).unfocus();
+            setState(() {
+              _calendarExpanded = !_calendarExpanded;
+            });
+          },
+        );
+      },
     );
   }
 
   Widget _durationField() {
-    return MissionInputLabel(
+    return AppLabeledField(
       label: '计划时长',
-      child: SizedBox(
-        height: missionInputHeight(context),
-        child: TextField(
-          key: const ValueKey('mission-duration'),
-          expands: true,
-          minLines: null,
-          maxLines: null,
-          textAlignVertical: TextAlignVertical.center,
-          controller: widget.durationController,
-          enabled: widget.enabled,
-          style: Theme.of(context).textTheme.bodyLarge,
-          keyboardType: TextInputType.number,
-          inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-          decoration: missionInputDecoration(context, hint: '30', suffix: '分钟'),
-        ),
+      isRequired: true,
+      child: TextField(
+        key: const ValueKey('mission-duration'),
+        maxLines: 1,
+        textAlignVertical: TextAlignVertical.center,
+        controller: widget.durationController,
+        enabled: widget.enabled,
+        style: Theme.of(context).textTheme.bodyLarge,
+        keyboardType: TextInputType.number,
+        inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+        decoration: _suffixDecoration(context, hint: '30', suffix: '分钟'),
       ),
     );
   }
@@ -146,7 +96,7 @@ class _MissionScheduleFieldsState extends State<MissionScheduleFields> {
           return Column(
             children: [
               _dateField(),
-              const SizedBox(height: AppMetrics.spaceXl),
+              const SizedBox(height: AppMetrics.sectionGap),
               _durationField(),
             ],
           );
@@ -164,22 +114,19 @@ class _MissionScheduleFieldsState extends State<MissionScheduleFields> {
   }
 
   Widget _timeFields() {
-    final colors = Theme.of(context).colorScheme;
-    final selection = DecoratedBox(
-      decoration: BoxDecoration(
-        color: colors.primaryContainer,
-        borderRadius: BorderRadius.circular(AppMetrics.radiusPill),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          _timeOption(TimePolicy.flexible, '自选'),
-          _timeOption(TimePolicy.fixed, '固定'),
-        ],
-      ),
+    final selection = AppSegmentedControl<TimePolicy>(
+      pill: true,
+      enabled: widget.enabled,
+      optionKey: (policy) => ValueKey(policy),
+      options: const {TimePolicy.flexible: '自选', TimePolicy.fixed: '固定'},
+      selected: widget.timePolicy,
+      onSelected: (policy) {
+        FocusScope.of(context).unfocus();
+        widget.onTimePolicyChanged(policy);
+      },
     );
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         LayoutBuilder(
           builder: (context, constraints) {
@@ -190,35 +137,56 @@ class _MissionScheduleFieldsState extends State<MissionScheduleFields> {
             final scale = MediaQuery.textScalerOf(context).scale(16) / 16;
             if (constraints.maxWidth < 340 * scale) {
               return Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   label,
-                  const SizedBox(height: AppMetrics.spaceMd),
+                  const SizedBox(height: AppMetrics.spaceSm),
                   selection,
                 ],
               );
             }
             return Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [label, selection],
+              children: [
+                label,
+                SizedBox(
+                  width: math.min(
+                    (156 * scale).clamp(156.0, 240.0),
+                    constraints.maxWidth * 0.55,
+                  ),
+                  child: selection,
+                ),
+              ],
             );
           },
         ),
-        const SizedBox(height: AppMetrics.spaceLg),
-        if (widget.timePolicy == TimePolicy.fixed) ...[
-          Text('开始时间 · 24小时制', style: Theme.of(context).textTheme.titleSmall),
-          const SizedBox(height: AppMetrics.spaceSm),
-          MissionClockFields(input: widget.start, enabled: widget.enabled),
-          const SizedBox(height: AppMetrics.spaceMd),
-          Text(
-            '到点自动开始，计划结束后停止待确认；加时顺延，暂停不顺延。开始前可改期。',
-            style: Theme.of(context).textTheme.bodyMedium,
+        const SizedBox(height: AppMetrics.spaceMd),
+        AppAnimatedSize(
+          duration: AppMotion.quick,
+          alignment: Alignment.topCenter,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (widget.timePolicy == TimePolicy.fixed) ...[
+                Text(
+                  '开始时间 · 24小时制',
+                  style: Theme.of(context).textTheme.titleSmall,
+                ),
+                const SizedBox(height: AppMetrics.spaceSm),
+                MissionClockFields(input: widget.start, enabled: widget.enabled),
+                const SizedBox(height: AppMetrics.spaceMd),
+                Text(
+                  '到点自动开始，计划结束后停止待确认；加时顺延，暂停不顺延。开始前可改期。',
+                  style: Theme.of(context).textTheme.bodyMedium,
+                ),
+              ] else
+                Text(
+                  '当天自行安排，无固定开始时刻。',
+                  style: Theme.of(context).textTheme.bodyMedium,
+                ),
+            ],
           ),
-        ] else
-          Text(
-            '当天自行安排，无固定开始时刻。',
-            style: Theme.of(context).textTheme.bodyMedium,
-          ),
+        ),
         const SizedBox(height: AppMetrics.spaceSm),
         Text(
           widget.timeZone == defaultScheduleTimeZone
@@ -230,60 +198,35 @@ class _MissionScheduleFieldsState extends State<MissionScheduleFields> {
     );
   }
 
-  Widget _timeOption(TimePolicy policy, String label) {
-    final colors = Theme.of(context).colorScheme;
-    final selected = widget.timePolicy == policy;
-    return Semantics(
-      selected: selected,
-      child: TextButton(
-        key: ValueKey(policy),
-        onPressed: widget.enabled
-            ? () {
-                FocusScope.of(context).unfocus();
-                widget.onTimePolicyChanged(policy);
-              }
-            : null,
-        style:
-            AppTheme.textActionStyle(
-              backgroundColor: selected
-                  ? colors.secondaryContainer
-                  : colors.primaryContainer,
-              foregroundColor: colors.onSurface,
-              disabledForegroundColor: colors.onSurfaceVariant,
-            ).copyWith(
-              minimumSize: const WidgetStatePropertyAll(
-                Size(72, AppMetrics.controlSurfaceMinHeight),
-              ),
-              shape: const WidgetStatePropertyAll(StadiumBorder()),
-            ),
-        child: Text(label),
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
       _scheduleFields(),
-      if (_calendarExpanded) ...[
-        const SizedBox(height: AppMetrics.spaceMd),
-        IgnorePointer(
-          ignoring: !widget.enabled,
-          child: AppCalendar(
-            initialDate: widget.selectedDate,
-            firstDate: DateTime.utc(1),
-            lastDate: DateTime.utc(9999, 12, 31),
-            onDateChanged: (date) {
-              if (!widget.enabled) return;
-              setState(() => _calendarExpanded = false);
-              widget.onDateChanged(
-                DateTime.utc(date.year, date.month, date.day),
-              );
-            },
-          ),
-        ),
-      ],
+      AppAnimatedSize(
+        duration: AppMotion.quick,
+        alignment: Alignment.topCenter,
+        child: _calendarExpanded
+            ? Padding(
+                padding: const EdgeInsets.only(top: AppMetrics.spaceMd),
+                child: IgnorePointer(
+                  ignoring: !widget.enabled,
+                  child: AppCalendar(
+                    initialDate: widget.selectedDate,
+                    firstDate: DateTime.utc(1),
+                    lastDate: DateTime.utc(9999, 12, 31),
+                    onDateChanged: (date) {
+                      if (!widget.enabled) return;
+                      setState(() => _calendarExpanded = false);
+                      widget.onDateChanged(
+                        DateTime.utc(date.year, date.month, date.day),
+                      );
+                    },
+                  ),
+                ),
+              )
+            : const SizedBox.shrink(),
+      ),
       const Padding(
         padding: EdgeInsets.symmetric(vertical: AppMetrics.sectionGap),
         child: Divider(height: 1),
@@ -293,10 +236,7 @@ class _MissionScheduleFieldsState extends State<MissionScheduleFields> {
   );
 }
 
-double missionInputHeight(BuildContext context) =>
-    22 * (MediaQuery.textScalerOf(context).scale(15) / 15) + 30;
-
-InputDecoration missionInputDecoration(
+InputDecoration _suffixDecoration(
   BuildContext context, {
   String? hint,
   String? suffix,
@@ -306,7 +246,7 @@ InputDecoration missionInputDecoration(
     suffixIcon: suffix == null
         ? null
         : Padding(
-            padding: const EdgeInsets.only(right: AppMetrics.spaceMd),
+            padding: const EdgeInsets.only(right: AppMetrics.spaceLg),
             child: Center(
               widthFactor: 1,
               child: Text(
@@ -315,29 +255,9 @@ InputDecoration missionInputDecoration(
               ),
             ),
           ),
-    suffixIconConstraints: const BoxConstraints(minWidth: 40),
-  );
-}
-
-class MissionInputLabel extends StatelessWidget {
-  const MissionInputLabel({
-    super.key,
-    required this.label,
-    required this.child,
-    this.fieldSemantics = true,
-    this.isRequired = true,
-  });
-  final String label;
-  final Widget child;
-  final bool fieldSemantics;
-  final bool isRequired;
-
-  @override
-  Widget build(BuildContext context) => AppLabeledField(
-    label: label,
-    isRequired: isRequired,
-    fieldSemantics: fieldSemantics,
-    child: child,
+    suffixIconConstraints: suffix == null
+        ? null
+        : const BoxConstraints(minWidth: 40),
   );
 }
 
@@ -380,6 +300,8 @@ class MissionClockFields extends StatelessWidget {
         key: ValueKey('$prefix-$key'),
         controller: controller,
         enabled: enabled,
+        maxLines: 1,
+        textAlignVertical: TextAlignVertical.center,
         keyboardType: TextInputType.number,
         textInputAction: deadline ? null : TextInputAction.next,
         inputFormatters: [
@@ -387,21 +309,15 @@ class MissionClockFields extends StatelessWidget {
           LengthLimitingTextInputFormatter(2),
         ],
         style: Theme.of(context).textTheme.bodyLarge,
-        decoration: missionInputDecoration(
+        decoration: _suffixDecoration(
           context,
           hint: deadline ? hint : '00',
           suffix: deadline ? null : (key == 'hour' ? '时' : '分'),
         ),
       );
       return deadline
-          ? MissionInputLabel(label: label, child: child)
-          : Semantics(
-              label: '开始$label',
-              child: SizedBox(
-                height: missionInputHeight(context),
-                child: child,
-              ),
-            );
+          ? AppLabeledField(label: label, isRequired: true, child: child)
+          : Semantics(label: '开始$label', child: child);
     }
 
     final hour = field(input.hour, 'hour', '小时', '00–23');

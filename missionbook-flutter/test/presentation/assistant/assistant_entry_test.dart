@@ -857,6 +857,18 @@ void main() {
     await tester.tap(find.byKey(const Key('assistant-sidebar-collapse')));
     await tester.pumpAndSettle();
     expect(tester.getSize(sidebarBack), const Size.square(AppMetrics.iconMd));
+    for (final key in [
+      'assistant-sidebar-expand',
+      'assistant-new-session',
+      'assistant-settings',
+    ]) {
+      final button = find.byKey(Key(key));
+      final surface = find.descendant(of: button, matching: find.byType(Material));
+      final icon = find.descendant(of: button, matching: find.byType(Icon));
+      expect(tester.getSize(button), const Size.square(AppMetrics.touchTargetMin));
+      expect(tester.getSize(surface), const Size.square(AppMetrics.iconButtonSurface));
+      expect(tester.getSize(icon), tester.getSize(sidebarBack));
+    }
     await tester.tap(find.byKey(const Key('assistant-sidebar-expand')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 80));

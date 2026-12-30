@@ -61,7 +61,11 @@ class DriftAssistantKnowledgeRepository
   });
 
   @override
-  Future<String> contextRevision() async {
+  Future<String> contextRevision() async => (await contextSnapshot()).revision;
+
+  @override
+  Future<({String revision, Map<String, KnowledgeFingerprint> fingerprints})>
+  contextSnapshot() async {
     final now = _nowMs();
     final autoLearn = await isAutoLearningEnabled();
     final contextEnabled = await isMemoryContextEnabled();
@@ -75,15 +79,39 @@ class DriftAssistantKnowledgeRepository
           'SELECT id, revision, status, locked FROM assistant_skills ORDER BY id',
         )
         .get();
+    final fingerprints = <String, KnowledgeFingerprint>{};
     final parts = <String>[
       'auto:${autoLearn ? 1 : 0}',
       'ctx:${contextEnabled ? 1 : 0}',
-      for (final row in notes)
-        'n:${row.read<String>('id')}:${row.read<int>('revision')}:${row.read<int>('forgotten')}:${(row.read<int?>('expires_at') ?? (now + 1)) <= now ? 1 : 0}',
-      for (final row in skills)
-        's:${row.read<String>('id')}:${row.read<int>('revision')}:${row.read<String>('status')}:${row.read<int>('locked')}',
     ];
-    return knowledgeDigest(parts.join('|'));
+    for (final row in notes) {
+      final id = row.read<String>('id');
+      final revision = row.read<int>('revision');
+      final forgotten = row.read<int>('forgotten');
+      final expiresAt = row.read<int?>('expires_at');
+      final expired = expiresAt != null && expiresAt <= now;
+      final fp = '$revision:$forgotten:${expired ? 1 : 0}';
+      fingerprints['n:$id'] = (
+        value: fp,
+        initial: revision == 1 && forgotten == 0 && !expired,
+      );
+      parts.add('n:$id:$fp');
+    }
+    for (final row in skills) {
+      final id = row.read<String>('id');
+      final revision = row.read<int>('revision');
+      final status = SkillStatus.parse(row.read<String>('status'));
+      final fp = '$revision:${status.code}:${row.read<int>('locked')}';
+      fingerprints['s:$id'] = (
+        value: fp,
+        initial: revision == 1 && status.isSelectable,
+      );
+      parts.add('s:$id:$fp');
+    }
+    return (
+      revision: knowledgeDigest(parts.join('|')),
+      fingerprints: fingerprints,
+    );
   }
 
   @override
@@ -251,7 +279,10 @@ class DriftAssistantKnowledgeRepository
         }
       }
       if (operationId != null) {
-        final existingReceipt = await _readReceipt(operationId);
+        final existingReceipt = await _readReceipt(
+          operationId,
+          expectedKind: 'note_write',
+        );
         if (existingReceipt != null) {
           return _noteResultFromReceipt(existingReceipt);
         }
@@ -667,7 +698,10 @@ class DriftAssistantKnowledgeRepository
         }
       }
       if (operationId != null) {
-        final existingReceipt = await _readReceipt(operationId);
+        final existingReceipt = await _readReceipt(
+          operationId,
+          expectedKind: 'skill_write',
+        );
         if (existingReceipt != null) {
           return _skillResultFromReceipt(existingReceipt);
         }
@@ -1381,6 +1415,24 @@ class DriftAssistantKnowledgeRepository
     await db.transaction(() async {
       await _lock();
       await _requireLearning();
+      final existingApp = await db
+          .customSelect(
+            'SELECT id, goal_id FROM assistant_skill_applications WHERE id = ? LIMIT 1',
+            variables: [Variable.withString(applicationId)],
+          )
+          .getSingleOrNull();
+      if (existingApp == null) {
+        throw KnowledgeConflictException(
+          'not_found',
+          '未找到技能应用记录「$applicationId」',
+        );
+      }
+      if (existingApp.read<String?>('goal_id') != goalId) {
+        throw const KnowledgeConflictException(
+          'goal_mismatch',
+          '该技能应用记录不属于当前目标',
+        );
+      }
       // 采纳只说明计划已保存；任务“已完成”也不等于方法有效。
       // 必须核实采纳后存在真实结束报告，且给出有效/无效结论前具备当前有效的任务评价与充分证据。
       final attempt = await db
@@ -1512,14 +1564,23 @@ class DriftAssistantKnowledgeRepository
       if (ref.trim().isNotEmpty) ref.trim(),
   }.toList();
 
-  Future<Map<String, Object?>?> _readReceipt(String operationId) async {
+  Future<Map<String, Object?>?> _readReceipt(
+    String operationId, {
+    required String expectedKind,
+  }) async {
     final row = await db
         .customSelect(
-          'SELECT result_json FROM operation_receipts WHERE id = ? LIMIT 1',
+          'SELECT kind, result_json FROM operation_receipts WHERE id = ? LIMIT 1',
           variables: [Variable.withString(operationId)],
         )
         .getSingleOrNull();
     if (row == null) return null;
+    if (row.read<String>('kind') != expectedKind) {
+      throw const KnowledgeConflictException(
+        'operation_conflict',
+        '同一操作编号已用于其他写入操作',
+      );
+    }
     try {
       final decoded = jsonDecode(row.read<String>('result_json'));
       return decoded is Map ? Map<String, Object?>.from(decoded) : null;

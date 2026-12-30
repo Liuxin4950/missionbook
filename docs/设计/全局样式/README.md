@@ -44,13 +44,12 @@
 
 | 场景 | 可见尺寸和间距 | 交互规则 |
 |---|---|---|
-| 顶栏、卡片、助手工具 | 20dp 图标，悬停圆直径 32dp | 普通 `IconButton` 继承主题。图标外的透明区域可点，完整命中范围至少 48dp |
-| 返回、发送与描边按钮 | 20dp 图标，默认 36dp 圆面 | 返回共用 `AppBackButton`，有底色或描边的按钮用 `AppTheme.surfaceIconButtonStyle`，状态反馈只绘制在原圆面内 |
+| 常规图标按钮与返回 | 20dp 图标，悬停/选中圆面直径 36dp | 普通 `IconButton` 与 `AppBackButton` 共用 36dp `CircleBorder` 视觉面与 48dp `padded` 命中区。自定义底色或描边的按钮（`filled` / `filledTonal` / `outlined` / 选中态）使用 `AppTheme.surfaceIconButtonStyle` |
 | 常规实心、描边、文字按钮 | 36dp 可见面、8dp 圆角、12px 字号（实心 `w600`，描边/文字 `w500`）、18dp 图标，水平留白统一 16dp、垂直 8dp | `FilledButton` / `OutlinedButton` / `TextButton` 共用 `VisualDensity.standard` 与 `padded` 48dp 触控高度，同行居中对齐（跨桌面与移动端一致）。自定义颜色分别用 `AppTheme.outlinedActionStyle` / `AppTheme.textActionStyle` |
 | 52dp 通栏主操作 / 双按钮确认 | 52dp（或 48dp）可见面、12dp 圆角、14px `labelLarge` 字号、20dp 图标 | 通栏主操作统一用 `AppTheme.primaryActionStyle`；`AppConfirmDialog` / `MissionActionPair` 同样使用 12dp 圆角与 `padded` 标准密度 |
-| 芯片与紧凑搜索框 | 8dp 圆角（与 36dp 按钮同比例） | `chipTheme` 与 `AppSearchField(dense: true)` 共享 `AppMetrics.radiusSm`；常规 48dp 输入框共享 `AppMetrics.radiusMd` |
-| 操作行与菜单 | 常规行最小高度 48dp，图文间距 8dp，菜单相邻项间隔 4dp | 用 `AppInteractiveSurface`、`AppMenuButton`、`AppMenuItem` 或 `showAppActions`。选中底色和勾标常驻，悬停与按下限制在各自圆角内 |
-| 行内帮助 | 18dp 图标，28dp 独立按钮 | `AppHelpLabel` 保留紧凑例外，避免占用父行的点击区 |
+| 芯片与紧凑搜索框 | 8dp 圆角（与 36dp 按钮同比例） | `chipTheme` 与 `AppSearchField(dense: true)` 共享 `AppMetrics.radiusSm`；`AppSearchField(dense: true)` 使用 `AppTheme.compactIconButtonStyle` 清空按钮，输入前后总高稳定为 36dp，文字/提示/图标/清空按钮垂直居中；常规 52dp 输入框共享 `AppMetrics.radiusMd` |
+| 操作行与菜单 | 常规行最小高度 48dp，图文间距 8dp，菜单相邻项间隔 4dp，菜单四边视觉留白统一 8dp | 用 `AppInteractiveSurface`、`AppMenuButton`、`AppMenuItem`、`AppSelectionOption` 或 `showAppActions`。选中底色和勾标常驻，悬停与按下限制在各自圆角内；`menuTheme` 与 `popupMenuTheme` 垂直 6dp 叠加选项上下各 2dp 间距凑齐 8dp |
+| 行内紧凑图标按钮 | 18dp 图标，28dp 独立圆面 | `AppHelpLabel`、`AppMenuButton(compact: true)`、会话分组新建与紧凑搜索清空统一复用 `AppTheme.compactIconButtonStyle`，避免占用父行点击区 |
 
 主窗口与 Windows 助手小窗通过 `AppTheme.withMotion` 注入动效偏好。切换曲线或减少动效时保留按钮的形状、留白与状态颜色。相机快门、头像和装饰图形按各自用途定尺寸。
 
@@ -84,8 +83,8 @@
 
 - 应用内短提示统一调用 [showAppNotice](../../../missionbook-flutter/lib/presentation/widgets/app_notice.dart)。每个窗口的根 Overlay 只保留一条提示，位于顶部安全区，跨双栏与弹层复用。新消息直接替换，重复消息重置计时。需要跨异步操作或关闭弹层后提示时，先取得 `AppNotice.maybeOf(context)`。系统通知仍由平台服务派发。
 
-- `AppTheme` 统一配置：`inputDecorationTheme`（状态化 `fillColor`、禁用/聚焦/错误描边、标签与图标状态色）、`switchTheme`、`checkboxTheme`、`radioTheme`、`sliderTheme`、`tabBarTheme`、`datePickerTheme`、`timePickerTheme`、`progressIndicatorTheme`、`chipTheme`、`dialogTheme`、`bottomSheetTheme`、`menuTheme`、`popupMenuTheme`、`iconButtonTheme`（标准 32dp 紧凑反馈圆 + 带底色/描边按钮兜底反馈层）及 `surfaceIconButtonStyle`。
-- 统一输入与选择组件（`app_inputs.dart`）：`AppLabeledField`、`AppTextField`、`AppSearchField`（支持 `dense` 36dp / 常规 48dp）、`AppDropdownFormField`、`AppSelectorField`、`AppSelectionTile`、`AppSelectionOption`、`AppSegmentedControl`。
+- `AppTheme` 统一配置：`inputDecorationTheme`（标准密度 `VisualDensity.standard`、状态化 `fillColor`、禁用/聚焦/错误描边、标签与图标状态色、轻透明度 `hintStyle` 与 `TextLeadingDistribution.even` 垂直居中）、`switchTheme`、`checkboxTheme`、`radioTheme`、`sliderTheme`、`tabBarTheme`、`datePickerTheme`、`timePickerTheme`、`progressIndicatorTheme`、`chipTheme`、`dialogTheme`、`bottomSheetTheme`、`menuTheme`、`popupMenuTheme`、`iconButtonTheme`（标准 36dp 圆面 + 单层 `_feedback` 反馈 + 48dp 命中区），并提供 `surfaceIconButtonStyle`（带底色/描边/选中态）与 `compactIconButtonStyle`（28dp 行内紧凑图标按钮）。
+- 统一输入与选择组件（`app_inputs.dart`）：`AppLabeledField`、`AppTextField`、`AppSearchField`（支持 `dense` 36dp / 常规 52dp，直接继承 `inputDecorationTheme.hintStyle`）、`AppDropdownFormField`、`AppSelectorField`（52dp 与单行输入框等高，支持自定义内容与语义属性）、`AppSelectionTile`、`AppSelectionOption`、`AppSegmentedControl`（支持 `enabled`）。
 - 统一弹层与选择器入口（`app_sheets.dart` / `app_date_picker.dart`）：`AppDialog`、`AppDialogHeader`、`AppDialogActions`、`showAppDialog`、`showAppBottomSheet`、`showAppTextInputDialog`、`showAdaptiveSheet`、`AppConfirmDialog`（支持 `destructive`、`confirmKey`）、`showAppDatePicker`、`AppCalendar`（按当月实际周数 4/5/6 行自适应高度）、`showAppTimePicker`。业务页面禁止直接调用裸 `AlertDialog` / `DialogRoute` / `showDialog` / `showModalBottomSheet` / `showDatePicker` / `showTimePicker` / `CalendarDatePicker` / `DropdownButtonFormField` / `ExpansionTile` / `Switch.adaptive`（由 `design_token_contract_test.dart` 与 `dialog_layout_contract_test.dart` 守护）。
 
 ### 跨端原生同步

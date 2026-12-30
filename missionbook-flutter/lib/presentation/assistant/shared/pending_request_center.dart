@@ -12,7 +12,6 @@ import '../../../core/theme/colors.dart';
 import '../../../domain/entities/pending_request.dart';
 import '../../widgets/app_chrome.dart';
 import '../../widgets/app_sheets.dart';
-import '../chat/chat_composer_controls.dart';
 
 /// 待处理动作分发回调：由调用方接入具体来源与路由。
 typedef PendingRequestActCallback =
@@ -168,66 +167,53 @@ class PendingRequestSheet extends StatelessWidget {
         listenable: service,
         builder: (context, _) {
           final summaries = service.summaries;
+          if (summaries.isEmpty) {
+            final route = ModalRoute.of(context);
+            if (route is PopupRoute && route.isCurrent) {
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (context.mounted &&
+                    route.isCurrent &&
+                    service.summaries.isEmpty) {
+                  route.navigator?.pop();
+                }
+              });
+            }
+            return const SizedBox.shrink();
+          }
           return ConstrainedBox(
             constraints: const BoxConstraints(maxHeight: 520),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(
-                    AppMetrics.spaceLg,
-                    AppMetrics.spaceLg,
-                    AppMetrics.spaceLg,
-                    AppMetrics.spaceSm,
-                  ),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          '待处理中心',
-                          style: Theme.of(context).textTheme.titleMedium,
-                        ),
-                      ),
-                      Text(
-                        '${summaries.length} 项',
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          color: context.appColors.textSecondary,
-                        ),
-                      ),
-                    ],
+                AppDialogHeader(
+                  title: const Text('待处理中心'),
+                  trailing: Text(
+                    '${summaries.length} 项',
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: context.appColors.textSecondary,
+                    ),
                   ),
                 ),
-                if (summaries.isEmpty)
-                  Padding(
-                    padding: const EdgeInsets.all(AppMetrics.spaceXl),
-                    child: Text(
-                      '暂无待处理请求',
-                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                        color: context.appColors.textSecondary,
-                      ),
+                Flexible(
+                  child: ListView.separated(
+                    shrinkWrap: true,
+                    padding: const EdgeInsets.fromLTRB(
+                      AppMetrics.dialogHorizontalPadding,
+                      0,
+                      AppMetrics.dialogHorizontalPadding,
+                      AppMetrics.dialogBottomPadding,
                     ),
-                  )
-                else
-                  Flexible(
-                    child: ListView.separated(
-                      shrinkWrap: true,
-                      padding: const EdgeInsets.fromLTRB(
-                        AppMetrics.spaceLg,
-                        AppMetrics.spaceSm,
-                        AppMetrics.spaceLg,
-                        AppMetrics.spaceLg,
-                      ),
-                      itemCount: summaries.length,
-                      separatorBuilder: (_, _) =>
-                          const SizedBox(height: AppMetrics.spaceSm),
-                      itemBuilder: (context, index) => _PendingRequestTile(
-                        summary: summaries[index],
-                        onOpen: onOpen,
-                        onAct: onAct,
-                      ),
+                    itemCount: summaries.length,
+                    separatorBuilder: (_, _) =>
+                        const SizedBox(height: AppMetrics.spaceSm),
+                    itemBuilder: (context, index) => _PendingRequestTile(
+                      summary: summaries[index],
+                      onOpen: onOpen,
+                      onAct: onAct,
                     ),
                   ),
+                ),
               ],
             ),
           );
@@ -657,13 +643,11 @@ class AssistantRequestBubble extends StatelessWidget {
               ))
                 IconButton(
                   tooltip: '查看详情',
-                  style: chatComposerToolStyle(context),
                   onPressed: onOpen,
                   icon: const Icon(Icons.open_in_new_rounded),
                 ),
               IconButton(
                 tooltip: '收起提醒',
-                style: chatComposerToolStyle(context),
                 onPressed: onDismiss,
                 icon: const Icon(Icons.close_rounded),
               ),

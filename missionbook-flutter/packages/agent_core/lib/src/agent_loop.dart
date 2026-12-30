@@ -636,9 +636,14 @@ final class AgentLoop {
         );
       } catch (error) {
         await settlePending('not_executed', '运行异常，未执行本调用');
+        final detail = _safeRuntimeErrorDetail(error);
         return await finish(
           AgentStopReason.failed,
-          AgentFailure('runtime_error', 'Agent 运行异常，已停止后续操作', cause: error),
+          AgentFailure(
+            'runtime_error',
+            'Agent 运行异常（$detail），已停止后续操作；可点击继续本轮重试',
+            cause: error,
+          ),
         );
       }
     } on AgentPersistenceException catch (error) {
@@ -904,6 +909,30 @@ final class _ToolOutcomeUnknown implements Exception {
   const _ToolOutcomeUnknown(this.call, this.failure);
   final ToolCallBlock call;
   final AgentFailure failure;
+}
+
+String _safeRuntimeErrorDetail(Object error) {
+  final type = error.runtimeType.toString();
+  final String? rawMessage = switch (error) {
+    FormatException(:final message) => message,
+    ArgumentError(:final message) => message?.toString(),
+    StateError(:final message) => message,
+    UnsupportedError(:final message) => message,
+    _ => null,
+  };
+  if (rawMessage == null) return type;
+  final sanitized = rawMessage
+      .replaceAll(RegExp(r'https?://\S+', caseSensitive: false), '<url>')
+      .replaceAll(RegExp(r'Bearer\s+\S+', caseSensitive: false), 'Bearer ***')
+      .replaceAll(RegExp(r'sk-[A-Za-z0-9_-]+'), 'sk-***')
+      .replaceAll(RegExp(r'[\x00-\x1f\x7f\s]+'), ' ')
+      .trim();
+  if (sanitized.isEmpty) return type;
+  final runes = sanitized.runes;
+  final preview = runes.length > 80
+      ? '${String.fromCharCodes(runes.take(80))}…'
+      : sanitized;
+  return '$type: $preview';
 }
 
 const _foldPayloadMinChars = 2000;

@@ -609,7 +609,7 @@ void main() {
         ),
       );
       expect(tester.getSize(button).height, 48);
-      expect(tester.getSize(surface).height, AppMetrics.iconButtonFeedback);
+      expect(tester.getSize(surface).height, AppMetrics.iconButtonSurface);
       await mouse.moveTo(tester.getCenter(button));
       await tester.pumpAndSettle();
       final color =
@@ -799,8 +799,17 @@ void main() {
     await tester.drag(find.byType(Slider), Offset(delta, 0));
     await tester.pumpAndSettle();
 
-    // 松手只提交一次，弹层关闭，按钮回显新的思考档位。
+    // 松手只提交一次，浮层保持打开，允许立即调回原档。
     expect(assistant.reasoningEffort, target);
+    expect(find.byType(Slider), findsOneWidget);
+    await tester.drag(find.byType(Slider), Offset(-delta, 0));
+    await tester.pumpAndSettle();
+    expect(assistant.reasoningEffort, delta > 0 ? efforts.first : efforts.last);
+    await tester.drag(find.byType(Slider), Offset(delta, 0));
+    await tester.pumpAndSettle();
+    expect(assistant.reasoningEffort, target);
+    await tester.tapAt(const Offset(12, 12));
+    await tester.pumpAndSettle();
     expect(find.byType(Slider), findsNothing);
     expect(
       find.descendant(
@@ -1149,6 +1158,9 @@ void main() {
       await tester.pump();
       expect(card, findsOneWidget);
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 60));
+      expect(card, findsOneWidget);
       await tester.pumpAndSettle();
       expect(card, findsNothing);
       expect(tester.widget<TextField>(field).controller!.text, '保留这段草稿');
@@ -1193,6 +1205,10 @@ void main() {
         await tester.pumpAndSettle();
         if (i.isEven) {
           expect(listCard, findsOneWidget);
+          final option = find.descendant(of: listCard, matching: find.widgetWithText(TextButton, 'DeepSeek Flash'));
+          final surface = find.descendant(of: option, matching: find.byType(Material));
+          expect(tester.getSize(surface).height, AppMetrics.controlSurfaceMinHeight);
+          expect(tester.getSize(option).height, greaterThanOrEqualTo(AppMetrics.touchTargetMin));
           final listRect = tester.getRect(listCard);
           final reasoningRect = tester.getRect(reasoningCard);
           expect(reasoningRect, closedRect);

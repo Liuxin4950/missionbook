@@ -12,19 +12,123 @@ import 'package:mission_book/presentation/widgets/app_inputs.dart';
 import '../support/usage_fakes.dart';
 
 void main() {
-  testWidgets('AppSearchField 紧凑模式输入文字保持 14px 主色，提示保持次级灰', (tester) async {
+  for (final dense in [true, false]) {
+    for (final textScale in [1.0, 1.5]) {
+      testWidgets(
+        'AppSearchField 高度稳定且提示、文字、图标与清空按钮垂直居中 (dense=$dense, scale=$textScale)',
+        (tester) async {
+          final controller = TextEditingController();
+          addTearDown(controller.dispose);
+          var cleared = 0;
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: AppTheme.light,
+              home: MediaQuery(
+                data: MediaQueryData(
+                  textScaler: TextScaler.linear(textScale),
+                ),
+                child: Scaffold(
+                  body: AppSearchField(
+                    hintText: '搜索任务',
+                    dense: dense,
+                    controller: controller,
+                    onClear: () => cleared++,
+                  ),
+                ),
+              ),
+            ),
+          );
+          final fieldFinder = find.byType(TextField);
+          final field = tester.widget<TextField>(fieldFinder);
+          expect(
+            field.style?.fontSize,
+            AppTheme.light.textTheme.bodyLarge?.fontSize,
+          );
+          expect(field.style?.color, AppColors.light.textPrimary);
+          expect(
+            field.decoration?.hintStyle,
+            isNull,
+            reason: 'AppSearchField 应直接继承全局 inputDecorationTheme.hintStyle',
+          );
+          expect(
+            AppTheme.light.inputDecorationTheme.hintStyle?.color,
+            AppColors.light.textSecondary.withValues(alpha: .72),
+          );
+          expect(
+            AppTheme.light.inputDecorationTheme.hintStyle?.leadingDistribution,
+            TextLeadingDistribution.even,
+          );
+          expect(
+            AppTheme.light.inputDecorationTheme.visualDensity,
+            VisualDensity.standard,
+          );
+          expect(
+            AppTypography.readingBody.leadingDistribution,
+            TextLeadingDistribution.even,
+          );
+          final initialHeight = tester.getSize(fieldFinder).height;
+          if (dense && textScale == 1.0) {
+            expect(initialHeight, AppMetrics.searchFieldHeight);
+          }
+          final icon = find.byIcon(Icons.search_rounded);
+          expect(
+            tester.getCenter(find.text('搜索任务')).dy,
+            closeTo(tester.getCenter(icon).dy, 0.5),
+          );
+
+          await tester.enterText(fieldFinder, '搜索模型');
+          await tester.pumpAndSettle();
+          expect(
+            tester.getSize(fieldFinder).height,
+            closeTo(initialHeight, 0.01),
+            reason: '输入后清空按钮出现不应改变搜索框高度',
+          );
+          final clear = find.byTooltip('清空搜索');
+          expect(clear, findsOneWidget);
+          expect(
+            tester.getCenter(find.byType(EditableText)).dy,
+            closeTo(tester.getCenter(icon).dy, 0.5),
+          );
+          expect(
+            tester.getCenter(clear).dy,
+            closeTo(tester.getCenter(icon).dy, 0.5),
+          );
+
+          // 即使 onClear 不手动调 controller.clear()，AppSearchField 也应主动清空文本。
+          await tester.tap(clear);
+          await tester.pumpAndSettle();
+          expect(cleared, 1);
+          expect(controller.text, isEmpty);
+          expect(
+            tester.getSize(fieldFinder).height,
+            closeTo(initialHeight, 0.01),
+          );
+        },
+      );
+    }
+  }
+
+  testWidgets('AppSearchField 未传 controller 时也能显示清空按钮并清空', (tester) async {
+    String? lastValue;
     await tester.pumpWidget(
       MaterialApp(
         theme: AppTheme.light,
-        home: const Scaffold(
-          body: AppSearchField(hintText: '搜索任务', dense: true),
+        home: Scaffold(
+          body: AppSearchField(
+            hintText: '无控制器搜索',
+            onChanged: (value) => lastValue = value,
+          ),
         ),
       ),
     );
-    final field = tester.widget<TextField>(find.byType(TextField));
-    expect(field.style?.fontSize, AppTheme.light.textTheme.bodyLarge?.fontSize);
-    expect(field.style?.color, AppColors.light.textPrimary);
-    expect(field.decoration?.hintStyle?.color, AppColors.light.textSecondary);
+    await tester.enterText(find.byType(TextField), '关键词');
+    await tester.pumpAndSettle();
+    final clear = find.byTooltip('清空搜索');
+    expect(clear, findsOneWidget);
+    await tester.tap(clear);
+    await tester.pumpAndSettle();
+    expect(lastValue, '');
+    expect(find.byTooltip('清空搜索'), findsNothing);
   });
 
   testWidgets('AppSegmentedControl 胶囊与普通形态统一使用 labelMedium 字号', (tester) async {

@@ -21,7 +21,7 @@ description: 查询任务与日程、执行计时、补记、重做与批量维�
   - 默认（`scope="mission"`）：建单个自报任务（`title`+`scheduledDate`+`plannedMinutes`）。
   - `scope="plan"`：批量 `CREATE`/`RESCHEDULE`/`UPDATE`/`SKIP`（详见 `planning`）。
   - `scope="execution"`：`START`/`PAUSE`/`RESUME`/`EXTEND`/`END`（**仅 `END` 传 `report` 与逐字 `basis`**，其余动作勿传 `basis`）。
-  - `scope="report"`：补记实际日期与完成结果（`missionId`+`occurrenceDate`+逐字 `basis`+`completed`）。
+  - `scope="report"`：补记实际日期与完成结果（`missionId`+`occurrenceDate`+逐字 `basis`+`completed` 布尔值或 `report="COMPLETED"|"NOT_COMPLETED"`）。
   - `scope="retry"`：基于已结束/取消任务新建再试（`missionId`+`scheduledDate`，保留旧结果）。
   - `scope="history"`：批量补报历史自报完成（`goalId`+`beforeDate`+可选 `afterDate`+逐字 `statement`）。
   - `scope="makeup"`：立即补做逾期任务并保留原排期（`missionId`+可选 `evidenceDeadlineAt`）。

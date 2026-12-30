@@ -18,6 +18,7 @@ import '../../domain/rules/mission_misc_rules.dart';
 import '../goals/goal_service.dart';
 import '../memory/assistant_knowledge_service.dart';
 import 'assistant_ports.dart';
+import 'context_tools.dart' show resolveKnowledgeGoal;
 import 'planning_library.dart';
 import 'assistant_settings.dart';
 import 'assistant_schedule.dart';

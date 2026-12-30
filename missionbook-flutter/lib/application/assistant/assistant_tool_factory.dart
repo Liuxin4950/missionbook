@@ -110,6 +110,7 @@ class AssistantToolFactory {
       extraTools: [
         ...contextTools(
           records: records,
+          goals: goals.reader,
           missions: missions,
           knowledge: knowledge,
           builtinSkills: builtinSkills,

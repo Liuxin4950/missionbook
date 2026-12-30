@@ -1095,6 +1095,7 @@ class NativePlanningLibrary implements PlanningLibrary {
       throw const FormatException('目录回执预算不足以返回一项');
     }
     final next = offset + items.length;
+    final hasPageCount = info['pages'] != null;
     return {
       ...base,
       'status': 'ok',
@@ -1103,6 +1104,9 @@ class NativePlanningLibrary implements PlanningLibrary {
       'returned': items.length,
       'items': items,
       'hasMore': next < total,
+      if (hasPageCount) 'outlineAvailable': total > 0,
+      if (hasPageCount && total == 0)
+        'message': '该文档无内嵌目录书签（不影响正文阅读），请使用 library(method="get", scope="read", fileId=..., page=1..N) 按页读取',
       if (next < total) 'nextOffset': next,
     };
   });
@@ -1316,6 +1320,7 @@ class NativePlanningLibrary implements PlanningLibrary {
     String id,
     int offset,
     String? query, {
+    int? page,
     int? startLine,
     int? endLine,
     int? startChar,
@@ -1343,17 +1348,33 @@ class NativePlanningLibrary implements PlanningLibrary {
     if (startChar != null && startChar < 0) {
       throw const FormatException('startChar 不能为负数');
     }
+    if (page != null) {
+      if (totalPages == null) {
+        throw const FormatException(
+          '纯文本/代码文件按连续正文存储不分页，请使用 startLine/endLine、startChar/maxChars 或 query 读取',
+        );
+      }
+      if (page < 1 || page > totalPages) {
+        throw FormatException('页码应为 1 至 $totalPages');
+      }
+      if (offset != 0 && offset != page - 1) {
+        throw const FormatException('请只传 page（1-based 页码）或 offset（0-based），勿同时传冲突值');
+      }
+    }
     if (totalPages != null) {
-      if (offset >= totalPages) throw FormatException('页码应为 1 至 $totalPages');
+      final effectiveOffset = page != null ? page - 1 : offset;
+      if (effectiveOffset >= totalPages) {
+        throw FormatException('页码应为 1 至 $totalPages');
+      }
       if (needle.isEmpty) {
         final result = await _process(
           dir,
           info,
-          offset + 1,
+          effectiveOffset + 1,
           PlanningPageMethod.automatic,
           activeToken,
         );
-        await _recordReadPage(dir, offset + 1);
+        await _recordReadPage(dir, effectiveOffset + 1);
         return result;
       }
       final status = await _describe(dir);
@@ -1364,7 +1385,7 @@ class NativePlanningLibrary implements PlanningLibrary {
         ...?processed['vision'],
       }.toList()..sort();
       final vTag = _versionTag(info);
-      for (final page in pages.where((n) => n > offset)) {
+      for (final page in pages.where((n) => n > effectiveOffset)) {
         activeToken.throwIfCancelled();
         for (final method in [
           PlanningPageMethod.vision,

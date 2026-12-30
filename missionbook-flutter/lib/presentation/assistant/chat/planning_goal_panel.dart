@@ -7,6 +7,7 @@ import '../../../application/assistant/assistant_controller.dart';
 import '../../../application/errors/user_error_message.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
+import '../../widgets/app_chrome.dart';
 import '../../widgets/app_common_widgets.dart';
 import '../../widgets/app_sheets.dart';
 
@@ -65,11 +66,13 @@ class _PlanningGoalCardState extends State<PlanningGoalCard> {
     final colors = context.appColors;
     final textTheme = Theme.of(context).textTheme;
     final armed = widget.controller.activePlanningGoalArmed;
-    final needsRearm = goal.phase == PlanningGoalPhase.active && !armed;
+    final selfPlan = !goal.autoContinue;
+    final needsRearm =
+        goal.autoContinue && goal.phase == PlanningGoalPhase.active && !armed;
     final expanded = !widget.collapsible || _expanded || needsRearm;
 
     final (statusLabel, statusColor, statusTone) = switch (goal.phase) {
-      PlanningGoalPhase.active when armed => (
+      PlanningGoalPhase.active when armed || selfPlan => (
         '进行中',
         colors.primary,
         AppBadgeTone.primary,
@@ -126,24 +129,31 @@ class _PlanningGoalCardState extends State<PlanningGoalCard> {
                         color: statusColor,
                       ),
                       const SizedBox(width: AppMetrics.spaceXs),
-                      Text('持续目标', style: textTheme.titleMedium),
+                      Text(
+                        selfPlan ? '执行计划' : '持续目标',
+                        style: textTheme.titleMedium,
+                      ),
                       const SizedBox(width: AppMetrics.spaceSm),
                       AppStatusBadge(label: statusLabel, tone: statusTone),
                       const Spacer(),
-                      Text(
-                        '${goal.roundsStarted}/${goal.maxGoalRounds} 轮',
-                        style: textTheme.bodySmall?.copyWith(
-                          color: colors.textSecondary,
+                      if (!selfPlan)
+                        Text(
+                          '${goal.roundsStarted}/${goal.maxGoalRounds} 轮',
+                          style: textTheme.bodySmall?.copyWith(
+                            color: colors.textSecondary,
+                          ),
                         ),
-                      ),
                       if (widget.collapsible) ...[
                         const SizedBox(width: AppMetrics.spaceXs),
-                        Icon(
-                          expanded
-                              ? Icons.keyboard_arrow_down_rounded
-                              : Icons.keyboard_arrow_up_rounded,
-                          size: AppMetrics.iconMd,
-                          color: colors.textSecondary,
+                        AnimatedRotation(
+                          turns: expanded ? .5 : 0,
+                          duration: AppMotion.resolve(context, AppMotion.quick),
+                          curve: AppMotion.spatialCurveOf(context),
+                          child: Icon(
+                            Icons.expand_more_rounded,
+                            size: AppMetrics.iconMd,
+                            color: colors.textSecondary,
+                          ),
                         ),
                       ],
                     ],
@@ -184,217 +194,257 @@ class _PlanningGoalCardState extends State<PlanningGoalCard> {
               ),
             ),
           ),
-          if (expanded) ...[
-            Divider(height: 1, color: colors.hairline),
-            Padding(
-              padding: const EdgeInsets.all(AppMetrics.spaceMd),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  if (needsRearm)
-                    Container(
-                      margin: const EdgeInsets.only(bottom: AppMetrics.spaceSm),
-                      padding: const EdgeInsets.all(AppMetrics.spaceSm),
-                      decoration: BoxDecoration(
-                        color: colors.warningSoft,
-                        borderRadius: BorderRadius.circular(
-                          AppMetrics.radiusSm,
-                        ),
-                      ),
-                      child: Text(
-                        '会话已从上次重启保留，为避免静默消耗额度已暂停自动续轮。核对进度后点击「恢复推进」。',
-                        style: textTheme.bodySmall?.copyWith(
-                          color: colors.warning,
-                        ),
-                      ),
-                    ),
-                  if (goal.blockedReason case final blocked?)
-                    Container(
-                      margin: const EdgeInsets.only(bottom: AppMetrics.spaceSm),
-                      padding: const EdgeInsets.all(AppMetrics.spaceSm),
-                      decoration: BoxDecoration(
-                        color: colors.errorSoft,
-                        borderRadius: BorderRadius.circular(
-                          AppMetrics.radiusSm,
-                        ),
-                      ),
-                      child: Text(
-                        '受阻原因：${blocked.message}',
-                        style: textTheme.bodySmall?.copyWith(
-                          color: colors.error,
-                        ),
-                      ),
-                    ),
-                  if (goal.steps.isNotEmpty) ...[
-                    for (final step in goal.steps)
+          AppAnimatedSize(
+            duration: AppMotion.quick,
+            alignment: Alignment.topCenter,
+            child: expanded
+                ? Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Divider(height: 1, color: colors.hairline),
                       Padding(
-                        padding: const EdgeInsets.only(
-                          bottom: AppMetrics.spaceXs,
-                        ),
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
+                        padding: const EdgeInsets.all(AppMetrics.spaceMd),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            Icon(
-                              switch (step.status) {
-                                PlanningGoalStepStatus.done =>
-                                  Icons.check_circle_outline_rounded,
-                                PlanningGoalStepStatus.inProgress =>
-                                  Icons.radio_button_checked_rounded,
-                                PlanningGoalStepStatus.failed =>
-                                  Icons.error_outline_rounded,
-                                PlanningGoalStepStatus.pending =>
-                                  Icons.radio_button_unchecked_rounded,
-                              },
-                              size: AppMetrics.iconSm,
-                              color: switch (step.status) {
-                                PlanningGoalStepStatus.done => colors.primary,
-                                PlanningGoalStepStatus.inProgress =>
-                                  colors.primary,
-                                PlanningGoalStepStatus.failed => colors.error,
-                                PlanningGoalStepStatus.pending =>
-                                  colors.textSecondary,
-                              },
-                            ),
-                            const SizedBox(width: AppMetrics.spaceXs),
-                            Expanded(
-                              child: Text(
-                                step.note == null || step.note!.isEmpty
-                                    ? step.title
-                                    : '${step.title} · ${step.note}',
-                                style: textTheme.bodySmall,
+                            if (needsRearm)
+                              Container(
+                                margin: const EdgeInsets.only(
+                                  bottom: AppMetrics.spaceSm,
+                                ),
+                                padding: const EdgeInsets.all(
+                                  AppMetrics.spaceSm,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: colors.warningSoft,
+                                  borderRadius: BorderRadius.circular(
+                                    AppMetrics.radiusSm,
+                                  ),
+                                ),
+                                child: Text(
+                                  '会话已从上次重启保留，为避免静默消耗额度已暂停自动续轮。核对进度后点击「恢复推进」。',
+                                  style: textTheme.bodySmall?.copyWith(
+                                    color: colors.warning,
+                                  ),
+                                ),
                               ),
+                            if (goal.blockedReason case final blocked?)
+                              Container(
+                                margin: const EdgeInsets.only(
+                                  bottom: AppMetrics.spaceSm,
+                                ),
+                                padding: const EdgeInsets.all(
+                                  AppMetrics.spaceSm,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: colors.errorSoft,
+                                  borderRadius: BorderRadius.circular(
+                                    AppMetrics.radiusSm,
+                                  ),
+                                ),
+                                child: Text(
+                                  '受阻原因：${blocked.message}',
+                                  style: textTheme.bodySmall?.copyWith(
+                                    color: colors.error,
+                                  ),
+                                ),
+                              ),
+                            if (goal.steps.isNotEmpty) ...[
+                              for (final step in goal.steps)
+                                Padding(
+                                  padding: const EdgeInsets.only(
+                                    bottom: AppMetrics.spaceXs,
+                                  ),
+                                  child: Row(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Icon(
+                                        switch (step.status) {
+                                          PlanningGoalStepStatus.done =>
+                                            Icons.check_circle_outline_rounded,
+                                          PlanningGoalStepStatus.inProgress =>
+                                            Icons.radio_button_checked_rounded,
+                                          PlanningGoalStepStatus.failed =>
+                                            Icons.error_outline_rounded,
+                                          PlanningGoalStepStatus.pending =>
+                                            Icons
+                                                .radio_button_unchecked_rounded,
+                                        },
+                                        size: AppMetrics.iconSm,
+                                        color: switch (step.status) {
+                                          PlanningGoalStepStatus.done =>
+                                            colors.primary,
+                                          PlanningGoalStepStatus.inProgress =>
+                                            colors.primary,
+                                          PlanningGoalStepStatus.failed =>
+                                            colors.error,
+                                          PlanningGoalStepStatus.pending =>
+                                            colors.textSecondary,
+                                        },
+                                      ),
+                                      const SizedBox(width: AppMetrics.spaceXs),
+                                      Expanded(
+                                        child: Text(
+                                          step.note == null ||
+                                                  step.note!.isEmpty
+                                              ? step.title
+                                              : '${step.title} · ${step.note}',
+                                          style: textTheme.bodySmall,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                            ],
+                            if (goal.lastVerification case final report?) ...[
+                              const SizedBox(height: AppMetrics.spaceXs),
+                              Container(
+                                padding: const EdgeInsets.all(
+                                  AppMetrics.spaceSm,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: report.passed
+                                      ? colors.primarySoft
+                                      : colors.warningSoft,
+                                  borderRadius: BorderRadius.circular(
+                                    AppMetrics.radiusSm,
+                                  ),
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      report.summary,
+                                      style: textTheme.labelMedium?.copyWith(
+                                        color: report.passed
+                                            ? colors.primary
+                                            : colors.warning,
+                                      ),
+                                    ),
+                                    for (final item
+                                        in _showAllVerification
+                                            ? report.items
+                                            : report.items.take(4))
+                                      Padding(
+                                        padding: const EdgeInsets.only(
+                                          top: AppMetrics.spaceXs,
+                                        ),
+                                        child: Text(
+                                          '${item.passed ? "✓" : "✗"} ${item.criterion}：${item.evidence}',
+                                          style: textTheme.bodySmall,
+                                        ),
+                                      ),
+                                    if (report.items.length > 4)
+                                      TextButton(
+                                        onPressed: () => setState(
+                                          () => _showAllVerification =
+                                              !_showAllVerification,
+                                        ),
+                                        child: Text(
+                                          _showAllVerification
+                                              ? '收起验收明细'
+                                              : '查看全部 ${report.items.length} 项验收明细',
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                            const SizedBox(height: AppMetrics.spaceSm),
+                            Wrap(
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              spacing: AppMetrics.spaceSm,
+                              runSpacing: AppMetrics.spaceXs,
+                              children: [
+                                OutlinedButton.icon(
+                                  key: const Key('planning-goal-edit-button'),
+                                  onPressed: widget.onEditGoal,
+                                  icon: const Icon(
+                                    Icons.edit_outlined,
+                                    size: AppMetrics.iconSm,
+                                  ),
+                                  label: Text(selfPlan ? '编辑计划' : '编辑目标'),
+                                ),
+                                if (!selfPlan)
+                                  OutlinedButton.icon(
+                                    key: const Key(
+                                      'planning-goal-budget-button',
+                                    ),
+                                    onPressed: () => _editBudget(context, goal),
+                                    icon: const Icon(
+                                      Icons.tune_rounded,
+                                      size: AppMetrics.iconSm,
+                                    ),
+                                    label: Text(
+                                      goal.roundsStarted >= goal.maxGoalRounds
+                                          ? '调大轮数预算'
+                                          : '调整预算',
+                                    ),
+                                  ),
+                                if (goal.phase == PlanningGoalPhase.active &&
+                                    armed)
+                                  FilledButton.tonalIcon(
+                                    key: const Key(
+                                      'planning-goal-pause-button',
+                                    ),
+                                    onPressed: () => unawaited(
+                                      widget.controller.pausePlanningGoal(),
+                                    ),
+                                    icon: const Icon(
+                                      Icons.pause_rounded,
+                                      size: AppMetrics.iconSm,
+                                    ),
+                                    label: const Text('暂停'),
+                                  )
+                                else if (!selfPlan &&
+                                    goal.phase != PlanningGoalPhase.complete)
+                                  FilledButton.tonalIcon(
+                                    key: const Key(
+                                      'planning-goal-resume-button',
+                                    ),
+                                    onPressed: () async {
+                                      try {
+                                        await widget.controller
+                                            .resumePlanningGoal();
+                                      } catch (error) {
+                                        if (!context.mounted) return;
+                                        showAppNotice(
+                                          context,
+                                          userErrorMessage(
+                                            error,
+                                            fallback: '恢复持续目标失败',
+                                          ),
+                                        );
+                                      }
+                                    },
+                                    icon: const Icon(
+                                      Icons.play_arrow_rounded,
+                                      size: AppMetrics.iconSm,
+                                    ),
+                                    label: const Text('恢复推进'),
+                                  ),
+                                TextButton.icon(
+                                  key: const Key('planning-goal-clear-button'),
+                                  onPressed: () => unawaited(
+                                    widget.controller.clearPlanningGoal(),
+                                  ),
+                                  icon: const Icon(
+                                    Icons.stop_circle_outlined,
+                                    size: AppMetrics.iconSm,
+                                  ),
+                                  label: Text(selfPlan ? '关闭计划' : '停止并清除'),
+                                ),
+                              ],
                             ),
                           ],
                         ),
                       ),
-                  ],
-                  if (goal.lastVerification case final report?) ...[
-                    const SizedBox(height: AppMetrics.spaceXs),
-                    Container(
-                      padding: const EdgeInsets.all(AppMetrics.spaceSm),
-                      decoration: BoxDecoration(
-                        color: report.passed
-                            ? colors.primarySoft
-                            : colors.warningSoft,
-                        borderRadius: BorderRadius.circular(
-                          AppMetrics.radiusSm,
-                        ),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            report.summary,
-                            style: textTheme.labelMedium?.copyWith(
-                              color: report.passed
-                                  ? colors.primary
-                                  : colors.warning,
-                            ),
-                          ),
-                          for (final item
-                              in _showAllVerification
-                                  ? report.items
-                                  : report.items.take(4))
-                            Padding(
-                              padding: const EdgeInsets.only(
-                                top: AppMetrics.spaceXs,
-                              ),
-                              child: Text(
-                                '${item.passed ? "✓" : "✗"} ${item.criterion}：${item.evidence}',
-                                style: textTheme.bodySmall,
-                              ),
-                            ),
-                          if (report.items.length > 4)
-                            TextButton(
-                              onPressed: () => setState(
-                                () => _showAllVerification =
-                                    !_showAllVerification,
-                              ),
-                              child: Text(
-                                _showAllVerification
-                                    ? '收起验收明细'
-                                    : '查看全部 ${report.items.length} 项验收明细',
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
-                  ],
-                  const SizedBox(height: AppMetrics.spaceSm),
-                  Wrap(
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    spacing: AppMetrics.spaceSm,
-                    runSpacing: AppMetrics.spaceXs,
-                    children: [
-                      OutlinedButton.icon(
-                        key: const Key('planning-goal-edit-button'),
-                        onPressed: widget.onEditGoal,
-                        icon: const Icon(
-                          Icons.edit_outlined,
-                          size: AppMetrics.iconSm,
-                        ),
-                        label: const Text('编辑目标'),
-                      ),
-                      OutlinedButton.icon(
-                        key: const Key('planning-goal-budget-button'),
-                        onPressed: () => _editBudget(context, goal),
-                        icon: const Icon(
-                          Icons.tune_rounded,
-                          size: AppMetrics.iconSm,
-                        ),
-                        label: Text(
-                          goal.roundsStarted >= goal.maxGoalRounds
-                              ? '调大轮数预算'
-                              : '调整预算',
-                        ),
-                      ),
-                      if (goal.phase == PlanningGoalPhase.active && armed)
-                        FilledButton.tonalIcon(
-                          key: const Key('planning-goal-pause-button'),
-                          onPressed: () =>
-                              unawaited(widget.controller.pausePlanningGoal()),
-                          icon: const Icon(
-                            Icons.pause_rounded,
-                            size: AppMetrics.iconSm,
-                          ),
-                          label: const Text('暂停'),
-                        )
-                      else if (goal.phase != PlanningGoalPhase.complete)
-                        FilledButton.tonalIcon(
-                          key: const Key('planning-goal-resume-button'),
-                          onPressed: () async {
-                            try {
-                              await widget.controller.resumePlanningGoal();
-                            } catch (error) {
-                              if (!context.mounted) return;
-                              showAppNotice(
-                                context,
-                                userErrorMessage(error, fallback: '恢复持续目标失败'),
-                              );
-                            }
-                          },
-                          icon: const Icon(
-                            Icons.play_arrow_rounded,
-                            size: AppMetrics.iconSm,
-                          ),
-                          label: const Text('恢复推进'),
-                        ),
-                      TextButton.icon(
-                        key: const Key('planning-goal-clear-button'),
-                        onPressed: () =>
-                            unawaited(widget.controller.clearPlanningGoal()),
-                        icon: const Icon(
-                          Icons.stop_circle_outlined,
-                          size: AppMetrics.iconSm,
-                        ),
-                        label: const Text('停止并清除'),
-                      ),
                     ],
-                  ),
-                ],
-              ),
-            ),
-          ],
+                  )
+                : const SizedBox(width: double.infinity),
+          ),
         ],
       ),
     );

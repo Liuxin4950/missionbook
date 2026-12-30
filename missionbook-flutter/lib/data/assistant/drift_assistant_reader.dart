@@ -152,21 +152,28 @@ class DriftAssistantReader {
     int offset = 0,
   }) async {
     _checkOffset(offset);
-    final row = await database
+    var row = await database
         .customSelect(
           'SELECT id, mission_id AS missionId, type, source, substr(content, ?, $chunkSize) AS text, length(content) AS total, supersedes_evidence_id AS supersedesEvidenceId FROM evidence_records WHERE id = ?',
+          variables: [Variable<int>(offset + 1), Variable<String>(evidenceId)],
+        )
+        .getSingleOrNull();
+    row ??= await database
+        .customSelect(
+          'SELECT id, mission_id AS missionId, type, source, substr(content, ?, $chunkSize) AS text, length(content) AS total, supersedes_evidence_id AS supersedesEvidenceId FROM evidence_records WHERE record_id = ? ORDER BY submitted_at DESC LIMIT 1',
           variables: [Variable<int>(offset + 1), Variable<String>(evidenceId)],
         )
         .getSingleOrNull();
     if (row == null) {
       return {'ok': false, 'code': 'not_found', 'message': '材料不存在'};
     }
+    final resolvedId = row.read<String>('id');
     final text = row.readNullable<String>('text') ?? '';
     final total = row.readNullable<int>('total') ?? 0;
     final next = offset + text.runes.length;
     return {
       'ok': true,
-      'evidenceId': evidenceId,
+      'evidenceId': resolvedId,
       'missionId': row.read<String>('missionId'),
       'type': row.read<String>('type'),
       'source': row.read<String>('source'),

@@ -11,7 +11,7 @@ abstract final class AppTheme {
   // 按下、悬停、键盘聚焦只显示轻微底色，不使用扩散的大水波纹。
   static WidgetStateProperty<Color?> _feedback(Color color) =>
       WidgetStateProperty.resolveWith((states) {
-        if (states.contains(WidgetState.disabled)) return null;
+        if (states.contains(WidgetState.disabled)) return Colors.transparent;
         if (states.contains(WidgetState.pressed)) {
           return color.withValues(alpha: _pressOpacity);
         }
@@ -106,12 +106,37 @@ abstract final class AppTheme {
         disabledForegroundColor: disabledForegroundColor ?? foregroundColor,
         padding: EdgeInsets.zero,
         minimumSize: Size.square(diameter),
+        tapTargetSize: MaterialTapTargetSize.padded,
+        visualDensity: VisualDensity.standard,
         shape: const CircleBorder(),
+        splashFactory: NoSplash.splashFactory,
+        animationDuration: AppMotion.resolve(context, AppMotion.quick),
       ).copyWith(
         overlayColor: _feedback(overlayTint ?? context.appColors.primary),
-        // 已有圆面，跳过普通图标按钮的内嵌反馈。
-        foregroundBuilder: (_, _, child) => child ?? const SizedBox.shrink(),
       );
+
+  /// 行内紧凑图标按钮（28dp 圆面、18dp 图标，不扩大命中区抢占父行点击）。
+  static ButtonStyle compactIconButtonStyle(
+    BuildContext context, {
+    Color? foregroundColor,
+    Color? disabledForegroundColor,
+    Color? overlayTint,
+  }) {
+    final colors = context.appColors;
+    return IconButton.styleFrom(
+      foregroundColor: foregroundColor ?? colors.textSecondary,
+      disabledForegroundColor: disabledForegroundColor ?? colors.onDisabled,
+      iconSize: AppMetrics.iconSm,
+      padding: EdgeInsets.zero,
+      minimumSize: const Size.square(AppMetrics.inlineHelpSize),
+      maximumSize: const Size.square(AppMetrics.inlineHelpSize),
+      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      visualDensity: VisualDensity.standard,
+      shape: const CircleBorder(),
+      splashFactory: NoSplash.splashFactory,
+      animationDuration: AppMotion.resolve(context, AppMotion.quick),
+    ).copyWith(overlayColor: _feedback(overlayTint ?? colors.primary));
+  }
 
   /// 图标与胶囊共用一层反馈。分段控件已用前景色表达悬停，仅保留焦点描边。
   static ShapeDecoration compactFeedbackDecoration(
@@ -147,7 +172,7 @@ abstract final class AppTheme {
     Set<WidgetState> states,
     Widget? child, {
     required Color tint,
-    double diameter = AppMetrics.iconButtonFeedback,
+    double diameter = AppMetrics.iconButtonSurface,
     double horizontalPadding = 0,
     Color? baseColor,
   }) {
@@ -294,6 +319,7 @@ abstract final class AppTheme {
           horizontal: AppMetrics.spaceLg,
           vertical: AppMetrics.spaceLg,
         ),
+        visualDensity: VisualDensity.standard,
         floatingLabelBehavior: FloatingLabelBehavior.always,
         alignLabelWithHint: true,
         labelStyle: textTheme.titleSmall,
@@ -309,7 +335,10 @@ abstract final class AppTheme {
           }
           return textTheme.titleSmall!.copyWith(color: palette.textSecondary);
         }),
-        hintStyle: textTheme.bodyLarge?.copyWith(color: palette.textSecondary),
+        hintStyle: textTheme.bodyLarge?.copyWith(
+          color: palette.textSecondary.withValues(alpha: .72),
+          leadingDistribution: TextLeadingDistribution.even,
+        ),
         helperStyle: textTheme.bodySmall?.copyWith(
           color: palette.textSecondary,
         ),
@@ -547,7 +576,10 @@ abstract final class AppTheme {
             ),
           ),
           padding: const WidgetStatePropertyAll(
-            EdgeInsets.all(AppMetrics.spaceSm),
+            EdgeInsets.symmetric(
+              horizontal: AppMetrics.spaceSm,
+              vertical: AppMetrics.spaceSm - AppMetrics.spaceXs / 2,
+            ),
           ),
         ),
       ),
@@ -557,8 +589,8 @@ abstract final class AppTheme {
         elevation: 2,
         shadowColor: palette.shadow,
         menuPadding: const EdgeInsets.symmetric(
-          horizontal: AppMetrics.spaceXs,
-          vertical: AppMetrics.spaceXs / 2,
+          horizontal: AppMetrics.spaceSm,
+          vertical: AppMetrics.spaceSm - AppMetrics.spaceXs / 2,
         ),
         position: PopupMenuPosition.under,
         textStyle: textTheme.bodyMedium,
@@ -649,21 +681,15 @@ abstract final class AppTheme {
             ),
       ),
       iconButtonTheme: IconButtonThemeData(
-        style: ButtonStyle(
-          iconSize: const WidgetStatePropertyAll(AppMetrics.iconMd),
+        style: IconButton.styleFrom(
+          iconSize: AppMetrics.iconMd,
+          padding: EdgeInsets.zero,
+          minimumSize: const Size.square(AppMetrics.iconButtonSurface),
           tapTargetSize: MaterialTapTargetSize.padded,
+          visualDensity: VisualDensity.standard,
+          shape: const CircleBorder(),
           splashFactory: NoSplash.splashFactory,
-          overlayColor: const WidgetStatePropertyAll(Colors.transparent),
-          // 保留 48dp 点击命中区，标准图标按钮的悬停/聚焦/按下反馈统一收紧为 32dp 圆；
-          // filled / filledTonal / outlined 必须用 surfaceIconButtonStyle 覆盖本构建器（契约测试保证）。
-          foregroundBuilder: (context, states, child) =>
-              compactIconButtonFeedback(
-                context,
-                states,
-                child,
-                tint: palette.primary,
-              ),
-        ),
+        ).copyWith(overlayColor: _feedback(palette.primary)),
       ),
       appBarTheme: AppBarThemeData(
         // 顶部导航栏主题

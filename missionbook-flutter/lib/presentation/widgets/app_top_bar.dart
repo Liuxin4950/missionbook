@@ -74,7 +74,7 @@ class AppTopBar extends StatelessWidget implements PreferredSizeWidget {
           titleTextStyle: theme.textTheme.titleMedium,
           actions: [
             // AppBar 会根据前景色重建悬停层。复用进入顶栏前的按钮主题，
-            // 让普通按钮只绘制一层紧凑反馈，图标仍继承顶栏的 IconTheme。
+            // 保留全局 36dp 圆面与统一反馈强度，图标仍继承顶栏的 IconTheme。
             IconButtonTheme(
               data: IconButtonTheme.of(context),
               child: Row(

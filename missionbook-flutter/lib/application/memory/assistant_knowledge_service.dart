@@ -9,6 +9,7 @@ final class KnowledgeContextResult {
     this.blocks = const {},
     required this.injected,
     this.revision,
+    this.stateFingerprints = const {},
     this.noteRevisions = const {},
     this.skillRevisions = const {},
     this.unreadNotes = const [],
@@ -20,6 +21,7 @@ final class KnowledgeContextResult {
   String get text => isEmpty ? '' : jsonEncode(blocks);
   final List<Map<String, Object?>> injected;
   final String? revision;
+  final Map<String, KnowledgeFingerprint> stateFingerprints;
   final Map<String, int> noteRevisions;
   final Map<String, int> skillRevisions;
   final List<Map<String, Object?>> unreadNotes;
@@ -260,9 +262,13 @@ class AssistantKnowledgeService {
   }) async {
     try {
       if (!await repository.isMemoryContextEnabled()) {
-        return const KnowledgeContextResult(injected: []);
+        return const KnowledgeContextResult(
+          injected: [],
+          revision: 'disabled',
+        );
       }
-      final revision = await repository.contextRevision();
+      final snapshot = await repository.contextSnapshot();
+      final revision = snapshot.revision;
       final now = _clock().toUtc();
       final cleanGoalId = goalId?.trim().isEmpty == true
           ? null
@@ -459,6 +465,7 @@ class AssistantKnowledgeService {
         blocks: blocks,
         injected: injected,
         revision: revision,
+        stateFingerprints: snapshot.fingerprints,
         noteRevisions: noteRevisions,
         skillRevisions: skillRevisions,
         unreadNotes: unreadNotes,

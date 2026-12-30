@@ -4,7 +4,7 @@ part of 'drift_mission_repository.dart';
 mixin _MissionEvidence on _MissionStore {
   /// 已有记录和页面草稿共用提交、截止判定、身份校验及完整阶段复查。
   @override
-  Future<EvidenceSubmissionResult> attachRecordEvidence(
+  Future<RecordEvidenceReceipt> attachRecordEvidence(
     String recordId,
     String missionId, {
     EvidenceDraft? expected,
@@ -13,8 +13,7 @@ mixin _MissionEvidence on _MissionStore {
     if (operationId == null) {
       return _attachRecordEvidence(recordId, missionId, expected: expected);
     }
-    EvidenceSubmissionResult? result;
-    await _support.command(
+    final receipt = await _support.commandResult(
       operationId,
       'record_material',
       missionId,
@@ -34,28 +33,38 @@ mixin _MissionEvidence on _MissionStore {
                 'capturedAt': expected.capturedAt?.millisecondsSinceEpoch,
               },
       },
-      {'saved': true, 'recordId': recordId, 'missionId': missionId},
       () async {
-        result = await _attachRecordEvidence(
+        final result = await _attachRecordEvidence(
           recordId,
           missionId,
           expected: expected,
         );
+        return result.toReceiptJson(recordId, missionId);
       },
     );
-    if (result != null) return result!;
-    final current = await findDetail(missionId);
-    if (current == null) {
-      throw const EvidenceConflict('任务已被删除，请返回列表刷新；原提交不会重新执行');
+    if (receipt['evidenceId'] case final String id) {
+      return (
+        evidenceId: id,
+        deadline: EvidenceSubmissionResult.values.singleWhere(
+          (value) => evidenceDeadlineStatus(value) == receipt['deadlineStatus'],
+        ),
+      );
     }
-    final submittedAt = current.evidence
-        .where((item) => item.sourceRecordId == recordId)
-        .map((item) => item.submittedAt)
+    // 旧回执没有材料编号，只能从仍存在的原始关联恢复。
+    final detail = await findDetail(missionId);
+    final saved = detail?.evidence
+        .where((e) => e.sourceRecordId == recordId)
         .firstOrNull;
-    return _submissionResult(current, submittedAt: submittedAt);
+    if (detail == null || saved == null) {
+      throw const EvidenceConflict('原材料关联已失效，未重复提交');
+    }
+    return (
+      evidenceId: saved.id,
+      deadline: _submissionResult(detail, submittedAt: saved.submittedAt),
+    );
   }
 
-  Future<EvidenceSubmissionResult> _attachRecordEvidence(
+  Future<RecordEvidenceReceipt> _attachRecordEvidence(
     String recordId,
     String missionId, {
     EvidenceDraft? expected,
@@ -70,10 +79,16 @@ mixin _MissionEvidence on _MissionStore {
       }
       // 先确认已提交事实，再读取可变来源，重试不重新捕获内容。
       final detail = (await findDetail(missionId))!;
-      final savedEvidence = detail.evidence
-          .where((item) => item.sourceRecordId == recordId)
-          .firstOrNull;
-      return _submissionResult(detail, submittedAt: savedEvidence?.submittedAt);
+      return (
+        evidenceId: submitted.id,
+        deadline: _submissionResult(
+          detail,
+          submittedAt: DateTime.fromMillisecondsSinceEpoch(
+            submitted.submittedAt,
+            isUtc: true,
+          ),
+        ),
+      );
     }
     final row = await (database.select(
       database.records,
@@ -94,7 +109,7 @@ mixin _MissionEvidence on _MissionStore {
       // 明确重新选用来源记录属于新一轮提交，旧批次重试仍由墓碑拒绝。
       id = 'record:$recordId:${current.schedule.id}';
     }
-    return _submitEvidence(
+    final deadline = await _submitEvidence(
       EvidenceSubmission(
         id: id,
         missionId: missionId,
@@ -102,6 +117,7 @@ mixin _MissionEvidence on _MissionStore {
       ),
       existingRecordId: recordId,
     );
+    return (evidenceId: id, deadline: deadline);
   });
 
   /// 超时发生时刻和实际落库时刻分开；晚 END 不能制造早于 END 的关闭时间。

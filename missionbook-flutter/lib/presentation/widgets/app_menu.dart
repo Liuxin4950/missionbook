@@ -36,31 +36,6 @@ class AppMenuButton<T> extends StatelessWidget {
   final ButtonStyle? style;
   final bool compact;
 
-  ButtonStyle _compactStyle(BuildContext context) {
-    final colors = context.appColors;
-    return IconButton.styleFrom(
-      minimumSize: const Size.square(AppMetrics.inlineHelpSize),
-      maximumSize: const Size.square(AppMetrics.inlineHelpSize),
-      padding: EdgeInsets.zero,
-      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-      visualDensity: VisualDensity.standard,
-      iconSize: AppMetrics.iconSm,
-      foregroundColor: colors.textSecondary,
-      disabledForegroundColor: colors.onDisabled,
-      overlayColor: Colors.transparent,
-      splashFactory: NoSplash.splashFactory,
-    ).copyWith(
-      foregroundBuilder: (context, states, child) =>
-          AppTheme.compactIconButtonFeedback(
-            context,
-            states,
-            child,
-            tint: colors.primary,
-            diameter: AppMetrics.inlineHelpSize,
-          ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) => PopupMenuButton<T>(
     tooltip: tooltip,
@@ -68,14 +43,12 @@ class AppMenuButton<T> extends StatelessWidget {
     onSelected: onSelected,
     itemBuilder: itemBuilder,
     popUpAnimationStyle: AppMotion.overlayStyle(context),
-    padding: compact && child == null
-        ? EdgeInsets.zero
-        : const EdgeInsets.all(8.0),
+    padding: EdgeInsets.zero,
     iconSize: compact && child == null ? AppMetrics.iconSm : null,
     style:
         style ??
         (compact && child == null
-            ? _compactStyle(context)
+            ? AppTheme.compactIconButtonStyle(context)
             : IconButtonTheme.of(context).style),
     borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
     icon: child == null ? icon ?? const Icon(Icons.more_horiz) : null,

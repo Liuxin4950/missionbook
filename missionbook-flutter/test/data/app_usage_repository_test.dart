@@ -300,6 +300,11 @@ void main() {
         groupBy: 'day',
       ),
     );
+    final json = result.toJson();
+    expect(json['items'], [for (final day in result.days) day.toJson()]);
+    final hours = json['screen_on_by_hour'] as List;
+    expect(hours, hasLength(24));
+    expect(hours[9], {'hour': 9, 'label': '09:00', 'seconds': result.screenOnByHour![9]});
     expect(result.days, hasLength(2));
     expect(result.days[0].appSeconds, 40 * 60);
     expect(result.days[0].screenSeconds, 120 * 60);

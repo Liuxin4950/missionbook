@@ -554,7 +554,8 @@ class _AssistantOperations {
     CancellationToken cancellation,
   ) async {
     final toolName = tool.name;
-    final canonical = tryResolveToolCall(toolName, call.input)?.legacyName ?? toolName;
+    final canonical =
+        tryResolveToolCall(toolName, call.input)?.legacyName ?? toolName;
     if (canonical == 'loadSkill') {
       final name = call.input['name'];
       final isBuiltin =
@@ -564,55 +565,69 @@ class _AssistantOperations {
         return const ToolDecision.allow();
       }
     }
-    final resolved = tryResolveToolCall(toolName, call.input);
-    final canonicalInput = resolved?.input ?? call.input;
-    // 补记依据必须来自本会话用户原话，属于内容校验而非入口特判。
-    if ((resolved?.legacyName ?? toolName) == 'completeHistory' &&
-        !_hasHistorySource(canonicalInput)) {
-      return const ToolDecision.deny('补记依据必须来自本会话的用户原话');
-    }
     String? resolvedExternalProjectPath;
-    if (canonical == 'reworkDevTask') {
-      final taskId = (canonicalInput['taskId'] as String?)?.trim() ?? '';
-      final task = taskId.isEmpty
-          ? null
-          : await _controller._executionOrchestrator?.inspectTask(taskId);
-      if (task != null) {
-        final activeSessionId = _controller.currentSessionId ?? 'planning';
-        if (task.planningSessionId.isNotEmpty &&
-            task.planningSessionId != activeSessionId) {
-          return const ToolDecision.deny(
-            '该开发任务属于其他规划会话，不能跨会话返工。',
-            code: 'session_mismatch',
-          );
+    final AssistantPermissionDecision decision;
+    final bool isWrite;
+    try {
+      final resolved = tryResolveToolCall(toolName, call.input);
+      final canonicalInput = resolved?.input ?? call.input;
+      // 补记依据必须来自本会话用户原话，属于内容校验而非入口特判。
+      if ((resolved?.legacyName ?? toolName) == 'completeHistory' &&
+          !_hasHistorySource(canonicalInput)) {
+        return const ToolDecision.deny('补记依据必须来自本会话的用户原话');
+      }
+      if (canonical == 'reworkDevTask') {
+        final taskId = (canonicalInput['taskId'] as String?)?.trim() ?? '';
+        final task = taskId.isEmpty
+            ? null
+            : await _controller._executionOrchestrator?.inspectTask(taskId);
+        if (task != null) {
+          final activeSessionId = _controller.currentSessionId ?? 'planning';
+          if (task.planningSessionId.isNotEmpty &&
+              task.planningSessionId != activeSessionId) {
+            return const ToolDecision.deny(
+              '该开发任务属于其他规划会话，不能跨会话返工。',
+              code: 'session_mismatch',
+            );
+          }
+          if (!task.isIsolated) {
+            resolvedExternalProjectPath = task.workingDirectory;
+          }
         }
-        if (!task.isIsolated) {
-          resolvedExternalProjectPath = task.workingDirectory;
+      } else if (canonical == 'runDevTask') {
+        final rawPath = canonicalInput['projectPath'];
+        if (rawPath is String && rawPath.trim().isNotEmpty) {
+          resolvedExternalProjectPath = rawPath.trim();
         }
       }
-    } else if (canonical == 'runDevTask') {
-      final rawPath = canonicalInput['projectPath'];
-      if (rawPath is String && rawPath.trim().isNotEmpty) {
-        resolvedExternalProjectPath = rawPath.trim();
-      }
+      isWrite = _controller._tools.isWriteTool(toolName, call.input);
+      final userMessage = _controller._sessions.active?.transcript
+          .whereType<UserMessage>()
+          .lastOrNull;
+      final userText = userTextWithoutAttachments(userMessage);
+      decision = decideAssistantToolPermission(
+        toolName: toolName,
+        isWrite: isWrite,
+        input: call.input,
+        permissionMode: _controller._settings.permissionMode,
+        planningStrategy: _controller._settings.planningStrategy,
+        planningAuthorization: _controller._settings.planningAuthorization,
+        entryPoint: _controller.toolEntryPoint,
+        userMessageText: userText,
+        authorizedProjectDirs: _controller._currentAuthorizedProjectDirs,
+        externalProjectPath: resolvedExternalProjectPath,
+      );
+    } on AgentCancelled {
+      rethrow;
+    } on AgentPersistenceException {
+      rethrow;
+    } catch (error) {
+      debugPrint('工具授权检查异常（$toolName）：${error.runtimeType}');
+      return const ToolDecision.deny(
+        '工具授权检查失败，未执行，可重试',
+        code: 'authorization_failed',
+      );
     }
-    final isWrite = _controller._tools.isWriteTool(toolName, call.input);
-    final userMessage = _controller._sessions.active?.transcript
-        .whereType<UserMessage>()
-        .lastOrNull;
-    final userText = userTextWithoutAttachments(userMessage);
-    final decision = decideAssistantToolPermission(
-      toolName: toolName,
-      isWrite: isWrite,
-      input: call.input,
-      permissionMode: _controller._settings.permissionMode,
-      planningStrategy: _controller._settings.planningStrategy,
-      planningAuthorization: _controller._settings.planningAuthorization,
-      entryPoint: _controller.toolEntryPoint,
-      userMessageText: userText,
-      authorizedProjectDirs: _controller._currentAuthorizedProjectDirs,
-      externalProjectPath: resolvedExternalProjectPath,
-    );
     if (decision.outcome == AssistantPermissionOutcome.reject) {
       return ToolDecision.deny(
         decision.message ?? '当前操作未获授权',

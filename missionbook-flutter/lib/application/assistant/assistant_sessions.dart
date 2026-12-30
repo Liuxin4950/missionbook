@@ -360,7 +360,9 @@ class _AssistantSessions {
     _controller._planningGoals.remove(id);
     _controller._authorizedProjectDirs.remove(id);
     _controller._messageQueue.clearSession(id);
-    unawaited(_controller._planningGoalStore.delete(id).catchError((Object _) {}));
+    unawaited(
+      _controller._planningGoalStore.delete(id).catchError((Object _) {}),
+    );
     final schedules = _controller._planningSchedules;
     if (schedules != null) {
       unawaited(schedules.deleteForSession(id).catchError((Object _) {}));
@@ -454,13 +456,7 @@ class _AssistantSessions {
       if (session.systemPrompt != _controller._effectiveSystemPrompt) {
         await session.setSystemPrompt(_controller._effectiveSystemPrompt);
       }
-      final activeGoal = _controller._planningGoals[session.id];
-      await session.replaceContext(
-        source: 'mission_book_goal',
-        text: activeGoal != null && activeGoal.phase == PlanningGoalPhase.active
-            ? buildPlanningGoalContext(activeGoal)
-            : null,
-      );
+      await _refreshPlanningGoalContext(session);
       if (_sendCancelled) return;
       final result = await session.resume(
         includeTools: !_isGreetingMessage(
@@ -610,13 +606,7 @@ class _AssistantSessions {
         source: 'mission_book_context',
         text: _contextText(),
       );
-      final activeGoal = _controller._planningGoals[session.id];
-      await session.replaceContext(
-        source: 'mission_book_goal',
-        text: activeGoal != null && activeGoal.phase == PlanningGoalPhase.active
-            ? buildPlanningGoalContext(activeGoal)
-            : null,
-      );
+      await _refreshPlanningGoalContext(session);
       await session.replaceContext(
         source: 'mission_book_entry',
         text: confirmWrites || entryPoint == AssistantToolEntryPoint.overlay
@@ -1121,22 +1111,40 @@ class _AssistantSessions {
     }
   }
 
-  String? _memoryRevision;
-  static const _memoryTools = {
+  String? _memorySourceRevision;
+  Map<String, KnowledgeFingerprint>? _memoryStateFingerprints;
+  static const _memoryNoteTools = {
     'memory',
-    'skill',
     'getNotes',
     'writeNote',
     'forgetNote',
+    'getMemory',
+    'saveMemory',
+    'manageMemory',
+  };
+  static const _memorySkillTools = {
+    'skill',
     'listSkills',
     'loadSkill',
     'saveSkill',
     'manageSkill',
     'evaluateSkillOutcome',
-    'getMemory',
-    'saveMemory',
-    'manageMemory',
   };
+  static const _memoryTools = {..._memoryNoteTools, ..._memorySkillTools};
+
+  Future<void> _refreshPlanningGoalContext(AgentSession session) async {
+    final goal = _controller._planningGoals[session.id];
+    final visible =
+        goal != null &&
+        (goal.autoContinue
+            ? _controller._isRunningGoal(session.id)
+            : goal.phase == PlanningGoalPhase.active ||
+                  goal.phase == PlanningGoalPhase.blocked);
+    await session.replaceContext(
+      source: 'mission_book_goal',
+      text: visible ? buildPlanningGoalContext(goal) : null,
+    );
+  }
 
   Future<void> _refreshMemoryContext(
     AgentSession session, {
@@ -1147,6 +1155,7 @@ class _AssistantSessions {
     if (knowledge != null) {
       var memoryText = '';
       String? revision;
+      Map<String, KnowledgeFingerprint>? fingerprints;
       _memoryWarning = null;
       _summaryRequestRunning = false;
       List<Map<String, Object?>> injected = const [];
@@ -1159,6 +1168,7 @@ class _AssistantSessions {
         );
         injected = loaded.injected;
         revision = loaded.revision;
+        fingerprints = loaded.stateFingerprints;
         _memoryWarning = loaded.warning;
         if (!loaded.isEmpty) {
           memoryText =
@@ -1169,22 +1179,62 @@ class _AssistantSessions {
         }
       } catch (_) {
         revision = null;
+        fingerprints = null;
         injected = const [];
         debugPrint('个人笔记与技能上下文读取失败，已跳过本轮注入');
         _memoryWarning = AssistantKnowledgeService.readWarning;
       }
-      if (revision == null || revision != _memoryRevision) {
+      final prev = _memoryStateFingerprints;
+      if (fingerprints == null || revision == null) {
         await session.invalidateToolResults(
           toolNames: _memoryTools,
           persist: false,
         );
+        _memorySourceRevision = null;
+        _memoryStateFingerprints = null;
+      } else if (prev == null && session.transcript.isEmpty) {
+        _memorySourceRevision = revision;
+        _memoryStateFingerprints = fingerprints;
+      } else {
+        final current = fingerprints;
+        bool changed(String prefix) {
+          if (prev == null) return true;
+          for (final entry in prev.entries) {
+            if (entry.key.startsWith(prefix) &&
+                current[entry.key] != entry.value) {
+              return true;
+            }
+          }
+          return current.entries.any(
+            (entry) =>
+                entry.key.startsWith(prefix) &&
+                !entry.value.initial &&
+                !prev.containsKey(entry.key),
+          );
+        }
+
+        final disabled =
+            revision == 'disabled' && _memorySourceRevision != revision;
+        final toInvalidate = <String>{
+          if (disabled || changed('n:')) ..._memoryNoteTools,
+          if (disabled || changed('s:')) ..._memorySkillTools,
+        };
+        if (toInvalidate.isNotEmpty) {
+          await session.invalidateToolResults(
+            toolNames: toInvalidate,
+            persist: false,
+          );
+        }
+        if (toInvalidate.isNotEmpty || _memorySourceRevision == 'disabled') {
+          _memorySourceRevision = revision;
+        }
+        _memoryStateFingerprints = fingerprints;
       }
-      _memoryRevision = revision;
       _lastMemoryInjection = const [];
       await session.replaceContext(
         source: 'mission_book_memory',
         text: memoryText.isEmpty ? null : memoryText,
-        sourceRevision: revision,
+        sourceRevision: _memorySourceRevision,
       );
       if (recordUsage && _sendCancelled) {
         return;
@@ -1204,7 +1254,7 @@ class _AssistantSessions {
     }
     _pendingPersonaInvalidation = false;
     await session.invalidateToolResults(
-      toolNames: const {'persona', 'skill', 'getAssistantPersona', 'loadSkill'},
+      toolNames: const {'persona:read', 'getAssistantPersona'},
       persist: false,
     );
   }
@@ -1213,23 +1263,23 @@ class _AssistantSessions {
     if (!_pendingPersonaInvalidation || session.hasOpenTurn) return;
     _pendingPersonaInvalidation = false;
     await session.invalidateToolResults(
-      toolNames: const {'persona', 'skill', 'getAssistantPersona', 'loadSkill'},
+      toolNames: const {'persona:read', 'getAssistantPersona'},
       persist: false,
     );
   }
 
   Future<void> _attachSession(AgentSession session) async {
     await _detachListeners();
-    // 旧会话没有可信的版本基线，首次接入时清理一次。后续依据事实版本失效。
-    _memoryRevision = null;
-    await session.invalidateToolResults(
-      toolNames: _memoryTools,
-      persist: false,
-    );
-    await session.invalidateToolResults(
-      toolNames: const {'mission:operation', 'getOperation'},
-      replace: true,
-    );
+    // 历史会话没有内存基线，接入时清理一次；新建空会话直接从首个快照建立基线。
+    _memoryStateFingerprints = null;
+    _memorySourceRevision = null;
+    if (session.transcript.isNotEmpty) {
+      await session.invalidateToolResults(
+        toolNames: _memoryTools,
+        persist: false,
+      );
+    }
+    await session.invalidateToolResults(toolNames: const {}, replace: true);
     if (session.systemPrompt != _controller._effectiveSystemPrompt) {
       await session.setSystemPrompt(_controller._effectiveSystemPrompt);
     }

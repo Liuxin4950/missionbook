@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:typed_data';
 
 import 'package:agent_core/agent_core.dart';
 import 'package:drift/drift.dart' hide isNotNull, isNull;
@@ -671,6 +670,153 @@ void main() {
       expect(await restoredRepo.listSkills(), isEmpty);
       // 关闭自动学习的设置随 memory 一起排除，恢复库回到默认开启状态
       expect(await restoredRepo.isAutoLearningEnabled(), isTrue);
+    });
+
+    test('通用会话传 goalId 可访问目标笔记与技能；不存在的 applicationId 返回 not_found', () async {
+      final goal = await createGoal('数学冲刺');
+      final factory = AssistantToolFactory(
+        unifiedReader: DriftUnifiedReader(db),
+        missions: missions,
+        goals: goals,
+        knowledge: knowledge,
+      );
+      final bound = factory.bind(
+        builtinSkills: SkillCatalog(const []),
+        defaultGoalId: () => null,
+        resolveCall: (_) => throw UnimplementedError(),
+        userStatement: () => '数学目标容易漏条件',
+        userMessageId: () => 'u1',
+        analyze: (_, {bool json = false, String? imageKey, String? mime}) async =>
+            '',
+      );
+      final memoryTool = bound.tools.singleWhere((t) => t.definition.name == 'memory');
+      final skillTool = bound.tools.singleWhere((t) => t.definition.name == 'skill');
+      ToolContext nextCtx(String id) => ToolContext(
+        callId: id,
+        sessionId: 's1',
+        cancellation: CancellationToken(),
+      );
+
+      final written = await memoryTool.execute({
+        'method': 'post',
+        'scope': 'goal',
+        'goalId': goal.id,
+        'title': '易错点',
+        'content': '漏看定义域',
+        'origin': 'user_stated',
+        'basis': '数学目标容易漏条件',
+      }, nextCtx('c-note-write'));
+      expect(jsonDecode(written.text)['status'], 'created');
+
+      final fetched = await memoryTool.execute({
+        'method': 'get',
+        'scope': 'goal',
+        'goalId': goal.id,
+        'title': '易错点',
+      }, nextCtx('c-note-get'));
+      expect(jsonDecode(fetched.text)['found'], isTrue);
+
+      // 复用同一 callId 写入不同资源类型时必须报 operation_conflict 而非误返回笔记回执
+      await expectLater(
+        skillTool.execute({
+          'method': 'post',
+          'scope': 'goal',
+          'goalId': goal.id,
+          'name': '冲突检查技能',
+          'description': 'desc',
+          'content': 'body',
+        }, nextCtx('c-note-write')),
+        throwsA(
+          isA<ToolRejected>().having(
+            (e) => e.code,
+            'code',
+            'operation_conflict',
+          ),
+        ),
+      );
+
+      await expectLater(
+        skillTool.execute({
+          'method': 'update',
+          'scope': 'outcome',
+          'goalId': goal.id,
+          'applicationId': 'missing-app-id',
+          'outcomeStatus': 'effective',
+          'note': '测试依据',
+        }, nextCtx('c-outcome-missing')),
+        throwsA(
+          isA<ToolRejected>().having((e) => e.code, 'code', 'not_found'),
+        ),
+      );
+
+      // 通用会话下目标级 skill 的创建 -> 读取 -> 评估归因 -> 删除完整闭环
+      final createdSkill = await skillTool.execute({
+        'method': 'post',
+        'scope': 'goal',
+        'goalId': goal.id,
+        'name': '数学定义域检查法',
+        'description': '列式前先圈出定义域',
+        'content': '1. 先圈限制条件\n2. 再做等价变换',
+      }, nextCtx('c-skill-create'));
+      final skillId = (jsonDecode(createdSkill.text) as Map)['id'] as String;
+      final loadedSkill = await skillTool.execute({
+        'method': 'get',
+        'name': '数学定义域检查法',
+        'goalId': goal.id,
+      }, nextCtx('c-skill-get'));
+      expect(jsonDecode(loadedSkill.text)['name'], '数学定义域检查法');
+
+      final app = await knowledge.recordSkillApplication(
+        skillId: skillId,
+        skillRevision: 1,
+        goalId: goal.id,
+      );
+      await expectLater(
+        skillTool.execute({
+          'method': 'update',
+          'scope': 'outcome',
+          'goalId': goal.id,
+          'applicationId': app.id,
+          'outcomeStatus': 'effective',
+          'note': '尚未结束任务',
+        }, nextCtx('c-skill-outcome')),
+        throwsA(
+          isA<ToolRejected>().having((e) => e.code, 'code', 'attempt_required'),
+        ),
+      );
+
+      final deletedSkill = await skillTool.execute({
+        'method': 'delete',
+        'name': '数学定义域检查法',
+        'mode': 'disable',
+        'goalId': goal.id,
+      }, nextCtx('c-skill-delete'));
+      expect(jsonDecode(deletedSkill.text)['status'], 'disabled');
+
+      // 校验 contextSnapshot() 指纹能区分新增与修改/删除
+      final snapBefore = await knowledge.repository.contextSnapshot();
+      final extra = await knowledge.writeNote(
+        scopeKind: KnowledgeScopeKind.personal,
+        title: '新增偏好',
+        contentMd: '晨间复习',
+        origin: NoteOrigin.userStated,
+        actor: KnowledgeActor.userStated,
+      );
+      final snapAfterAdd = await knowledge.repository.contextSnapshot();
+      for (final entry in snapBefore.fingerprints.entries) {
+        expect(snapAfterAdd.fingerprints[entry.key], entry.value);
+      }
+      expect(snapAfterAdd.fingerprints.containsKey('n:${extra.noteId}'), isTrue);
+      await knowledge.forgetNote(
+        id: extra.noteId,
+        expectedRevision: extra.revision,
+        actor: KnowledgeActor.userStated,
+      );
+      final snapAfterForget = await knowledge.repository.contextSnapshot();
+      expect(
+        snapAfterForget.fingerprints['n:${extra.noteId}'],
+        isNot(snapAfterAdd.fingerprints['n:${extra.noteId}']),
+      );
     });
   });
 }

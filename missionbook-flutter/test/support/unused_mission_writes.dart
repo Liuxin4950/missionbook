@@ -8,7 +8,7 @@ mixin UnusedMissionWrites {
   Never noSuchMethod(Invocation invocation) =>
       throw UnsupportedError('意外调用任务仓储 ${invocation.memberName}');
 
-  Future<EvidenceSubmissionResult> attachRecordEvidence(
+  Future<RecordEvidenceReceipt> attachRecordEvidence(
     String recordId,
     String missionId, {
     EvidenceDraft? expected,

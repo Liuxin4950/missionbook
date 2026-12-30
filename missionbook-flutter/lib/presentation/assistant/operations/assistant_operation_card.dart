@@ -249,6 +249,7 @@ class _AssistantOperationCardState extends State<AssistantOperationCard> {
       if (operation.historyMissions.isNotEmpty)
         AppExpansionTile(
           insetHeader: false,
+          headerHorizontalPadding: 0,
           headerVerticalPadding: AppMetrics.spaceXs,
           childrenPadding: const EdgeInsets.only(top: AppMetrics.spaceSm),
           title: const Text('查看本批任务'),
@@ -257,6 +258,7 @@ class _AssistantOperationCardState extends State<AssistantOperationCard> {
       if (operation.historyExcluded.isNotEmpty)
         AppExpansionTile(
           insetHeader: false,
+          headerHorizontalPadding: 0,
           title: const Text('查看跳过原因'),
           children: [_historyList(operation.historyExcluded, skipped: true)],
         ),
@@ -293,7 +295,20 @@ class _AssistantOperationCardState extends State<AssistantOperationCard> {
     final resolved = tryResolveToolCall(operation.toolName, operation.input);
     final canonicalName = resolved?.legacyName ?? operation.toolName;
     final canonicalInput = resolved?.input ?? operation.input;
-    if (operation.targetTitle != null) {
+    const headerOnlyTargetTitles = {
+      'writeNote',
+      'saveSkill',
+      'evaluateSkillOutcome',
+      'createPlanningFile',
+      'appendPlanningFile',
+      'replacePlanningFile',
+      'startPlanningGoal',
+      'updatePlanningGoal',
+      'verifyPlanningGoal',
+      'blockPlanningGoal',
+    };
+    if (operation.targetTitle != null &&
+        !headerOnlyTargetTitles.contains(canonicalName)) {
       rows.add((
         switch (canonicalName) {
           'manageMemory' => '所选记忆',
@@ -304,9 +319,14 @@ class _AssistantOperationCardState extends State<AssistantOperationCard> {
           'inspectPlanningPage' ||
           'delegatePlanningFile' ||
           'deletePlanningFile' ||
-          'deleteRecord' => '影响范围',
+          'deleteRecord' ||
+          'forgetNote' ||
+          'manageSkill' => '影响范围',
+          'createGoalOutline' => '导入范围',
+          'updateGoal' => '目标',
+          'updateGoalNode' => '节点',
           'loadSkill' || 'getAssistantPersona' => '读取内容',
-          _ => '原名称',
+          _ => '操作对象',
         },
         operation.targetTitle!,
       ));
@@ -425,7 +445,25 @@ class _AssistantOperationCardState extends State<AssistantOperationCard> {
     }
     final steps = operation.input['steps'];
     if (steps is List && steps.isNotEmpty) {
-      rows.add(('行动步骤', steps.join(' → ')));
+      final hasStructured = steps.any((step) => step is Map);
+      if (hasStructured) {
+        final formatted = [
+          for (final step in steps)
+            if (step is Map)
+              '${step['title'] ?? step['id'] ?? '未命名步骤'}（${switch (step['status']) {
+                'done' => '已完成',
+                'inProgress' => '进行中',
+                'failed' => '需返工',
+                'pending' => '待处理',
+                final other => '$other',
+              }}）'
+            else
+              '$step',
+        ];
+        rows.add(('行动步骤', formatted.join('\n')));
+      } else {
+        rows.add(('行动步骤', steps.join(' → ')));
+      }
     }
     if (canonicalName == 'cancelMission') {
       rows.add(('影响', '保留排期和方案；不新增执行或失败事实'));

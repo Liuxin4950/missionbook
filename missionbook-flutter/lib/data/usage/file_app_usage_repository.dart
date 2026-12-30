@@ -229,7 +229,7 @@ class FileAppUsageRepository implements AppUsageRepository {
           items.add(
             AppUsageItem(
               key: '$hour',
-              label: '${hour.toString().padLeft(2, '0')}:00',
+              label: usageHourLabel(hour),
               seconds: hours[hour] ~/ 1000,
               hour: hour,
             ),

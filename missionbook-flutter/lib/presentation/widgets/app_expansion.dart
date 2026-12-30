@@ -26,6 +26,8 @@ class AppExpansionTile extends StatefulWidget {
       AppMetrics.spaceLg,
       AppMetrics.spaceLg,
     ),
+    this.headerHorizontalPadding,
+    this.headerBackgroundColor,
     this.insetHeader = true,
     this.iconColor,
     this.expandedCrossAxisAlignment = CrossAxisAlignment.stretch,
@@ -39,6 +41,8 @@ class AppExpansionTile extends StatefulWidget {
   final bool initiallyExpanded;
   final ValueChanged<bool>? onExpansionChanged;
   final double headerVerticalPadding;
+  final double? headerHorizontalPadding;
+  final Color? headerBackgroundColor;
   final double? headerMinHeight;
   final double leadingSpacing;
   final double trailingIconSize;
@@ -100,9 +104,12 @@ class _AppExpansionTileState extends State<AppExpansionTile> {
             expanded: _expanded,
             child: AppInteractiveSurface(
               onTap: _toggle,
+              baseColor: widget.headerBackgroundColor ?? Colors.transparent,
               minHeight: widget.headerMinHeight ?? AppMetrics.touchTargetMin,
               padding: EdgeInsets.symmetric(
-                horizontal: AppMetrics.rowHorizontalInset,
+                horizontal:
+                    widget.headerHorizontalPadding ??
+                    AppMetrics.rowHorizontalInset,
                 vertical: widget.headerVerticalPadding,
               ),
               child: Row(

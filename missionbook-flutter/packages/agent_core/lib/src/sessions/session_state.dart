@@ -546,9 +546,11 @@ final class SessionState {
   static bool _matchesInvalidationRule(
     String toolName,
     Map<String, Object?>? input,
-    Set<String> rules,
-  ) {
+    Set<String> rules, {
+    required bool isWrite,
+  }) {
     if (rules.contains(toolName)) return true;
+    if (!isWrite && rules.contains('$toolName:read')) return true;
     final scope = input?['scope'];
     return scope is String && rules.contains('$toolName:$scope');
   }
@@ -568,6 +570,7 @@ final class SessionState {
               message.toolName,
               callsById[message.toolCallId]?.input,
               names,
+              isWrite: _writeCalls.contains(message.toolCallId),
             ))
           message.toolCallId,
     };
@@ -580,6 +583,7 @@ final class SessionState {
             message.toolName,
             callsById[message.toolCallId]?.input,
             names,
+            isWrite: _writeCalls.contains(message.toolCallId),
           )) {
         dependsOnResult = true;
         if (!_projectionOverrides.containsKey(message.id)) {
@@ -588,36 +592,55 @@ final class SessionState {
             id: message.id,
             toolCallId: message.toolCallId,
             toolName: message.toolName,
-            text: jsonEncode({
-              'status': 'stale',
-              'total': null,
-              'requiresRefresh': true,
-              if (wasWrite)
-                'writeOutcome': message.errorCode == 'outcome_unknown'
-                    ? 'unknown'
-                    : message.isError
-                    ? 'error'
-                    : 'success',
-              'reason': 'source_invalidated',
-              'message': '旧查询结果已失效；需要当前事实时请重新查询。不要重复执行已提交的写入。',
-            }),
+            text: jsonEncode(
+              wasWrite
+                  ? {
+                      'status': 'write_archived',
+                      'writeOutcome': message.errorCode == 'outcome_unknown'
+                          ? 'unknown'
+                          : message.isError
+                          ? 'error'
+                          : 'success',
+                      'reason': 'source_invalidated',
+                      'message':
+                          '该历史写入已结算（旧正文已隐藏以防过期内容回流）；请勿重复提交，需要当前事实时请用 get 查询。',
+                    }
+                  : {
+                      'status': 'stale',
+                      'total': null,
+                      'requiresRefresh': true,
+                      'reason': 'source_invalidated',
+                      'message': '旧查询结果已失效；需要当前事实时请重新查询。',
+                    },
+            ),
             isError: message.isError,
             errorCode: message.errorCode,
           );
         }
       } else if (message is AssistantMessage &&
           (dependsOnResult ||
-              message.toolCalls.any((call) => staleCalls.contains(call.id))) &&
-          !_projectionOverrides.containsKey(message.id)) {
+              message.toolCalls.any((call) => staleCalls.contains(call.id)))) {
+        final previous = _projectionOverrides[message.id] as AssistantMessage?;
+        if (previous != null &&
+            !previous.toolCalls.any(
+              (call) => call.input.isNotEmpty && staleCalls.contains(call.id),
+            )) {
+          continue;
+        }
         // 同轮回答可能复述旧记忆；保留后续工具调用而移除文字和思考投影。
         replacements[message.id] = _staleAssistant(
-          message,
+          previous ?? message,
           staleCalls: staleCalls,
         );
       } else if (message is ContextMessage) {
         final executed = _executedCalls[_resolvedNoticeCalls[message.id]];
         if (executed != null &&
-            _matchesInvalidationRule(executed.name, executed.input, names)) {
+            _matchesInvalidationRule(
+              executed.name,
+              executed.input,
+              names,
+              isWrite: _writeCalls.contains(executed.id),
+            )) {
           dependsOnResult = true;
           if (!_projectionOverrides.containsKey(message.id)) {
             replacements[message.id] = ContextMessage(
@@ -641,8 +664,13 @@ final class SessionState {
     for (final message in _transcript) {
       if (message is ContextMessage && message.source == source) {
         stale = message.sourceRevision != revision;
-      } else if (stale && message is AssistantMessage) {
-        replacements[message.id] = _staleAssistant(message);
+      } else if (stale &&
+          message is AssistantMessage &&
+          !_projectionOverrides.containsKey(message.id)) {
+        replacements[message.id] = _staleAssistant(
+          message,
+          staleCalls: const <String>{},
+        );
       }
     }
     return replacements;

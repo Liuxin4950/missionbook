@@ -9,6 +9,7 @@ class AppInteractiveSurface extends StatefulWidget {
   const AppInteractiveSurface({
     super.key,
     required this.child,
+    this.inkWellKey,
     this.onTap,
     this.onLongPress,
     this.selected = false,
@@ -20,9 +21,13 @@ class AppInteractiveSurface extends StatefulWidget {
     this.borderRadius = AppMetrics.radiusMd,
     this.shape,
     this.showHoverWhenSelected = true,
+    this.semanticLabel,
+    this.semanticValue,
+    this.semanticExpanded,
   });
 
   final Widget child;
+  final Key? inkWellKey;
   final VoidCallback? onTap;
   final VoidCallback? onLongPress;
   final bool selected;
@@ -37,6 +42,9 @@ class AppInteractiveSurface extends StatefulWidget {
   final double borderRadius;
   final OutlinedBorder? shape;
   final bool showHoverWhenSelected;
+  final String? semanticLabel;
+  final String? semanticValue;
+  final bool? semanticExpanded;
 
   @override
   State<AppInteractiveSurface> createState() => _AppInteractiveSurfaceState();
@@ -65,14 +73,19 @@ class _AppInteractiveSurfaceState extends State<AppInteractiveSurface> {
         : baseShape;
 
     return Semantics(
+      label: widget.semanticLabel,
+      value: widget.semanticValue,
+      expanded: widget.semanticExpanded,
       button: widget.onTap != null || widget.onLongPress != null,
       enabled: widget.enabled,
       selected: widget.selected,
       child: Material(
+        animationDuration: AppMotion.resolve(context, AppMotion.quick),
         color: background,
         shape: effectiveShape,
         clipBehavior: Clip.antiAlias,
         child: InkWell(
+          key: widget.inkWellKey,
           onTap: widget.enabled ? widget.onTap : null,
           onLongPress: widget.enabled ? widget.onLongPress : null,
           onFocusChange: _setFocused,
@@ -192,7 +205,9 @@ class _AppIllustrationState extends State<AppIllustration>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (MediaQuery.disableAnimationsOf(context)) {
+    final duration = AppMotion.resolve(context, AppMotion.entrance);
+    _entrance.duration = duration;
+    if (duration == Duration.zero) {
       _started = true;
       _entrance.value = 1; // 系统要求减少动态效果时，直接展示最终状态。
     } else if (!_started && TickerMode.valuesOf(context).enabled) {

@@ -10,14 +10,10 @@ ButtonStyle chatComposerToolStyle(
   BuildContext context, {
   bool active = false,
   bool labeled = false,
-  bool send = false,
   Color? feedback,
 }) {
   final colors = context.appColors;
   final tint = feedback ?? colors.primary;
-  final diameter = send
-      ? AppMetrics.iconButtonSurface
-      : AppMetrics.iconButtonFeedback;
   return IconButton.styleFrom(
     minimumSize: const Size.square(AppMetrics.touchTargetMin),
     padding: EdgeInsets.zero,
@@ -29,14 +25,14 @@ ButtonStyle chatComposerToolStyle(
     splashFactory: NoSplash.splashFactory,
   ).copyWith(
     textStyle: WidgetStatePropertyAll(Theme.of(context).textTheme.labelMedium),
-    // 命中区保留 48，状态底色只包住图标或文字（与全局 iconButtonTheme 共用）。
+    // 命中区保留 48，状态底色只包住图标或文字（36dp 圆面与全局 iconButtonTheme 对齐）。
     foregroundBuilder: (context, states, child) =>
         AppTheme.compactIconButtonFeedback(
           context,
           states,
           child,
           tint: tint,
-          diameter: diameter,
+          diameter: AppMetrics.iconButtonSurface,
           horizontalPadding: labeled ? AppMetrics.spaceSm : 0,
           baseColor: active ? colors.primarySoft : null,
         ),

@@ -67,25 +67,7 @@ class _AppHelpLabelState extends State<AppHelpLabel> {
               Icons.help_outline_rounded,
               color: widget.enabled ? colors.textSecondary : colors.onDisabled,
             ),
-            iconSize: AppMetrics.iconSm,
-            padding: EdgeInsets.zero,
-            constraints: const BoxConstraints(
-              minWidth: AppMetrics.inlineHelpSize,
-              minHeight: AppMetrics.inlineHelpSize,
-            ),
-            style:
-                IconButton.styleFrom(
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                ).copyWith(
-                  foregroundBuilder: (context, states, child) =>
-                      AppTheme.compactIconButtonFeedback(
-                        context,
-                        states,
-                        child,
-                        tint: colors.primary,
-                        diameter: AppMetrics.inlineHelpSize,
-                      ),
-                ),
+            style: AppTheme.compactIconButtonStyle(context),
             onPressed: () => _tooltip.currentState?.ensureTooltipVisible(),
           ),
         ),

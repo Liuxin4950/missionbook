@@ -66,7 +66,7 @@ class RecordService {
   }
 
   /// 为任务提交当前内容快照，不改变来源记录的归属；回执区分按时与超时提交。
-  Future<EvidenceSubmissionResult> useAsMaterial(
+  Future<RecordEvidenceReceipt> useAsMaterial(
     String id,
     String missionId, {
     RecordDraft? expected,

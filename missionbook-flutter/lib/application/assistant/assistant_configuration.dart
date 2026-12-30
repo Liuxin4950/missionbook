@@ -482,12 +482,7 @@ extension AssistantConfiguration on AssistantController {
     final session = _sessions.active;
     if (session != null && !session.hasOpenTurn) {
       await session.invalidateToolResults(
-        toolNames: const {
-          'persona',
-          'skill',
-          'getAssistantPersona',
-          'loadSkill',
-        },
+        toolNames: const {'persona:read', 'getAssistantPersona'},
         persist: false,
       );
       if (session.systemPrompt != _effectiveSystemPrompt) {

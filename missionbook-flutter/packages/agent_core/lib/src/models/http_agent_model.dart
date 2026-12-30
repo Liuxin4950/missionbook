@@ -103,6 +103,11 @@ class HttpAgentModel implements StreamingAgentModel {
       );
     } on ArgumentError {
       throw const ModelException('invalid_response', '模型返回了无效内容或工具参数');
+    } on TypeError {
+      throw const ModelException(
+        'invalid_response',
+        '模型返回内容结构异常，本次响应中的操作未执行。请重试或检查模型协议设置。',
+      );
     }
   }
 
@@ -168,23 +173,31 @@ class HttpAgentModel implements StreamingAgentModel {
       if (profile.protocol == ModelProtocol.messages && hasFileImages) {
         outgoing.headers['anthropic-beta'] = 'files-api-2025-04-14';
       }
-      final response = await _wait(
-        _client.send(outgoing),
-        token,
-        abort,
-        expired,
-      );
+      Future<T> transport<T>(Future<T> Function() run) async {
+        try {
+          return await _wait(run(), token, abort, expired);
+        } on AgentCancelled {
+          rethrow;
+        } on ModelException {
+          rethrow;
+        } on http.ClientException {
+          rethrow;
+        } catch (_) {
+          throw const ModelException(
+            'transport_error',
+            '模型连接中断，请检查网络或重试',
+            retryable: true,
+          );
+        }
+      }
+
+      final response = await transport(() => _client.send(outgoing));
       if (response.statusCode < 200 || response.statusCode >= 300) {
-        final errorBody = await _wait(
-          response.stream.bytesToString(),
-          token,
-          abort,
-          expired,
-        );
+        final errorBody = await transport(() => response.stream.bytesToString());
         throw _httpFailure(response.statusCode, response.headers, errorBody);
       }
       iterator = StreamIterator(response.stream);
-      while (await _wait(iterator.moveNext(), token, abort, expired)) {
+      while (await transport(iterator.moveNext)) {
         yield iterator.current;
       }
     } finally {

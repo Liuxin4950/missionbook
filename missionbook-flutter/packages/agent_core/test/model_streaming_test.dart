@@ -29,6 +29,7 @@ void main() {
     expect(response.stopReason, ModelStopReason.toolUse);
     model.close();
   });
+  _extraFaultToleranceTests();
 
   test('Chat 流支持交错工具参数和 reasoning_content，必须等 [DONE]', () async {
     final frames = <String>[
@@ -857,4 +858,63 @@ final class _RetryStreamModel implements StreamingAgentModel {
     yield const ModelTextDelta(0, '完整回答');
     yield ModelCompleted(textReply('完整回答'));
   }
+}
+
+void _extraFaultToleranceTests() {
+  test('流式读取中遭遇底层异常转换为可重试 transport_error', () async {
+    final controller = StreamController<List<int>>();
+    final client = MockClient.streaming((request, bodyStream) async {
+      controller.add(utf8.encode('data: {"choices":[{"index":0,"delta":{"content":"hi"}}]}\n\n'));
+      controller.addError(StateError('tcp reset'));
+      unawaited(controller.close());
+      return http.StreamedResponse(controller.stream, 200);
+    });
+    final model = HttpAgentModel(
+      profile: testProfile('main', protocol: ModelProtocol.chatCompletions),
+      credentials: (_) => 'k',
+      client: client,
+    );
+    await expectLater(
+      model.stream(_request(), CancellationToken()).toList(),
+      throwsA(
+        isA<ModelException>()
+            .having((e) => e.code, 'code', 'transport_error')
+            .having((e) => e.retryable, 'retryable', isTrue),
+      ),
+    );
+    model.close();
+  });
+
+  test('SSE 结构类型异常转换为 invalid_response', () async {
+    final model = _httpModel(
+      'data: {"choices":"not-a-list"}\n\n',
+      protocol: ModelProtocol.chatCompletions,
+    );
+    await expectLater(
+      model.stream(_request(), CancellationToken()).toList(),
+      throwsA(
+        isA<ModelException>().having((e) => e.code, 'code', 'invalid_response'),
+      ),
+    );
+    model.close();
+  });
+
+  test('AgentLoop runtime_error 附带脱敏异常类型与摘要', () async {
+    final loop = AgentLoop(
+      model: CallbackModel(
+        (_, _) => throw StateError(
+          'bad state at https://secret.example/x Bearer abc123',
+        ),
+      ),
+      systemPrompt: 'sys',
+      tools: const [],
+      authorize: (_, _, _) => const ToolDecision.allow(),
+    );
+    final result = await loop.run(input: 'hi');
+    expect(result.failure?.code, 'runtime_error');
+    expect(result.failure?.message, contains('StateError'));
+    expect(result.failure?.message, isNot(contains('secret.example')));
+    expect(result.failure?.message, isNot(contains('abc123')));
+    await loop.close();
+  });
 }

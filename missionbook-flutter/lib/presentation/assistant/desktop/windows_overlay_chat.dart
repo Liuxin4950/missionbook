@@ -943,7 +943,6 @@ class _WindowsOverlayChat extends StatelessWidget {
                   IconButton(
                     key: const Key('windows-overlay-stop'),
                     tooltip: '停止本轮',
-                    style: chatComposerToolStyle(context),
                     onPressed: host._working
                         ? null
                         : () => host._action('stop'),
@@ -990,7 +989,6 @@ class _WindowsOverlayChat extends StatelessWidget {
       style:
           chatComposerToolStyle(
             host.context,
-            send: true,
             feedback: filled ? colors.onPrimary : null,
           ).copyWith(
             backgroundBuilder: (context, states, child) => Stack(
@@ -1023,7 +1021,6 @@ class _WindowsOverlayChat extends StatelessWidget {
   Widget _icon(String label, IconData icon, VoidCallback? action) => IconButton(
     tooltip: label,
     onPressed: action,
-    style: chatComposerToolStyle(host.context),
     icon: Icon(icon),
   );
 }

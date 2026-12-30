@@ -13,11 +13,11 @@ description: 资料空间大文件阅读、检索与长文档持续分批写作�
 2. **自主控量读正文（`scope="read"`）**：
    - 中小文件直接设 `maxChars: 60000`–`120000`（范围 500–120000，默认 32000）；超大文件用大 `maxChars` 配合回执 `nextStartLine`（长行时用 `nextStartChar`）几轮读完。**续读只传一种游标**。
    - 定点定位用空格分隔多关键词 `query`（优先全命中，否则按命中词数与频次降序，支持 `offset`/`limit`），再用命中行号传 `startLine`+`endLine` 读上下文。
-   - 历史回执标 `contentState="evicted"` 表示正文已折叠，需细节时按原范围重读；文件版本变化后重新定位。
+   - PDF/图片按页读取：直接传 `scope="read"`, `fileId`, `page`（1-based 页码）；历史回执标 `contentState="evicted"` 表示正文已折叠，需细节时按原范围重读；文件版本变化后重新定位。
 3. **PDF/图片与维护**：
    - `post, scope="processPage"`（`fileId`+`page`+`mode`: `text`/`ocr`/`automatic`，本机只读）。
-   - 需外发视觉看页（`post, scope="inspectPage"`，`question`+逐字 `executionBasis`）或委派开发（`post, scope="delegate"`，`offset`+`request`+逐字 `executionBasis`）前，须经用户明确同意。
-   - 书签用 `update, scope="mark"`（`fileId`+`position`+可选 `label`）；删副本用 `delete`（`fileId`+完整 `name`）。
+   - 需外发视觉看页（`post, scope="inspectPage"`，必填 `fileId`+`page`+`question`+逐字 `executionBasis`）或委派开发（`post, scope="delegate"`，必填 `fileId`+`offset`+`request`+逐字 `executionBasis`）前，须经用户明确同意。
+   - 书签用 `update, scope="mark"`（`fileId`+`position`+可选 `label`）；删副本用 `delete`（`fileId` 必填，`name` 可选校验）。
 4. 回答引用文件名和行号/页码，如实说明已读范围，不把局部片段声称为全文。
 
 ## 长文档 / 小说持续分批写作（`writable: true`）

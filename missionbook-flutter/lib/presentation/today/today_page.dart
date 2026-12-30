@@ -20,6 +20,7 @@ import '../../core/theme/app_tokens.dart';
 import '../../core/theme/colors.dart';
 import '../assistant/entry/assistant_scope.dart';
 import '../assistant/shared/assistant_display_widgets.dart';
+import '../motion/app_motion_widgets.dart';
 import '../widgets/app_chrome.dart';
 
 import '../widgets/app_top_bar.dart';
@@ -616,14 +617,9 @@ class _TodayPageState extends State<TodayPage> with WidgetsBindingObserver {
                       ignoring: _isChangingDate,
                       child: ExcludeSemantics(
                         excluding: _isChangingDate,
-                        child: AnimatedSwitcher(
+                        child: AppAnimatedSwitcher(
                           key: const Key('today-content-switcher'),
-                          duration: AppMotion.resolve(
-                            context,
-                            AppMotion.standard,
-                          ),
-                          switchInCurve: AppMotion.curveOf(context),
-                          switchOutCurve: AppMotion.exitCurveOf(context),
+                          duration: AppMotion.standard,
                           layoutBuilder: (current, previous) => Stack(
                             alignment: Alignment.topCenter,
                             children: [
@@ -839,10 +835,8 @@ class _TodayPageState extends State<TodayPage> with WidgetsBindingObserver {
                         padding: const EdgeInsets.only(
                           bottom: AppMetrics.sectionGap,
                         ),
-                        child: AnimatedSwitcher(
-                          duration: AppMotion.resolve(context, AppMotion.quick),
-                          switchInCurve: AppMotion.curveOf(context),
-                          switchOutCurve: AppMotion.exitCurveOf(context),
+                        child: AppAnimatedSwitcher(
+                          duration: AppMotion.quick,
                           child: _TodayNextAction(
                             key: ValueKey('pending-${nextAction.mission.id}'),
                             action: nextAction,

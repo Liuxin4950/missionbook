@@ -19,6 +19,9 @@ class AssistantToolRow extends StatelessWidget {
     this.initiallyExpanded = false,
   });
 
+  static const detailLeftInset =
+      AppMetrics.rowHorizontalInset + AppMetrics.iconSm + AppMetrics.spaceMd;
+
   final String? sessionId;
   final AssistantOperation operation;
   final String label;
@@ -76,9 +79,9 @@ class AssistantToolRow extends StatelessWidget {
               AssistantExpansionNotification(expanded).dispatch(context),
           insetHeader: false,
           childrenPadding: const EdgeInsets.fromLTRB(
-            AppMetrics.spaceMd,
+            detailLeftInset,
             0,
-            AppMetrics.spaceMd,
+            AppMetrics.rowHorizontalInset,
             AppMetrics.spaceMd,
           ),
           leading: Icon(icon, size: AppMetrics.iconSm, color: color),
@@ -205,6 +208,7 @@ class AssistantToolReturnedData extends StatelessWidget {
           ),
         AppExpansionTile(
           insetHeader: false,
+          headerHorizontalPadding: 0,
           headerVerticalPadding: AppMetrics.spaceXs,
           childrenPadding: EdgeInsets.zero,
           title: Text(

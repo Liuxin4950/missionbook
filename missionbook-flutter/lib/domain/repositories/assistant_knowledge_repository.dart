@@ -1,5 +1,8 @@
 import '../entities/assistant_knowledge.dart';
 
+/// 两次装配之间首次出现的条目可能已经被修改、遗忘或停用。
+typedef KnowledgeFingerprint = ({String value, bool initial});
+
 /// 笔记写入结果；通用回执只记录稳定标识、版本与状态，不暴露正文或标题。
 final class NoteWriteResult {
   const NoteWriteResult({
@@ -53,6 +56,11 @@ abstract interface class AssistantKnowledgeRepository {
 
   /// 笔记与技能的综合事实版本（更正、忘记、停用、回退、到期均反映），用于失效旧投影。
   Future<String> contextRevision();
+
+  /// 返回综合事实版本及按条目细分的指纹（`n:<id>`、`s:<id>`），
+  /// 供会话区分“纯新增”与“修改/撤回/禁用”。
+  Future<({String revision, Map<String, KnowledgeFingerprint> fingerprints})>
+  contextSnapshot();
 
   /// 在同一本地事务中复核模型读到的版本，再提交学习和后续检查。
   Future<bool> commitLearningDecision(

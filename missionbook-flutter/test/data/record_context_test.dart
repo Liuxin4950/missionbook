@@ -1,5 +1,4 @@
 import 'package:mission_book/domain/entities/record_entities.dart';
-import 'package:mission_book/data/repositories/drift_memory_repository.dart';
 import 'package:agent_core/agent_core.dart';
 import 'package:mission_book/application/assistant/context_tools.dart';
 import 'package:mission_book/application/assistant/assistant_planning_scope.dart';
@@ -310,7 +309,7 @@ void main() {
         attachmentMimeType: 'image/png',
       ),
     );
-    await repo.attachRecordEvidence('visual-source', id);
+    final receipt = await repo.attachRecordEvidence('visual-source', id);
     await records.deleteRecord('visual-source');
     final store = DriftAnalysisStore(db);
     final calls = <String?>[];
@@ -323,7 +322,20 @@ void main() {
         prompts.add(prompt);
         if (imageKey != null) return '可见练习截图';
         return json
-            ? '{"summary":"评价完成","evidenceStatus":"evidence_backed","criteriaChecks":[],"missingInfo":[],"refIds":["report"]}'
+            ? jsonEncode({
+                'summary': '评价完成',
+                'evidenceStatus': 'evidence_backed',
+                'criteriaChecks': [
+                  {
+                    'criterion': '提交练习截图',
+                    'status': 'supported',
+                    'basis': '可见练习截图',
+                    'refIds': [receipt.evidenceId],
+                  },
+                ],
+                'missingInfo': [],
+                'refIds': [receipt.evidenceId],
+              })
             : '评价完成';
       },
     );
@@ -613,7 +625,6 @@ void main() {
     final tools = contextTools(
       records: service,
       missions: missions,
-      memory: DriftMemoryRepository(db),
       analysis: DriftAnalysisStore(db),
       analyze: (p, {imageKey, mime, json = false}) async => '摘要',
       web: WebService(
@@ -788,7 +799,7 @@ void main() {
     expect(lateResult['saved'], true);
     expect(lateResult['deadlineStatus'], 'DEADLINE_MISSED');
     final detail = (await repo.findDetail(late))!;
-    expect(detail.evidence, isNotEmpty);
+    expect(lateResult['evidenceId'], detail.evidence.single.id);
     expect(
       detail.failures.any((f) => f.trigger == 'EVIDENCE_DEADLINE_MISSED'),
       isTrue,
@@ -803,7 +814,6 @@ void main() {
     final tools = contextTools(
       records: service,
       missions: missions,
-      memory: DriftMemoryRepository(db),
       analysis: store,
       analyze: (p, {imageKey, mime, json = false}) async => '摘要',
       web: WebService(
@@ -812,7 +822,7 @@ void main() {
         fetchClient: () => throw StateError('本测试不出网'),
       ),
       userStatement: () => '我上午已完成课程',
-      snapshot: (_) => {'detail': before},
+      proposalSnapshot: (_) => {'detail': before},
     );
     await missions.execute(
       missions.prepareExecution(detail: before, type: ExecutionEventType.start),
@@ -824,7 +834,6 @@ void main() {
     );
     final missionExtras = missionContextHandlers(
       missions: missions,
-      memory: DriftMemoryRepository(db),
       userStatement: () => '我上午已完成课程',
       snapshot: (_) => {'detail': before},
     );
@@ -843,7 +852,6 @@ void main() {
       unifiedReader: DriftUnifiedReader(db),
       missions: missions,
       goals: goals,
-      memory: DriftMemoryRepository(db),
       extraTools: tools,
       resolveCall: (_) => throw StateError('未准备'),
     );
@@ -1217,7 +1225,6 @@ void main() {
         );
     final tool = missionContextHandlers(
       missions: missions,
-      memory: DriftMemoryRepository(db),
       userStatement: () => '',
     )['getOperation']!;
     final output = await tool(
@@ -1265,17 +1272,14 @@ void main() {
       timeZone: 'Asia/Shanghai',
       days: 14,
     );
-    final memory = DriftMemoryRepository(db);
     final host = AssistantTools(
       unifiedReader: DriftUnifiedReader(db),
       missions: missions,
       goals: goals,
-      memory: memory,
       clock: () => now,
       resolveCall: (_) => throw StateError('未准备'),
       missionExtras: missionContextHandlers(
         missions: missions,
-        memory: memory,
         userStatement: () => '',
       ),
     );
@@ -1515,7 +1519,7 @@ void main() {
     await repo.attachRecordEvidence('late-note', id);
     await repo.attachRecordEvidence('late-note', id);
     expect(
-      await repo.attachRecordEvidence('late-note', id),
+      (await repo.attachRecordEvidence('late-note', id)).deadline,
       EvidenceSubmissionResult.deadlineMissed,
     );
     final saved = (await repo.findDetail(id))!;

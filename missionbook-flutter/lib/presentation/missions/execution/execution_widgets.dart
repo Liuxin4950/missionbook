@@ -29,53 +29,37 @@ class _ExecutionPauseDialogState extends State<ExecutionPauseDialog> {
   }
 
   @override
-  Widget build(BuildContext context) => Dialog(
-    backgroundColor: context.appColors.card,
-    surfaceTintColor: Colors.transparent,
-    elevation: 0,
-    insetPadding: const EdgeInsets.all(AppMetrics.dialogHorizontalPadding),
-    constraints: const BoxConstraints(maxWidth: AppMetrics.dialogCompactMaxWidth),
-    shape: RoundedRectangleBorder(
-      borderRadius: BorderRadius.circular(AppMetrics.radiusXl),
-      side: BorderSide(color: context.appColors.hairline),
-    ),
-    child: SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(
-        AppMetrics.dialogHorizontalPadding,
-        AppMetrics.dialogTopPadding,
-        AppMetrics.dialogHorizontalPadding,
-        AppMetrics.dialogBottomPadding,
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text('暂停任务', style: Theme.of(context).textTheme.titleLarge),
-          const SizedBox(height: AppMetrics.dialogTitleGap),
-          const Text('需要记录暂停原因吗？可选填，确认后暂停计时。'),
-          const SizedBox(height: AppMetrics.dialogSectionGap),
-          TextField(
-            key: const Key('pause-reason'),
-            controller: _reason,
-            minLines: 2,
-            maxLines: 3,
-            decoration: const InputDecoration(labelText: '暂停原因（选填）'),
+  Widget build(BuildContext context) => AppDialog(
+    title: '暂停任务',
+    maxWidth: AppMetrics.dialogCompactMaxWidth,
+    scrollable: true,
+    content: Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const Text('需要记录暂停原因吗？可选填，确认后暂停计时。'),
+        const SizedBox(height: AppMetrics.dialogSectionGap),
+        TextField(
+          key: const Key('pause-reason'),
+          controller: _reason,
+          minLines: 2,
+          maxLines: 3,
+          decoration: const InputDecoration(labelText: '暂停原因（选填）'),
+        ),
+        const SizedBox(height: AppMetrics.dialogActionsGap),
+        MissionActionPair(
+          primary: OutlinedButton(
+            key: const Key('pause-cancel'),
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('继续专注', textAlign: TextAlign.center),
           ),
-          const SizedBox(height: AppMetrics.dialogActionsGap),
-          MissionActionPair(
-            primary: OutlinedButton(
-              key: const Key('pause-cancel'),
-              onPressed: () => Navigator.of(context).pop(),
-              child: const Text('继续专注', textAlign: TextAlign.center),
-            ),
-            secondary: FilledButton(
-              key: const Key('pause-confirm'),
-              onPressed: () => Navigator.of(context).pop(_reason.text.trim()),
-              child: const Text('确认暂停', textAlign: TextAlign.center),
-            ),
+          secondary: FilledButton(
+            key: const Key('pause-confirm'),
+            onPressed: () => Navigator.of(context).pop(_reason.text.trim()),
+            child: const Text('确认暂停', textAlign: TextAlign.center),
           ),
-        ],
-      ),
+        ),
+      ],
     ),
   );
 }

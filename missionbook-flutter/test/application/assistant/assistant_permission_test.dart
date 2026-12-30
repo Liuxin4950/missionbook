@@ -26,6 +26,7 @@ void main() {
       for (final name in [
         'manageGoal',
         'manageGoalNode',
+        'forgetNote',
         'updateAssistantPersona',
         'rollbackAssistantPersona',
         'deletePlanningFile',

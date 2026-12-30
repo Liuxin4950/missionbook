@@ -13,6 +13,8 @@ import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
 import '../shared/assistant_display_widgets.dart';
 import 'chat_composer_controls.dart';
+import '../../motion/app_motion_widgets.dart';
+import '../../widgets/app_chrome.dart';
 import '../../widgets/app_inputs.dart';
 import '../../widgets/app_menu.dart';
 import '../../widgets/app_sheets.dart';
@@ -42,35 +44,41 @@ class ChatComposerSurface extends StatelessWidget {
     final colors = Theme.of(context).colorScheme;
     final factor = UiScaleScope.factorOf(context);
     final padding = AppLayout.assistantReadingPadding(context);
-    Widget card = Material(
-      color: colors.surfaceContainerLow,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(AppMetrics.radiusXxl),
-        side: BorderSide(color: context.appColors.hairline),
-      ),
-      child: Padding(
-        padding:
-            contentPadding ??
-            EdgeInsets.fromLTRB(
-              AppMetrics.spaceMd * factor,
-              AppMetrics.spaceXs * factor,
-              AppMetrics.spaceMd * factor,
-              AppMetrics.spaceSm * factor,
-            ),
-        child: child,
-      ),
+    final header = this.header;
+    Widget card = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        AppAnimatedSize(
+          duration: AppMotion.quick,
+          alignment: Alignment.bottomCenter,
+          child: header == null
+              ? const SizedBox.shrink()
+              : Padding(
+                  padding: const EdgeInsets.only(bottom: AppMetrics.spaceSm),
+                  child: header,
+                ),
+        ),
+        Material(
+          color: colors.surfaceContainerLow,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(AppMetrics.radiusXxl),
+            side: BorderSide(color: context.appColors.hairline),
+          ),
+          child: Padding(
+            padding:
+                contentPadding ??
+                EdgeInsets.fromLTRB(
+                  AppMetrics.spaceMd * factor,
+                  AppMetrics.spaceXs * factor,
+                  AppMetrics.spaceMd * factor,
+                  AppMetrics.spaceSm * factor,
+                ),
+            child: child,
+          ),
+        ),
+      ],
     );
-    if (header != null) {
-      card = Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          header!,
-          const SizedBox(height: AppMetrics.spaceSm),
-          card,
-        ],
-      );
-    }
     if (maxWidth != null) {
       card = Center(
         child: ConstrainedBox(
@@ -107,17 +115,17 @@ int chatComposerMaxLines(BuildContext context) {
 
 /// 规划与开发模式共用厂商分组、搜索副标题和档案编号。
 List<ChatModelOption> chatModelOptions(ProviderCatalog? catalog) {
-    if (catalog == null) return const [];
-    return [
-      for (final (:model, :provider) in catalog.choices)
-        (
-          profileId: model.profileId,
-          label: model.label,
-          subtitle: model.label == model.modelId ? null : model.modelId,
-          groupName: provider.displayName,
-        ),
-    ];
-  }
+  if (catalog == null) return const [];
+  return [
+    for (final (:model, :provider) in catalog.choices)
+      (
+        profileId: model.profileId,
+        label: model.label,
+        subtitle: model.label == model.modelId ? null : model.modelId,
+        groupName: provider.displayName,
+      ),
+  ];
+}
 
 typedef ChatModelOption = ({
   String profileId,
@@ -198,7 +206,7 @@ class ChatModelControl extends StatefulWidget {
   final String modelName;
   final List<ReasoningEffort> efforts;
   final ReasoningEffort? current;
-  final ValueChanged<ReasoningEffort>? onSelect;
+  final Future<bool> Function(ReasoningEffort)? onSelect;
 
   final VoidCallback? onPickModel;
   final List<ChatModelOption> modelOptions;
@@ -209,11 +217,130 @@ class ChatModelControl extends StatefulWidget {
   State<ChatModelControl> createState() => ChatModelControlState();
 }
 
+/// 输入栏上方浮层共用的动画锚点：统一接入 AppMotion 曲线、Esc 关闭与减少动效。
+class ComposerPopoverAnchor extends StatefulWidget {
+  const ComposerPopoverAnchor({
+    super.key,
+    required this.controller,
+    required this.overlayBuilder,
+    required this.builder,
+    this.alignment = Alignment.bottomRight,
+  });
+
+  final MenuController controller;
+  final Widget Function(
+    BuildContext context,
+    RawMenuOverlayInfo info,
+    double availableAbove,
+  )
+  overlayBuilder;
+  final RawMenuAnchorChildBuilder builder;
+  final Alignment alignment;
+
+  @override
+  State<ComposerPopoverAnchor> createState() => ComposerPopoverAnchorState();
+}
+
+class ComposerPopoverAnchorState extends State<ComposerPopoverAnchor>
+    with SingleTickerProviderStateMixin {
+  late final _motion = AnimationController(vsync: this);
+
+  bool get isReversing => _motion.status == AnimationStatus.reverse;
+
+  void reveal() {
+    final duration = AppMotion.resolve(context, AppMotion.standard);
+    if (duration == Duration.zero) {
+      _motion.value = 1;
+      return;
+    }
+    _motion.animateTo(
+      1,
+      duration: duration,
+      curve: AppMotion.curveOf(context),
+    );
+  }
+
+  void _dismiss(VoidCallback hide) {
+    final duration = AppMotion.resolve(context, AppMotion.exit);
+    if (duration == Duration.zero) {
+      _motion.value = 0;
+      hide();
+      return;
+    }
+    if (_motion.status == AnimationStatus.reverse) return;
+    _motion
+        .animateBack(
+          0,
+          duration: duration,
+          curve: AppMotion.exitCurveOf(context),
+        )
+        .then((_) => hide());
+  }
+
+  @override
+  void dispose() {
+    _motion.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => RawMenuAnchor(
+    controller: widget.controller,
+    onOpenRequested: (_, show) {
+      show();
+      reveal();
+    },
+    onCloseRequested: _dismiss,
+    consumeOutsideTaps: true,
+    overlayBuilder: (context, info) {
+      final viewPadding = MediaQuery.viewPaddingOf(context);
+      final viewInsets = MediaQuery.viewInsetsOf(context);
+      final safeTop = viewPadding.top;
+      final safeBottom = math.max(viewPadding.bottom, viewInsets.bottom);
+      final availableAbove =
+          info.anchorRect.top -
+          safeTop -
+          ComposerPopoverLayoutDelegate.margin -
+          ComposerPopoverLayoutDelegate.gap;
+      return CustomSingleChildLayout(
+        delegate: ComposerPopoverLayoutDelegate(
+          anchorRect: info.anchorRect,
+          safeTop: safeTop,
+          safeBottom: safeBottom,
+        ),
+        child: FadeTransition(
+          opacity: _motion,
+          child: ScaleTransition(
+            alignment: widget.alignment,
+            scale: _motion.drive(Tween(begin: .96, end: 1.0)),
+            child: FocusScope(
+              autofocus: true,
+              onKeyEvent: (_, event) {
+                if (event is KeyDownEvent &&
+                    event.logicalKey == LogicalKeyboardKey.escape) {
+                  widget.controller.close();
+                  return KeyEventResult.handled;
+                }
+                return KeyEventResult.ignored;
+              },
+              child: widget.overlayBuilder(context, info, availableAbove),
+            ),
+          ),
+        ),
+      );
+    },
+    builder: widget.builder,
+  );
+}
+
 class ChatModelControlState extends State<ChatModelControl> {
   final _menu = MenuController();
+  final _anchor = GlobalKey<ComposerPopoverAnchorState>();
 
   void toggleMenu() {
-    if (_menu.isOpen) {
+    if (_menu.isOpen && (_anchor.currentState?.isReversing ?? false)) {
+      _anchor.currentState?.reveal();
+    } else if (_menu.isOpen) {
       _menu.close();
     } else if (usesDesktopMenus) {
       _menu.open();
@@ -284,47 +411,13 @@ class ChatModelControlState extends State<ChatModelControl> {
       if (adjustable)
         selected == null ? '默认' : assistantReasoningLabel(selected),
     ].join(' · ');
-    return RawMenuAnchor(
+    return ComposerPopoverAnchor(
+      key: _anchor,
       controller: _menu,
-      consumeOutsideTaps: true,
-      overlayBuilder: (context, info) {
-        final viewPadding = MediaQuery.viewPaddingOf(context);
-        final viewInsets = MediaQuery.viewInsetsOf(context);
-        final safeTop = viewPadding.top;
-        final safeBottom = math.max(viewPadding.bottom, viewInsets.bottom);
-        final availableAbove =
-            info.anchorRect.top -
-            safeTop -
-            ComposerPopoverLayoutDelegate.margin -
-            ComposerPopoverLayoutDelegate.gap;
-        return CustomSingleChildLayout(
-          delegate: ComposerPopoverLayoutDelegate(
-            anchorRect: info.anchorRect,
-            safeTop: safeTop,
-            safeBottom: safeBottom,
-          ),
-          child: FocusScope(
-            autofocus: true,
-            onKeyEvent: (_, event) {
-              if (event is KeyDownEvent &&
-                  event.logicalKey == LogicalKeyboardKey.escape) {
-                _menu.close();
-                return KeyEventResult.handled;
-              }
-              return KeyEventResult.ignored;
-            },
-            child: SingleChildScrollView(
-              primary: false,
-              child: _panel(
-                widget,
-                info.tapRegionGroupId,
-                availableAbove,
-                _menu.close,
-              ),
-            ),
-          ),
-        );
-      },
+      overlayBuilder: (context, info, availableAbove) => SingleChildScrollView(
+        primary: false,
+        child: _panel(widget, info.tapRegionGroupId, availableAbove, _menu.close),
+      ),
       builder: (context, menu, _) => LayoutBuilder(
         builder: (context, box) {
           final scaler = MediaQuery.textScalerOf(context);
@@ -455,7 +548,7 @@ class _ChatModelPopover extends StatefulWidget {
   final String modelName;
   final List<ReasoningEffort> efforts;
   final ReasoningEffort? selectedEffort;
-  final ValueChanged<ReasoningEffort>? onSelectEffort;
+  final Future<bool> Function(ReasoningEffort)? onSelectEffort;
   final List<ChatModelOption> modelOptions;
   final String? selectedProfileId;
   final ValueChanged<String>? onSelectModel;
@@ -468,9 +561,50 @@ class _ChatModelPopover extends StatefulWidget {
 
 class _ChatModelPopoverState extends State<_ChatModelPopover> {
   final _searchController = TextEditingController();
+  late ReasoningEffort? _saved = widget.selectedEffort;
   ReasoningEffort? _preview;
+  bool _saving = false;
+
+  Future<void> _commit(ReasoningEffort next) async {
+    final select = widget.onSelectEffort;
+    if (_saving || select == null || next == _saved) return;
+    setState(() => _saving = true);
+    final saved = await select(next);
+    if (!mounted) return;
+    setState(() {
+      if (saved) _saved = next;
+      _preview = null;
+      _saving = false;
+    });
+  }
+
   bool _showModels = false;
   String _query = '';
+
+  Widget _modelOption(BuildContext context, ChatModelOption option) {
+    final selected = option.profileId == widget.selectedProfileId;
+    final colors = context.appColors;
+    return Semantics(
+      selected: selected,
+      child: TextButton(
+        onPressed: widget.onSelectModel == null
+            ? null
+            : () {
+                widget.onClose();
+                widget.onSelectModel!(option.profileId);
+              },
+        style: AppTheme.textActionStyle(
+          foregroundColor: selected ? colors.primary : colors.textPrimary,
+          backgroundColor: selected ? colors.primarySoft : null,
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppMetrics.rowHorizontalInset,
+            vertical: AppMetrics.spaceXs,
+          ),
+        ),
+        child: AppMenuLabel(label: option.label, selected: selected),
+      ),
+    );
+  }
 
   @override
   void dispose() {
@@ -481,11 +615,12 @@ class _ChatModelPopoverState extends State<_ChatModelPopover> {
   @override
   Widget build(BuildContext context) {
     final choices = widget.efforts;
-    final selected = widget.selectedEffort;
+    final selected = choices.contains(_saved) ? _saved : widget.selectedEffort;
     final level = choices.contains(_preview) ? _preview : selected;
     final adjustable = choices.length > 1;
     final hasModelList =
-        widget.modelOptions.isNotEmpty && widget.onSelectModel != null;
+        widget.modelOptions.isNotEmpty &&
+        (widget.onSelectModel != null || _saving);
     final showModelList = hasModelList && (!adjustable || _showModels);
     final colors = Theme.of(context).colorScheme;
     final appColors = context.appColors;
@@ -560,99 +695,116 @@ class _ChatModelPopoverState extends State<_ChatModelPopover> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                if (showModelList)
-                  surfaceCard(
-                    key: const Key('chat-model-list-card'),
-                    padding: const EdgeInsets.all(AppMetrics.spaceSm),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Padding(
-                          padding: const EdgeInsets.only(
-                            bottom: AppMetrics.spaceXs,
+                AppAnimatedSwitcher(
+                  duration: AppMotion.quick,
+                  transitionBuilder: (child, animation) => SizeTransition(
+                    sizeFactor: animation,
+                    alignment: Alignment.bottomCenter,
+                    child: FadeTransition(opacity: animation, child: child),
+                  ),
+                  child: !showModelList
+                      ? const SizedBox.shrink()
+                      : Padding(
+                          padding: EdgeInsets.only(
+                            bottom: adjustable
+                                ? ComposerPopoverLayoutDelegate.gap
+                                : 0,
                           ),
-                          child: AppSearchField(
-                            fieldKey: const Key('chat-model-search-input'),
-                            hintText: '搜索模型',
-                            controller: _searchController,
-                            onChanged: (value) =>
-                                setState(() => _query = value.trim()),
-                            onClear: () {
-                              _searchController.clear();
-                              setState(() => _query = '');
-                            },
-                          ),
-                        ),
-                        ConstrainedBox(
-                          constraints: BoxConstraints(maxHeight: listMaxHeight),
-                          child: groups.isEmpty
-                              ? Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    vertical: AppMetrics.spaceLg,
+                          child: surfaceCard(
+                            key: const Key('chat-model-list-card'),
+                            padding: const EdgeInsets.fromLTRB(
+                              AppMetrics.spaceSm,
+                              AppMetrics.spaceSm,
+                              AppMetrics.spaceSm,
+                              AppMetrics.spaceSm -
+                                  AppMetrics.dialogButtonPaddedInset,
+                            ),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                Padding(
+                                  padding: const EdgeInsets.only(
+                                    bottom: AppMetrics.spaceXs,
                                   ),
-                                  child: Text(
-                                    '没有匹配的模型',
-                                    textAlign: TextAlign.center,
-                                    style: text.bodySmall?.copyWith(
-                                      color: appColors.textSecondary,
+                                  child: AppSearchField(
+                                    fieldKey: const Key(
+                                      'chat-model-search-input',
                                     ),
-                                  ),
-                                )
-                              : SingleChildScrollView(
-                                  primary: false,
-                                  child: Column(
-                                    mainAxisSize: MainAxisSize.min,
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.stretch,
-                                    children: [
-                                      for (
-                                        var i = 0;
-                                        i < groups.length;
-                                        i++
-                                      ) ...[
-                                        Padding(
-                                          padding: EdgeInsets.fromLTRB(
-                                            10,
-                                            i == 0 ? 4 : 12,
-                                            10,
-                                            4,
-                                          ),
-                                          child: Text(
-                                            groups[i].key,
-                                            style: text.bodySmall?.copyWith(
-                                              color: appColors.textSecondary,
-                                              fontWeight: FontWeight.w600,
-                                            ),
-                                          ),
-                                        ),
-                                        for (final option in groups[i].value)
-                                          ChatComposerOption(
-                                            selected:
-                                                option.profileId ==
-                                                widget.selectedProfileId,
-                                            onTap: () {
-                                              widget.onClose();
-                                              widget.onSelectModel!(
-                                                option.profileId,
-                                              );
-                                            },
-                                            child: AppMenuLabel(
-                                              label: option.label,
-                                              selected:
-                                                  option.profileId ==
-                                                  widget.selectedProfileId,
-                                            ),
-                                          ),
-                                      ],
-                                    ],
+                                    hintText: '搜索模型',
+                                    controller: _searchController,
+                                    onChanged: (value) =>
+                                        setState(() => _query = value.trim()),
+                                    onClear: () {
+                                      _searchController.clear();
+                                      setState(() => _query = '');
+                                    },
                                   ),
                                 ),
+                                ConstrainedBox(
+                                  constraints: BoxConstraints(
+                                    maxHeight: listMaxHeight,
+                                  ),
+                                  child: groups.isEmpty
+                                      ? Padding(
+                                          padding: const EdgeInsets.symmetric(
+                                            vertical: AppMetrics.spaceLg,
+                                          ),
+                                          child: Text(
+                                            '没有匹配的模型',
+                                            textAlign: TextAlign.center,
+                                            style: text.bodySmall?.copyWith(
+                                              color: appColors.textSecondary,
+                                            ),
+                                          ),
+                                        )
+                                      : SingleChildScrollView(
+                                          primary: false,
+                                          child: Column(
+                                            mainAxisSize: MainAxisSize.min,
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.stretch,
+                                            children: [
+                                              for (
+                                                var i = 0;
+                                                i < groups.length;
+                                                i++
+                                              ) ...[
+                                                Padding(
+                                                  padding: EdgeInsets.fromLTRB(
+                                                    AppMetrics
+                                                        .rowHorizontalInset,
+                                                    i == 0
+                                                        ? AppMetrics.spaceXs
+                                                        : AppMetrics.spaceSm,
+                                                    AppMetrics
+                                                        .rowHorizontalInset,
+                                                    0,
+                                                  ),
+                                                  child: Text(
+                                                    groups[i].key,
+                                                    style: text.bodySmall
+                                                        ?.copyWith(
+                                                          color: appColors
+                                                              .textSecondary,
+                                                          fontWeight:
+                                                              FontWeight.w600,
+                                                        ),
+                                                  ),
+                                                ),
+                                                for (final option
+                                                    in groups[i].value)
+                                                  _modelOption(context, option),
+                                              ],
+                                            ],
+                                          ),
+                                        ),
+                                ),
+                              ],
+                            ),
+                          ),
                         ),
-                      ],
-                    ),
-                  ),
-                if (showModelList && adjustable) const SizedBox(height: 6),
+                ),
                 if (adjustable)
                   surfaceCard(
                     key: const Key('chat-reasoning-card'),
@@ -709,7 +861,8 @@ class _ChatModelPopoverState extends State<_ChatModelPopover> {
                                             const WidgetStatePropertyAll(
                                               Size(
                                                 0,
-                                                AppMetrics.iconButtonFeedback,
+                                                AppMetrics
+                                                    .controlSurfaceMinHeight,
                                               ),
                                             ),
                                         shape: const WidgetStatePropertyAll(
@@ -744,11 +897,15 @@ class _ChatModelPopoverState extends State<_ChatModelPopover> {
                               ),
                             ),
                             const SizedBox(width: AppMetrics.spaceSm),
-                            Text(
-                              level == null
-                                  ? '默认'
-                                  : assistantReasoningLabel(level),
-                              style: text.labelLarge,
+                            AppAnimatedSwitcher(
+                              duration: AppMotion.quick,
+                              child: Text(
+                                level == null
+                                    ? '默认'
+                                    : assistantReasoningLabel(level),
+                                key: ValueKey(level),
+                                style: text.labelLarge,
+                              ),
                             ),
                           ],
                         ),
@@ -774,32 +931,28 @@ class _ChatModelPopoverState extends State<_ChatModelPopover> {
                                 tickMarkRadius: 1.5,
                               ),
                             ),
-                            child: Slider(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                                vertical: 10,
+                            child: IgnorePointer(
+                              ignoring: _saving,
+                              child: Slider(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 10,
+                                ),
+                                value: level == null
+                                    ? 0
+                                    : choices.indexOf(level).toDouble(),
+                                max: (choices.length - 1).toDouble(),
+                                divisions: choices.length - 1,
+                                semanticFormatterCallback: (v) =>
+                                    assistantReasoningLabel(choices[v.round()]),
+                                onChanged:
+                                    widget.onSelectEffort == null && !_saving
+                                    ? null
+                                    : (v) => setState(
+                                        () => _preview = choices[v.round()],
+                                      ),
+                                onChangeEnd: (v) => _commit(choices[v.round()]),
                               ),
-                              value: level == null
-                                  ? 0
-                                  : choices.indexOf(level).toDouble(),
-                              max: (choices.length - 1).toDouble(),
-                              divisions: choices.length - 1,
-                              semanticFormatterCallback: (v) =>
-                                  assistantReasoningLabel(choices[v.round()]),
-                              onChanged: widget.onSelectEffort == null
-                                  ? null
-                                  : (v) => setState(
-                                      () => _preview = choices[v.round()],
-                                    ),
-                              onChangeEnd: widget.onSelectEffort == null
-                                  ? null
-                                  : (v) {
-                                      final next = choices[v.round()];
-                                      widget.onClose();
-                                      if (next != selected) {
-                                        widget.onSelectEffort!(next);
-                                      }
-                                    },
                             ),
                           ),
                         ),
@@ -900,7 +1053,6 @@ class ChatSendButton extends StatelessWidget {
             onPressed: onPressed,
             style: chatComposerToolStyle(
               context,
-              send: true,
               feedback: onPressed != null && !running
                   ? context.appColors.onPrimary
                   : null,

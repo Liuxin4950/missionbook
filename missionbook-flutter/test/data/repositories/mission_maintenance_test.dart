@@ -236,8 +236,17 @@ void main() {
       ),
       throwsA(isA<EvidenceConflict>()),
     );
-    await records.useAsMaterial('source', id);
+    final receipt = await records.useAsMaterial(
+      'source',
+      id,
+      operationId: 'resubmit',
+    );
     final resubmitted = (await repo.findDetail(id))!.evidence.single;
+    expect(receipt.evidenceId, resubmitted.id);
+    expect(
+      await records.useAsMaterial('source', id, operationId: 'resubmit'),
+      receipt,
+    );
     expect(resubmitted.id, isNot(materialId));
     expect(resubmitted.content, '原始独立记录');
     expect((await reader.evidenceContent(materialId))['revoked'], isTrue);

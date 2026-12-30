@@ -126,7 +126,7 @@ void main() {
       'minTouchDp': AppMetrics.touchTargetMin,
       'overlayIcon': AppMetrics.iconMd,
       'overlayMenuIcon': AppMetrics.iconSm,
-      'overlayIconDiameter': AppMetrics.iconButtonFeedback,
+      'overlayIconDiameter': AppMetrics.iconButtonSurface,
       'overlayActionHeight': AppMetrics.iconButtonSurface,
       'textCaption': AppTypography.calendarLabel.fontSize!,
       'textMetadata': AppTypography.metadata.fontSize!,

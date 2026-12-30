@@ -20,27 +20,12 @@ Future<TimeOfDay?> showAppTimePicker({
   TimePickerEntryMode initialEntryMode = TimePickerEntryMode.dial,
 }) => showAppDialog<TimeOfDay>(
   context: context,
-  builder: (_) => Builder(
-    builder: (dialogContext) {
-      final baseTheme = Theme.of(dialogContext);
-      // Flutter 内置 TimePickerDialog 给模式切换 IconButton 传了 foregroundColor，
-      // 会额外绘制一层 48dp 外圆悬停层；这里屏蔽主题内嵌反馈层，避免双重圆。
-      final patchedIconStyle = baseTheme.iconButtonTheme.style?.copyWith(
-        foregroundBuilder: (_, _, child) => child ?? const SizedBox.shrink(),
-      );
-      return Theme(
-        data: baseTheme.copyWith(
-          iconButtonTheme: IconButtonThemeData(style: patchedIconStyle),
-        ),
-        child: TimePickerDialog(
-          initialTime: initialTime,
-          helpText: helpText,
-          cancelText: cancelText,
-          confirmText: confirmText,
-          initialEntryMode: initialEntryMode,
-        ),
-      );
-    },
+  builder: (_) => TimePickerDialog(
+    initialTime: initialTime,
+    helpText: helpText,
+    cancelText: cancelText,
+    confirmText: confirmText,
+    initialEntryMode: initialEntryMode,
   ),
 );
 
@@ -378,10 +363,7 @@ class _AppCalendarState extends State<AppCalendar> {
     final textScale = MediaQuery.textScalerOf(context).scale(16) / 16;
     final dayRowHeight = math.max(34.0, 24.0 * textScale + 10.0);
     final weekdayHeaderHeight = math.max(22.0, 16.0 * textScale + 6.0);
-    final dayCircleSize = math.max(
-      AppMetrics.iconButtonFeedback,
-      dayRowHeight - 2.0,
-    );
+    final dayCircleSize = dayRowHeight - 2.0;
     final yearGridHeight = weekdayHeaderHeight + dayRowHeight * 5;
     return LayoutBuilder(
       builder: (context, constraints) {

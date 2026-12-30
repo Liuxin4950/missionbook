@@ -27,14 +27,10 @@ class AssistantSessionToolbar extends StatelessWidget {
   Widget build(BuildContext context) => Row(
     children: [
       Expanded(
-        child: ValueListenableBuilder<TextEditingValue>(
-          valueListenable: search,
-          builder: (context, value, _) => AppSearchField(
-            fieldKey: searchKey,
-            hintText: '搜索会话',
-            controller: search,
-            onClear: value.text.isEmpty ? null : search.clear,
-          ),
+        child: AppSearchField(
+          fieldKey: searchKey,
+          hintText: '搜索会话',
+          controller: search,
         ),
       ),
       const SizedBox(width: AppMetrics.spaceXs),
@@ -196,25 +192,7 @@ class _AssistantSessionListState extends State<AssistantSessionList> {
             IconButton(
               tooltip: '在${group.label}中新建会话',
               icon: const Icon(Icons.add_rounded),
-              iconSize: AppMetrics.iconSm,
-              padding: EdgeInsets.zero,
-              constraints: const BoxConstraints(
-                minWidth: AppMetrics.inlineHelpSize,
-                minHeight: AppMetrics.inlineHelpSize,
-              ),
-              style:
-                  IconButton.styleFrom(
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  ).copyWith(
-                    foregroundBuilder: (context, states, child) =>
-                        AppTheme.compactIconButtonFeedback(
-                          context,
-                          states,
-                          child,
-                          tint: context.appColors.primary,
-                          diameter: AppMetrics.inlineHelpSize,
-                        ),
-                  ),
+              style: AppTheme.compactIconButtonStyle(context),
               onPressed: group.onNew,
             ),
           Icon(
@@ -400,11 +378,19 @@ Future<String?> pickConversationFolder(
                 }
               },
             ),
+            const SizedBox(height: AppMetrics.spaceSm),
             for (final folder in ['', ...names])
-              ListTile(
-                title: Text(folder.isEmpty ? '移出文件夹' : folder),
-                selected: folder == (current ?? ''),
-                onTap: () => Navigator.pop(context, folder),
+              Padding(
+                padding: AppMetrics.menuItemMargin,
+                child: AppInteractiveSurface(
+                  selected: folder == (current ?? ''),
+                  minHeight: AppMetrics.touchTargetMin - AppMetrics.spaceXs,
+                  onTap: () => Navigator.pop(context, folder),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text(folder.isEmpty ? '移出文件夹' : folder),
+                  ),
+                ),
               ),
           ],
         ),

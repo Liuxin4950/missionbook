@@ -36,6 +36,8 @@ class AppUsageQuery {
   final Set<String> excludedPackages;
 }
 
+String usageHourLabel(int hour) => '${hour.toString().padLeft(2, '0')}:00';
+
 class AppUsageItem {
   const AppUsageItem({
     required this.key,
@@ -175,11 +177,16 @@ class AppUsageResult {
     'screen_on_seconds': screenOnSeconds,
     if (screenOffSeconds != null) 'screen_off_seconds': screenOffSeconds,
     'screen_coverage': screenCoverage.wire,
-    if (screenOnByHour != null) 'screen_on_by_hour': screenOnByHour,
+    if (screenOnByHour != null)
+      'screen_on_by_hour': [
+        for (final (hour, seconds) in screenOnByHour!.indexed)
+          {'hour': hour, 'label': usageHourLabel(hour), 'seconds': seconds},
+      ],
     if (elapsedSeconds != null) 'elapsed_seconds': elapsedSeconds,
     'current': current?.toJson(),
-    'items': [for (final item in items) item.toJson()],
-    if (days.isNotEmpty) 'days': [for (final day in days) day.toJson()],
+    'items': groupBy == 'day'
+        ? [for (final day in days) day.toJson()]
+        : [for (final item in items) item.toJson()],
     if (groupBy == 'session' && items.isNotEmpty)
       'sessions': [for (final session in items) session.toJson()],
     'truncated': truncated,

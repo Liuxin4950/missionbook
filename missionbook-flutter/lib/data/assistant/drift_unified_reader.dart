@@ -27,11 +27,9 @@ class DriftUnifiedReader implements UnifiedReader {
     List<Map<String, Object?>> items, {
     Map<String, bool>? waitingByMission,
   }) async {
-    final analyses = await recordRepository.analyses(
-      scope,
-      [for (final item in items) item['id'] as String],
-      waitingByMission: waitingByMission,
-    );
+    final analyses = await recordRepository.analyses(scope, [
+      for (final item in items) item['id'] as String,
+    ], waitingByMission: waitingByMission);
     for (final item in items) {
       item['analysis'] = analyses[item['id']];
     }
@@ -320,6 +318,19 @@ class DriftUnifiedReader implements UnifiedReader {
     if (phase != null && !MissionPhase.values.any((p) => p.name == phase)) {
       throw ArgumentError('任务阶段无效');
     }
+    if (mission == null && goalId != null) {
+      final goalExists = await recordRepository.rows(
+        'SELECT 1 AS found FROM goals WHERE id=? LIMIT 1',
+        [goalId],
+      );
+      if (goalExists.isEmpty) {
+        return {
+          'ok': false,
+          'code': 'not_found',
+          'message': '目标 $goalId 不存在，请先用 goal(method="get") 核对目标编号',
+        };
+      }
+    }
     if (mission == null &&
         (date != null || beforeDate != null || phase != null || summaryOnly)) {
       // 先筛选编号，再装配完整事实以派生阶段，避免查一天就读取整个任务库。
@@ -400,9 +411,7 @@ class DriftUnifiedReader implements UnifiedReader {
     final analysisMap = await recordRepository.analyses(
       AnalysisScope.mission,
       [d.mission.id],
-      waitingByMission: {
-        d.mission.id: d.phase == MissionPhase.evidencePending,
-      },
+      waitingByMission: {d.mission.id: d.phase == MissionPhase.evidencePending},
     );
     return {
       ...overview,
@@ -726,7 +735,8 @@ class DriftUnifiedReader implements UnifiedReader {
             entry.key: entry.value.toJson(),
         },
       'counts': counts,
-      'hint': '只读；按实际发生日期与 END 时间倒序；未知耗时为 null（不按 0 计算）；评价缺失、待补材料或过期时依据不足，不能编造评价。',
+      'hint':
+          '只读；按实际发生日期与 END 时间倒序；未知耗时为 null（不按 0 计算）；评价缺失、待补材料或过期时依据不足，不能编造评价。',
     };
   });
 

@@ -7,6 +7,7 @@ import '../../core/theme/app_tokens.dart';
 import '../launch/book_landscape.dart';
 import '../launch/launch_page.dart';
 import '../../core/theme/colors.dart';
+import '../motion/app_motion_widgets.dart';
 import '../widgets/app_chrome.dart';
 import 'android_permission_gateway.dart';
 
@@ -380,8 +381,8 @@ class _OnboardingPermissionStepState extends State<OnboardingPermissionStep>
                 _header(),
                 Expanded(
                   child: Center(
-                    child: AnimatedSwitcher(
-                      duration: AppMotion.resolve(context, AppMotion.quick),
+                    child: AppAnimatedSwitcher(
+                      duration: AppMotion.quick,
                       child: _started
                           ? _finished
                                 ? _summary(context)
@@ -515,6 +516,7 @@ class _OnboardingPermissionStepState extends State<OnboardingPermissionStep>
       checked: selected,
       child: AnimatedContainer(
         duration: AppMotion.resolve(context, AppMotion.quick),
+        curve: AppMotion.curveOf(context),
         decoration: BoxDecoration(
           borderRadius: radius,
           color: selected ? colors.primarySoft : colors.card,

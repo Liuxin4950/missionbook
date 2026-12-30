@@ -267,10 +267,14 @@ class UserExecutionReport {
     if (id.trim().isEmpty || missionId.trim().isEmpty || basis.trim().isEmpty) {
       throw ArgumentError('请填写补记依据');
     }
-    if ((actualStart == null) != (actualEnd == null) ||
-        (actualEnd != null &&
-            (actualEnd!.isBefore(actualStart!) || actualEnd!.isAfter(now)))) {
-      throw ArgumentError('实际时段无效或尚未发生');
+    if ((actualStart == null) != (actualEnd == null)) {
+      throw ArgumentError('实际开始和结束时刻须成对提供');
+    }
+    if (actualEnd != null && actualEnd!.isBefore(actualStart!)) {
+      throw ArgumentError('实际结束时刻不能早于开始时刻');
+    }
+    if (actualEnd != null && actualEnd!.isAfter(now)) {
+      throw ArgumentError('实际结束时刻尚未到来，不能填未来时间');
     }
     if (occurrenceDate.compareTo(
               calendarDate(tz.TZDateTime.from(now, location)),

@@ -6,6 +6,7 @@ import '../../../application/assistant/assistant_controller.dart';
 import '../../../core/layout/app_layout.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
+import '../../widgets/app_chrome.dart';
 import '../../widgets/app_sheets.dart';
 
 /// 规划模式输入框上方的排队与引导消息管理条。
@@ -106,65 +107,84 @@ class _PlanningQueueBarState extends State<PlanningQueueBar> {
                       overflow: TextOverflow.ellipsis,
                     ),
                   ),
-                  Icon(
-                    expanded
-                        ? Icons.keyboard_arrow_down_rounded
-                        : Icons.keyboard_arrow_up_rounded,
-                    size: AppMetrics.iconMd,
-                    color: colors.textSecondary,
+                  AnimatedRotation(
+                    turns: expanded ? .5 : 0,
+                    duration: AppMotion.resolve(context, AppMotion.quick),
+                    curve: AppMotion.spatialCurveOf(context),
+                    child: Icon(
+                      Icons.expand_more_rounded,
+                      size: AppMetrics.iconMd,
+                      color: colors.textSecondary,
+                    ),
                   ),
                 ],
               ),
             ),
           ),
-          if (expanded) ...[
-            Divider(height: 1, color: colors.hairline),
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxHeight: 220),
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.all(AppMetrics.spaceSm),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    for (final item in steering)
-                      _QueueRow(
-                        key: Key('planning-steering-item-${item.id}'),
-                        item: item,
-                        isSteering: true,
-                        showTimingToggle: false,
-                        canMoveUp: false,
-                        canMoveDown: false,
-                        onEdit: () => unawaited(_editItem(item)),
-                        onDelete: () =>
-                            widget.controller.removeQueuedMessage(item.id),
-                      ),
-                    for (var i = 0; i < queued.length; i++)
-                      _QueueRow(
-                        key: Key('planning-queued-item-${queued[i].id}'),
-                        item: queued[i],
-                        isSteering: false,
-                        showTimingToggle: hasGoal ||
-                            queued[i].timing == PlanningQueueTiming.afterGoal,
-                        canMoveUp: i > 0,
-                        canMoveDown: i < queued.length - 1,
-                        onMoveUp: () =>
-                            widget.controller.reorderQueuedMessage(i, i - 1),
-                        onMoveDown: () =>
-                            widget.controller.reorderQueuedMessage(i, i + 1),
-                        onToggleTiming: () => widget.controller
-                            .toggleQueuedMessageTiming(queued[i].id),
-                        onPromoteToSteer: () => unawaited(
-                          widget.controller.promoteQueuedToSteer(queued[i].id),
+          AppAnimatedSize(
+            duration: AppMotion.quick,
+            alignment: Alignment.topCenter,
+            child: expanded
+                ? Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Divider(height: 1, color: colors.hairline),
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxHeight: 220),
+                        child: SingleChildScrollView(
+                          padding: const EdgeInsets.all(AppMetrics.spaceSm),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              for (final item in steering)
+                                _QueueRow(
+                                  key: Key('planning-steering-item-${item.id}'),
+                                  item: item,
+                                  isSteering: true,
+                                  showTimingToggle: false,
+                                  canMoveUp: false,
+                                  canMoveDown: false,
+                                  onEdit: () => unawaited(_editItem(item)),
+                                  onDelete: () => widget.controller
+                                      .removeQueuedMessage(item.id),
+                                ),
+                              for (var i = 0; i < queued.length; i++)
+                                _QueueRow(
+                                  key: Key(
+                                    'planning-queued-item-${queued[i].id}',
+                                  ),
+                                  item: queued[i],
+                                  isSteering: false,
+                                  showTimingToggle:
+                                      hasGoal ||
+                                      queued[i].timing ==
+                                          PlanningQueueTiming.afterGoal,
+                                  canMoveUp: i > 0,
+                                  canMoveDown: i < queued.length - 1,
+                                  onMoveUp: () => widget.controller
+                                      .reorderQueuedMessage(i, i - 1),
+                                  onMoveDown: () => widget.controller
+                                      .reorderQueuedMessage(i, i + 1),
+                                  onToggleTiming: () => widget.controller
+                                      .toggleQueuedMessageTiming(queued[i].id),
+                                  onPromoteToSteer: () => unawaited(
+                                    widget.controller.promoteQueuedToSteer(
+                                      queued[i].id,
+                                    ),
+                                  ),
+                                  onEdit: () => unawaited(_editItem(queued[i])),
+                                  onDelete: () => widget.controller
+                                      .removeQueuedMessage(queued[i].id),
+                                ),
+                            ],
+                          ),
                         ),
-                        onEdit: () => unawaited(_editItem(queued[i])),
-                        onDelete: () =>
-                            widget.controller.removeQueuedMessage(queued[i].id),
                       ),
-                  ],
-                ),
-              ),
-            ),
-          ],
+                    ],
+                  )
+                : const SizedBox(width: double.infinity),
+          ),
         ],
       ),
     );

@@ -286,6 +286,7 @@ void main() {
             description: '统一任务',
             inputSchema: {'type': 'object'},
           ),
+          readOnly: true,
           execute: (input, _) => ToolOutput.success(
             input['scope'] == 'operation' ? '回执SECRET' : '日程KEEP',
           ),
@@ -339,6 +340,7 @@ void main() {
             description: '技能',
             inputSchema: {'type': 'object'},
           ),
+          readOnly: true,
           execute: (_, _) => ToolOutput.success('技能内容$step'),
         ),
       ],
@@ -385,6 +387,124 @@ void main() {
         .singleWhere((m) => m.toolCallId == 's2');
     expect(s2Result.text, isNot(contains('旧查询结果已失效')));
     expect(s2Result.text, contains('技能内容'));
+    await session.close();
+  });
+
+  test('read 规则仅失效只读查询，写回执标为 write_archived 而非 stale', () async {
+    var step = 0;
+    final runtime = testRuntime(
+      tools: [
+        AgentTool(
+          definition: ToolDefinition(
+            name: 'note',
+            description: '笔记',
+            inputSchema: {'type': 'object'},
+          ),
+          readOnlyWhen: (input) => input['method'] == 'get',
+          execute: (input, _) => input['method'] == 'get'
+              ? const ToolOutput.success('旧查询内容')
+              : const ToolOutput.success('{"saved":true}'),
+        ),
+      ],
+      main: (_, _) {
+        step++;
+        if (step == 1) {
+          return toolReply('w1', name: 'note', input: {'method': 'post'});
+        }
+        if (step == 2) {
+          return toolReply('r1', name: 'note', input: {'method': 'get'});
+        }
+        return textReply('完成');
+      },
+    );
+    addTearDown(runtime.close);
+    final session = await runtime.createSession();
+    await session.send('写入并读取');
+    await session.invalidateToolResults(
+      toolNames: const {'note:read'},
+      persist: false,
+    );
+    final readResult = session.contextMessages
+        .whereType<ToolResultMessage>()
+        .singleWhere((m) => m.toolCallId == 'r1');
+    final writeResultAfterReadRule = session.contextMessages
+        .whereType<ToolResultMessage>()
+        .singleWhere((m) => m.toolCallId == 'w1');
+    expect(jsonDecode(readResult.text)['status'], 'stale');
+    expect(jsonDecode(writeResultAfterReadRule.text)['saved'], isTrue);
+
+    await session.invalidateToolResults(
+      toolNames: const {'note'},
+      persist: false,
+    );
+    final writeArchived = session.contextMessages
+        .whereType<ToolResultMessage>()
+        .singleWhere((m) => m.toolCallId == 'w1');
+    final decoded = jsonDecode(writeArchived.text) as Map<String, Object?>;
+    expect(decoded['status'], 'write_archived');
+    expect(decoded['writeOutcome'], 'success');
+    await session.close();
+  });
+
+  test('context revision 变化会清除旧正文但保留无关工具调用参数', () async {
+    var step = 0;
+    final runtime = testRuntime(
+      tools: [
+        AgentTool(
+          definition: ToolDefinition(
+            name: 'goal',
+            description: '目标',
+            inputSchema: {'type': 'object'},
+          ),
+          execute: (_, _) => const ToolOutput.success('{"ok":true}'),
+        ),
+      ],
+      main: (_, _) {
+        step++;
+        if (step == 1) {
+          return toolReply('g1', name: 'goal', input: {'title': '保留参数'});
+        }
+        return textReply('提到旧偏好赤杉999');
+      },
+    );
+    addTearDown(runtime.close);
+    final session = await runtime.createSession();
+    await session.replaceContext(
+      source: 'memory',
+      text: '赤杉999',
+      sourceRevision: 'v1',
+    );
+    await session.send('执行');
+    await session.replaceContext(
+      source: 'memory',
+      text: '新偏好',
+      sourceRevision: 'v2',
+    );
+    final joined = session.contextMessages.map((m) => m.text).join();
+    expect(joined, isNot(contains('赤杉999')));
+    final call = session.contextMessages
+        .whereType<AssistantMessage>()
+        .expand((m) => m.toolCalls)
+        .singleWhere((c) => c.id == 'g1');
+    expect(call.input['title'], '保留参数');
+    // 同一条历史消息先被正文失效，再被工具失效，后续版本变更不能恢复旧参数。
+    await session.invalidateToolResults(
+      toolNames: const {'goal'},
+      persist: false,
+    );
+    await session.replaceContext(
+      source: 'memory',
+      text: '更新',
+      sourceRevision: 'v3',
+    );
+    expect(
+      session.contextMessages
+          .whereType<AssistantMessage>()
+          .expand((m) => m.toolCalls)
+          .singleWhere((c) => c.id == 'g1')
+          .input,
+      isEmpty,
+    );
     await session.close();
   });
 }

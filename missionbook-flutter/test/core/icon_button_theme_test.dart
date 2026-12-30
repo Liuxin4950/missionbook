@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -27,7 +28,7 @@ void main() {
         expect(color.a, normal.overlayColor!.resolve({state})!.a);
         expect(color, danger.withValues(alpha: color.a));
         final disabled = {state, WidgetState.disabled};
-        expect(custom.overlayColor!.resolve(disabled), isNull);
+        expect(custom.overlayColor!.resolve(disabled), Colors.transparent);
         final icon = AppTheme.compactFeedbackDecoration(disabled, tint: danger);
         expect(icon.color, Colors.transparent);
         expect((icon.shape as StadiumBorder).side.color, Colors.transparent);
@@ -35,143 +36,190 @@ void main() {
     }
   });
 
-  testWidgets('顶栏、菜单、主标题与卡片内的普通操作只有一层 32dp 圆形悬停反馈', (tester) async {
-    Widget action(String name) => IconButton(
-      key: Key(name),
-      icon: const Icon(Icons.settings),
-      onPressed: () {},
-    );
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: AppTheme.light,
-        home: Scaffold(
-          appBar: AppTopBar(
-            title: '设置',
-            actions: [
-              action('bar'),
-              AppMenuButton<int>(
-                key: const Key('menu'),
-                tooltip: '更多',
-                onSelected: (_) {},
-                itemBuilder: (_) => const [AppMenuItem(value: 1, label: '操作')],
+  for (final platform in [TargetPlatform.windows, TargetPlatform.android]) {
+    for (final theme in [AppTheme.light, AppTheme.dark]) {
+      testWidgets(
+        '常规图标按钮与返回、底色、描边按钮共用 36dp 单层圆面与 48dp 热区 ($platform, ${theme.brightness})',
+        (tester) async {
+          debugDefaultTargetPlatformOverride = platform;
+          try {
+            var taps = 0;
+            void tap() => taps++;
+            Widget action(String name) => IconButton(
+              key: Key(name),
+              icon: const Icon(Icons.settings),
+              onPressed: tap,
+            );
+            await tester.pumpWidget(
+              MaterialApp(
+                theme: theme.copyWith(
+                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                home: Scaffold(
+                  appBar: AppTopBar(
+                    title: '设置',
+                    onBack: tap,
+                    backButtonKey: const Key('back'),
+                    actions: [
+                      action('bar'),
+                      AppMenuButton<int>(
+                        key: const Key('menu'),
+                        tooltip: '更多',
+                        onSelected: (_) {},
+                        itemBuilder: (_) => const [
+                          AppMenuItem(value: 1, label: '操作'),
+                        ],
+                      ),
+                    ],
+                  ),
+                  body: Builder(
+                    builder: (context) {
+                      final style = AppTheme.surfaceIconButtonStyle(context);
+                      const icon = Icon(Icons.settings);
+                      return Column(
+                        children: [
+                          AppPageHeader(title: '记录', action: action('header')),
+                          Card(color: theme.colorScheme.surfaceContainerLow, child: action('card')),
+                          Row(
+                            children: [
+                              IconButton.filled(
+                                key: const Key('filled'),
+                                style: style,
+                                onPressed: tap,
+                                icon: icon,
+                              ),
+                              IconButton.filledTonal(
+                                key: const Key('tonal'),
+                                style: style,
+                                onPressed: tap,
+                                icon: icon,
+                              ),
+                              IconButton.outlined(
+                                key: const Key('outline'),
+                                style: style,
+                                onPressed: tap,
+                                icon: icon,
+                              ),
+                              const AppHelpLabel(label: '说明', message: '帮助内容'),
+                              AppMenuButton<int>(
+                                key: const Key('compact-menu'),
+                                tooltip: '行内操作',
+                                compact: true,
+                                onSelected: (_) {},
+                                itemBuilder: (_) => const [
+                                  AppMenuItem(value: 1, label: '重命名'),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ],
+                      );
+                    },
+                  ),
+                ),
               ),
-            ],
-          ),
-          body: Column(
-            children: [
-              AppPageHeader(title: '记录', action: action('header')),
-              Card(color: Colors.white, child: action('card')),
-            ],
-          ),
-        ),
-      ),
-    );
+            );
 
-    final gesture = await tester.createGesture(kind: PointerDeviceKind.mouse);
-    await gesture.addPointer(location: Offset.zero);
-    addTearDown(gesture.removePointer);
+            final gesture = await tester.createGesture(
+              kind: PointerDeviceKind.mouse,
+            );
+            await gesture.addPointer(location: Offset.zero);
+            addTearDown(gesture.removePointer);
 
-    for (final name in ['card', 'header', 'bar', 'menu']) {
-      final button = find.byKey(Key(name));
-      await gesture.moveTo(tester.getCenter(button));
-      await tester.pumpAndSettle();
-      expect(tester.getSize(button), const Size.square(48), reason: name);
-      expect(
-        tester.getSize(_inside(button, Icon)),
-        const Size.square(20),
-        reason: name,
-      );
-      final layer = _inside(button, AnimatedContainer);
-      expect(tester.getSize(layer), const Size.square(32), reason: name);
-      final feedback = tester.widget<AnimatedContainer>(layer);
-      final decoration = feedback.decoration! as ShapeDecoration;
-      expect(decoration.color!.a, greaterThan(0));
-      expect(decoration.shape, isA<StadiumBorder>());
-
-      final boxes = tester.widgetList<ColoredBox>(_inside(button, ColoredBox));
-      expect(boxes.where((box) => box.color.a > 0), isEmpty);
-      final ink = tester.widget<InkWell>(_inside(button, InkWell));
-      for (final state in [
-        WidgetState.hovered,
-        WidgetState.pressed,
-        WidgetState.focused,
-      ]) {
-        expect(ink.overlayColor?.resolve({state})?.a ?? 0, 0, reason: name);
-      }
-    }
-  });
-
-  for (final theme in [AppTheme.light, AppTheme.dark]) {
-    testWidgets('返回与有底色、描边操作共用 36dp 圆面，边缘仍可点，帮助不挤占父行 ${theme.brightness}', (
-      tester,
-    ) async {
-      var taps = 0;
-      void tap() => taps++;
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: theme.copyWith(
-            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-          ),
-          home: Scaffold(
-            appBar: AppTopBar(
-              title: '详情',
-              onBack: tap,
-              backButtonKey: const Key('back'),
-            ),
-            body: Builder(
-              builder: (context) {
-                final style = AppTheme.surfaceIconButtonStyle(context);
-                const icon = Icon(Icons.settings);
-                return Row(
-                  children: [
-                    IconButton.filled(
-                      key: const Key('filled'),
-                      style: style,
-                      onPressed: tap,
-                      icon: icon,
-                    ),
-                    IconButton.filledTonal(
-                      key: const Key('tonal'),
-                      style: style,
-                      onPressed: tap,
-                      icon: icon,
-                    ),
-                    IconButton.outlined(
-                      key: const Key('outline'),
-                      style: style,
-                      onPressed: tap,
-                      icon: icon,
-                    ),
-                    const AppHelpLabel(label: '说明', message: '帮助内容'),
-                  ],
+            final expectedHoverAlpha = theme.iconButtonTheme.style!
+                .overlayColor!
+                .resolve({WidgetState.hovered})!
+                .a;
+            for (final name in [
+              'card',
+              'header',
+              'bar',
+              'menu',
+              'back',
+              'filled',
+              'tonal',
+              'outline',
+            ]) {
+              final button = find.byKey(Key(name));
+              await gesture.moveTo(tester.getCenter(button));
+              await tester.pumpAndSettle();
+              final surface = _inside(button, Material).first;
+              expect(
+                tester.getSize(button),
+                const Size.square(AppMetrics.touchTargetMin),
+                reason: name,
+              );
+              expect(
+                tester.getSize(surface),
+                const Size.square(AppMetrics.iconButtonSurface),
+                reason: name,
+              );
+              expect(
+                tester.getCenter(surface),
+                tester.getCenter(button),
+                reason: name,
+              );
+              expect(
+                tester.getSize(_inside(button, Icon)),
+                const Size.square(AppMetrics.iconMd),
+                reason: name,
+              );
+              final material = tester.widget<Material>(surface);
+              expect(material.shape, isA<CircleBorder>(), reason: name);
+              expect(
+                _inside(button, AnimatedContainer),
+                findsNothing,
+                reason: '$name 不应再叠加内嵌 AnimatedContainer 双重圆',
+              );
+              final ink = tester.widget<InkWell>(_inside(button, InkWell));
+              expect(
+                ink.overlayColor?.resolve({WidgetState.hovered})?.a,
+                closeTo(expectedHoverAlpha, 0.001),
+                reason: '$name hover alpha',
+              );
+              expect(
+                ink.overlayColor?.resolve({
+                  WidgetState.hovered,
+                  WidgetState.disabled,
+                }),
+                Colors.transparent,
+                reason: '$name disabled hover',
+              );
+              if (name != 'menu') {
+                final before = taps;
+                await tester.tapAt(
+                  tester.getCenter(button) + const Offset(22, 0),
                 );
-              },
-            ),
-          ),
-        ),
+                await tester.pumpAndSettle();
+                expect(taps, before + 1, reason: '$name 边缘命中');
+              }
+            }
+
+            for (final compact in [
+              find.byKey(const ValueKey('help-说明')),
+              find.byKey(const Key('compact-menu')),
+            ]) {
+              expect(
+                tester.getSize(compact),
+                const Size.square(AppMetrics.inlineHelpSize),
+              );
+              expect(
+                tester.getSize(_inside(compact, Material).first),
+                const Size.square(AppMetrics.inlineHelpSize),
+              );
+              expect(
+                tester.getSize(_inside(compact, Icon)),
+                const Size.square(AppMetrics.iconSm),
+              );
+              expect(_inside(compact, AnimatedContainer), findsNothing);
+            }
+            expect(tester.takeException(), isNull);
+          } finally {
+            debugDefaultTargetPlatformOverride = null;
+          }
+        },
       );
-      for (final name in ['back', 'filled', 'tonal', 'outline']) {
-        final button = find.byKey(Key(name));
-        final surface = _inside(button, Material);
-        expect(tester.getSize(button), const Size.square(48), reason: name);
-        expect(tester.getSize(surface), const Size.square(36), reason: name);
-        expect(tester.getCenter(surface), tester.getCenter(button));
-        expect(tester.getSize(_inside(button, Icon)), const Size.square(20));
-        expect(_inside(button, AnimatedContainer), findsNothing);
-        final before = taps;
-        await tester.tapAt(tester.getCenter(button) + const Offset(22, 0));
-        await tester.pumpAndSettle();
-        expect(taps, before + 1, reason: name);
-      }
-      final help = find.byKey(const ValueKey('help-说明'));
-      expect(tester.getSize(help), const Size.square(28));
-      expect(tester.getSize(_inside(help, Icon)), const Size.square(18));
-      expect(
-        tester.getSize(_inside(help, AnimatedContainer)),
-        const Size.square(28),
-      );
-      expect(tester.takeException(), isNull);
-    });
+    }
   }
 
   testWidgets('文字操作内有留白，键盘可触发，禁用后不再响应', (tester) async {

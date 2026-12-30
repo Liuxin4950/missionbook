@@ -170,7 +170,11 @@ class DriftGoalRepository implements GoalRepository {
                 if (node != null) 'nodeId': node.id,
                 'title': goal?.title ?? node?.title,
                 'description': goal?.description ?? node?.description,
-                if (goal != null) 'why': goal.why,
+                if (goal != null) ...{
+                  'why': goal.why,
+                  'desireLevel': goal.desireLevel,
+                  'status': goal.status.name,
+                },
               }),
               createdAt: DateTime.now().toUtc().millisecondsSinceEpoch,
             ),

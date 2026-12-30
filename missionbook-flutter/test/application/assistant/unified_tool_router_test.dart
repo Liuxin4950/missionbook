@@ -734,6 +734,138 @@ void main() {
     expect(childA.parentNodeId, firstNode.id);
     expect(childB.parentNodeId, childA.id);
   });
+
+  test('工具契约回归：PDF page、goal 状态与节点校验、别名、library delete 可选 name、planningGoal start', () async {
+    // 1. library(get, read) 保留 page 参数
+    final libRead = resolveToolCall('library', {
+      'method': 'get',
+      'scope': 'read',
+      'fileId': 'f1',
+      'page': 5,
+    });
+    expect(libRead.legacyName, 'readPlanningFile');
+    expect(libRead.input['page'], 5);
+
+    // 2. library(post, scope=append) 提示改用 update
+    expect(
+      () => resolveToolCall('library', {
+        'method': 'post',
+        'scope': 'append',
+        'fileId': 'f1',
+        'content': 'hi',
+      }),
+      throwsA(
+        isA<ToolRejected>().having(
+          (e) => e.message,
+          'message',
+          allOf(contains('update'), contains('append')),
+        ),
+      ),
+    );
+
+    // 3. library(delete) 不再强求 name
+    final libDelete = resolveToolCall('library', {
+      'method': 'delete',
+      'fileId': 'f1',
+    });
+    expect(libDelete.legacyName, 'deletePlanningFile');
+    expect(libDelete.input['fileId'], 'f1');
+
+    // 4. goal(update, mode=achieved) 正确映射为 manageGoal
+    final goalAchieve = resolveToolCall('goal', {
+      'method': 'update',
+      'goalId': 'g1',
+      'mode': 'achieved',
+    });
+    expect(goalAchieve.legacyName, 'manageGoal');
+    expect(goalAchieve.input['action'], 'achieved');
+
+    // 5. goal(delete, node, mode=detach) 提前明确拒绝
+    expect(
+      () => resolveToolCall('goal', {
+        'method': 'delete',
+        'scope': 'node',
+        'goalId': 'g1',
+        'nodeId': 'n1',
+        'mode': 'detach',
+      }),
+      throwsA(
+        isA<ToolRejected>().having((e) => e.message, 'message', contains('detach')),
+      ),
+    );
+
+    // 6. goal(delete) 缺少 goalId 不再泄露内部字段 action
+    expect(
+      () => resolveToolCall('goal', {'method': 'delete'}),
+      throwsA(
+        isA<ToolRejected>().having(
+          (e) => e.details['missingFields'],
+          'missingFields',
+          ['goalId'],
+        ),
+      ),
+    );
+
+    // 7. record(delete) 识别 record 别名
+    final recDelete = resolveToolCall('record', {
+      'method': 'delete',
+      'record': 'r1',
+    });
+    expect(recDelete.legacyName, 'deleteRecord');
+    expect(recDelete.input['recordId'], 'r1');
+
+    // 8. mission(post, report) 允许仅传 report="COMPLETED"
+    final report = resolveToolCall('mission', {
+      'method': 'post',
+      'scope': 'report',
+      'missionId': 'm1',
+      'occurrenceDate': '2026-12-30',
+      'basis': '我完成了',
+      'report': 'COMPLETED',
+    });
+    expect(report.legacyName, 'reportExecution');
+    expect(report.input['completed'], isTrue);
+
+    // 9. planningGoal(post, scope=start)
+    final pgStart = resolveToolCall('planningGoal', {
+      'method': 'post',
+      'scope': 'start',
+      'objective': '整理周报',
+      'steps': [
+        {'title': '收集记录', 'status': 'pending'},
+      ],
+    });
+    expect(pgStart.legacyName, 'startPlanningGoal');
+    expect(pgStart.input['objective'], '整理周报');
+
+    // 10. skill 子操作完整透传 goalId
+    final skGet = resolveToolCall('skill', {
+      'method': 'get',
+      'name': '目标解题法',
+      'goalId': 'g1',
+    });
+    expect(skGet.legacyName, 'loadSkill');
+    expect(skGet.input['goalId'], 'g1');
+
+    final skOutcome = resolveToolCall('skill', {
+      'method': 'update',
+      'scope': 'outcome',
+      'applicationId': 'a1',
+      'outcomeStatus': 'effective',
+      'goalId': 'g1',
+    });
+    expect(skOutcome.legacyName, 'evaluateSkillOutcome');
+    expect(skOutcome.input['goalId'], 'g1');
+
+    final skDelete = resolveToolCall('skill', {
+      'method': 'delete',
+      'name': '目标解题法',
+      'mode': 'disable',
+      'goalId': 'g1',
+    });
+    expect(skDelete.legacyName, 'manageSkill');
+    expect(skDelete.input['goalId'], 'g1');
+  });
 }
 
 class _FakeWebService implements WebService {

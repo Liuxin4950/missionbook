@@ -35,7 +35,7 @@
 | 文件 | 职责 |
 |---|---|
 | [sessions/agent_runtime.dart](../../../missionbook-flutter/packages/agent_core/lib/src/sessions/agent_runtime.dart) | `AgentRuntime` 管理多会话与模型注册表；`AgentSession` 持有输入、配置、压缩投影与事件流 |
-| [sessions/session_state.dart](../../../missionbook-flutter/packages/agent_core/lib/src/sessions/session_state.dart) | 从已提交日志推导会话状态；维护原始 transcript 与模型可见的压缩投影 |
+| [sessions/session_state.dart](../../../missionbook-flutter/packages/agent_core/lib/src/sessions/session_state.dart) | 从已提交日志推导会话状态；维护原始 transcript 与模型可见的压缩投影。失效规则叠加时保留已清理状态，读结果标为 `stale`，写回执标为 `write_archived` 并保留结算结果 |
 | [sessions/session_store.dart](../../../missionbook-flutter/packages/agent_core/lib/src/sessions/session_store.dart) | `SessionRecord`/`SessionHandle`/`SessionStore` 契约与 `MemorySessionStore` |
 | [sessions/session_usage.dart](../../../missionbook-flutter/packages/agent_core/lib/src/sessions/session_usage.dart) / [message_codec.dart](../../../missionbook-flutter/packages/agent_core/lib/src/sessions/message_codec.dart) / [copy_on_write.dart](../../../missionbook-flutter/packages/agent_core/lib/src/sessions/copy_on_write.dart) | 会话级用量累计、消息序列化、写时复制集合 |
 | [message.dart](../../../missionbook-flutter/packages/agent_core/lib/src/message.dart) / [content_block.dart](../../../missionbook-flutter/packages/agent_core/lib/src/content_block.dart) / [model.dart](../../../missionbook-flutter/packages/agent_core/lib/src/model.dart) | 消息与内容块模型、`ModelRequest`/`ModelResponse`/`TokenUsage` |

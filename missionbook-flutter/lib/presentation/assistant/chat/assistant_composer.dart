@@ -458,7 +458,7 @@ extension _AssistantComposer on _AssistantPageState {
     icon: const Icon(Icons.mic_none_rounded, size: AppMetrics.iconMd),
   );
 
-  Future<void> _selectReasoning(
+  Future<bool> _selectReasoning(
     AssistantController controller,
     ReasoningEffort effort,
   ) async {
@@ -467,10 +467,12 @@ extension _AssistantComposer on _AssistantPageState {
       if (mounted && controller.isRunning) {
         _showNotice('思考档位已保存，将在当前生成结束后用于下一轮');
       }
+      return true;
     } catch (error) {
       if (mounted) {
         _showNotice(userErrorMessage(error, fallback: '思考程度未保存，请重试'));
       }
+      return false;
     }
   }
 
@@ -1098,109 +1100,116 @@ extension _AssistantComposer on _AssistantPageState {
         );
       }
     }
+    final subtitleText = libraryRef == null
+        ? null
+        : [
+            planningFileKindLabel(libraryRef['kind'] as String?),
+            if (libraryRef['bytes'] is int)
+              formatPlanningBytes(libraryRef['bytes'] as int),
+            if (libraryRef['pages'] is int) '共 ${libraryRef['pages']} 页',
+          ].join(' · ');
     return showAppDialog<void>(
       context: context,
-      builder: (context) => Dialog(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 720, maxHeight: 640),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              ListTile(
-                leading: libraryRef != null
-                    ? const Icon(Icons.library_books_outlined)
-                    : null,
-                title: Text(libraryRef?['name'] as String? ?? file.name),
-                subtitle: libraryRef != null
-                    ? Text(
-                        [
-                          planningFileKindLabel(libraryRef['kind'] as String?),
-                          if (libraryRef['bytes'] is int)
-                            formatPlanningBytes(libraryRef['bytes'] as int),
-                          if (libraryRef['pages'] is int)
-                            '共 ${libraryRef['pages']} 页',
-                        ].join(' · '),
-                      )
-                    : null,
-                trailing: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (file.isImage || libraryRef != null)
-                      IconButton(
-                        tooltip: libraryRef != null ? '移除引用' : '移除图片',
-                        onPressed: widget.controller.isBusy
-                            ? null
-                            : () {
-                                widget.controller.saveAttachments(
-                                  _draftSession,
-                                  [..._attachments]..remove(file),
-                                );
-                                Navigator.pop(context);
-                              },
-                        icon: const Icon(Icons.delete_outline_rounded),
+      builder: (context) => AppDialog(
+        maxWidth: 720,
+        maxHeight: 640,
+        titleWidget: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (libraryRef != null) ...[
+              const Icon(Icons.library_books_outlined, size: AppMetrics.iconMd),
+              const SizedBox(width: AppMetrics.spaceSm),
+            ],
+            Flexible(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    libraryRef?['name'] as String? ?? file.name,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  if (subtitleText != null)
+                    Text(
+                      subtitleText,
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: context.appColors.textSecondary,
                       ),
-                    IconButton(
-                      tooltip: '关闭预览',
-                      onPressed: () => Navigator.pop(context),
-                      icon: const Icon(Icons.close_rounded),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+        headerTrailing: file.isImage || libraryRef != null
+            ? IconButton(
+                tooltip: libraryRef != null ? '移除引用' : '移除图片',
+                onPressed: widget.controller.isBusy
+                    ? null
+                    : () {
+                        widget.controller.saveAttachments(
+                          _draftSession,
+                          [..._attachments]..remove(file),
+                        );
+                        Navigator.pop(context);
+                      },
+                icon: const Icon(Icons.delete_outline_rounded),
+              )
+            : null,
+        onClose: () => Navigator.pop(context),
+        closeTooltip: '关闭预览',
+        contentPadding: const EdgeInsets.fromLTRB(
+          AppMetrics.dialogHorizontalPadding,
+          0,
+          AppMetrics.dialogHorizontalPadding,
+          AppMetrics.dialogBottomPadding,
+        ),
+        content: file.isImage
+            ? InteractiveViewer(
+                child: Image.memory(file.bytes, fit: BoxFit.contain),
+              )
+            : libraryRef != null
+            ? Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('此文件已存入个人资料库工作空间，将以稳定编号引用给规划助手。'),
+                  if (libraryRef['position'] is int) ...[
+                    const SizedBox(height: AppMetrics.spaceSm),
+                    Text(
+                      libraryRef['pages'] is int
+                          ? '当前位置：第 ${(libraryRef['position'] as int) + 1} 页'
+                          : '当前位置：第 ${(libraryRef['position'] as int) + 1} 段',
                     ),
                   ],
+                  if (widget.controller.library != null) ...[
+                    const SizedBox(height: AppMetrics.spaceLg),
+                    FilledButton.icon(
+                      onPressed: () {
+                        Navigator.pop(context);
+                        unawaited(
+                          Navigator.of(this.context).push(
+                            MaterialPageRoute<void>(
+                              builder: (_) => PlanningLibraryPage(
+                                library: widget.controller.library!,
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                      icon: const Icon(Icons.library_books_outlined),
+                      label: const Text('打开资料库'),
+                    ),
+                  ],
+                ],
+              )
+            : SingleChildScrollView(
+                child: SelectableText(
+                  AssistantAttachment.textFile(file.block)!.text,
+                  style: AppTypography.proseStyle(context),
                 ),
               ),
-              Flexible(
-                child: file.isImage
-                    ? InteractiveViewer(
-                        child: Image.memory(file.bytes, fit: BoxFit.contain),
-                      )
-                    : libraryRef != null
-                    ? Padding(
-                        padding: const EdgeInsets.all(AppMetrics.spaceXl),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Text('此文件已存入个人资料库工作空间，将以稳定编号引用给规划助手。'),
-                            if (libraryRef['position'] is int) ...[
-                              const SizedBox(height: AppMetrics.spaceSm),
-                              Text(
-                                libraryRef['pages'] is int
-                                    ? '当前位置：第 ${(libraryRef['position'] as int) + 1} 页'
-                                    : '当前位置：第 ${(libraryRef['position'] as int) + 1} 段',
-                              ),
-                            ],
-                            if (widget.controller.library != null) ...[
-                              const SizedBox(height: AppMetrics.spaceLg),
-                              FilledButton.icon(
-                                onPressed: () {
-                                  Navigator.pop(context);
-                                  unawaited(
-                                    Navigator.of(this.context).push(
-                                      MaterialPageRoute<void>(
-                                        builder: (_) => PlanningLibraryPage(
-                                          library: widget.controller.library!,
-                                        ),
-                                      ),
-                                    ),
-                                  );
-                                },
-                                icon: const Icon(Icons.library_books_outlined),
-                                label: const Text('打开资料库'),
-                              ),
-                            ],
-                          ],
-                        ),
-                      )
-                    : SingleChildScrollView(
-                        padding: const EdgeInsets.all(AppMetrics.spaceXl),
-                        child: SelectableText(
-                          AssistantAttachment.textFile(file.block)!.text,
-                          style: AppTypography.proseStyle(context),
-                        ),
-                      ),
-              ),
-            ],
-          ),
-        ),
       ),
     );
   }

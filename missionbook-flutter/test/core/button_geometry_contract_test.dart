@@ -437,19 +437,35 @@ void main() {
         final button = find.byKey(Key(key));
         await mouse.moveTo(tester.getCenter(button));
         await tester.pumpAndSettle();
+        expect(
+          tester.getSize(button),
+          const Size.square(AppMetrics.touchTargetMin),
+          reason: key,
+        );
+        final surface = find
+            .descendant(of: button, matching: find.byType(Material))
+            .first;
+        expect(
+          tester.getSize(surface),
+          const Size.square(AppMetrics.iconButtonSurface),
+          reason: key,
+        );
+        expect(
+          tester.getSize(find.descendant(of: button, matching: find.byType(Icon))),
+          const Size.square(AppMetrics.iconMd),
+          reason: key,
+        );
+        expect(
+          find.descendant(of: button, matching: find.byType(AnimatedContainer)),
+          findsNothing,
+        );
         final ink = tester.widget<InkWell>(
           find.descendant(of: button, matching: find.byType(InkWell)),
         );
-        expect(ink.overlayColor?.resolve({WidgetState.hovered})?.a ?? 0, 0);
-        final layer = find.descendant(
-          of: button,
-          matching: find.byType(AnimatedContainer),
+        expect(
+          ink.overlayColor?.resolve({WidgetState.hovered})?.a ?? 0,
+          greaterThan(0),
         );
-        expect(tester.getSize(layer), const Size.square(32));
-        final decoration =
-            tester.widget<AnimatedContainer>(layer).decoration!
-                as ShapeDecoration;
-        expect(decoration.color!.a, greaterThan(0));
       }
 
       await tester.tap(toggle);

@@ -202,6 +202,22 @@ class EvidenceCorrection {
 /// noDeadline 表示该任务没有截止时刻。任务超时失败事实仍按执行规则独立固化。
 enum EvidenceSubmissionResult { submitted, deadlineMissed, noDeadline }
 
+/// 记录转材料的提交事实，包含实际分配的材料编号。
+typedef RecordEvidenceReceipt = ({
+  String evidenceId,
+  EvidenceSubmissionResult deadline,
+});
+
+extension RecordEvidenceReceiptJson on RecordEvidenceReceipt {
+  Map<String, Object?> toReceiptJson(String recordId, String missionId) => {
+    'saved': true,
+    'recordId': recordId,
+    'missionId': missionId,
+    'evidenceId': evidenceId,
+    'deadlineStatus': evidenceDeadlineStatus(deadline),
+  };
+}
+
 /// 工具回执对外使用的明确截止状态；无截止日期时不伪称“按时”。
 String evidenceDeadlineStatus(EvidenceSubmissionResult result) =>
     switch (result) {

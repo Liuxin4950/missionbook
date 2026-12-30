@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import '../../../application/missions/mission_service.dart';
 import '../../../domain/entities/mission_entities.dart';
 import '../../../core/theme/colors.dart';
-import '../../widgets/app_common_widgets.dart';
 import '../../widgets/app_inputs.dart';
 import '../../widgets/app_sheets.dart';
 import '../../../core/theme/app_tokens.dart';
@@ -80,70 +79,70 @@ class _MissionOwnershipFieldState extends State<MissionOwnershipField> {
             (snapshot.hasError ? '归属读取失败，点击重新选择' : '正在读取原归属…');
       }
       final info = snapshot.data;
+      final colors = context.appColors;
+      final text = Theme.of(context).textTheme;
       final names = info == null
           ? [label]
           : [info.goal.title, ...info.path.map((node) => node.title)];
+      final statusColor = !widget.enabled
+          ? colors.onDisabled
+          : snapshot.hasError
+          ? colors.error
+          : widget.value.goalId != null
+          ? colors.textSecondary
+          : colors.textPrimary;
       return Padding(
         padding: const EdgeInsets.only(bottom: AppMetrics.sectionGap),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text('任务归属（可选）', style: Theme.of(context).textTheme.titleSmall),
-            const SizedBox(height: AppMetrics.spaceSm),
-            AppInteractiveSurface(
-              key: const Key('mission-ownership'),
+            AppSelectorField(
+              label: '任务归属（可选）',
+              fieldKey: const Key('mission-ownership'),
+              value: label,
               enabled: widget.enabled && !_opening,
               onTap: _choose,
-              child: Row(
+              content: Wrap(
+                spacing: AppMetrics.spaceSm,
+                runSpacing: AppMetrics.spaceSm,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  Expanded(
-                    child: Wrap(
-                      spacing: AppMetrics.spaceSm,
-                      runSpacing: AppMetrics.spaceSm,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        for (var i = 0; i < names.length; i++) ...[
-                          if (i > 0)
-                            Icon(
-                              Icons.chevron_right_rounded,
-                              size: AppMetrics.iconSm,
-                              color: context.appColors.textSecondary,
-                            ),
-                          if (info != null && i == names.length - 1)
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: AppMetrics.spaceMd,
-                                vertical: 5,
-                              ),
-                              decoration: BoxDecoration(
-                                color: context.appColors.accent,
-                                borderRadius: BorderRadius.circular(
-                                  AppMetrics.radiusXl,
-                                ),
-                              ),
-                              child: Text(
-                                names[i],
-                                style: Theme.of(context).textTheme.titleSmall
-                                    ?.copyWith(
-                                      color: context.appColors.onAccent,
-                                    ),
-                              ),
-                            )
-                          else
-                            Text(
-                              names[i],
-                              style: Theme.of(context).textTheme.bodyMedium,
-                            ),
-                        ],
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: AppMetrics.spaceSm),
-                  Icon(
-                    Icons.expand_more_rounded,
-                    size: AppMetrics.iconMd,
-                    color: context.appColors.primary,
-                  ),
+                  for (var i = 0; i < names.length; i++) ...[
+                    if (i > 0)
+                      Icon(
+                        Icons.chevron_right_rounded,
+                        size: AppMetrics.iconSm,
+                        color: colors.textSecondary,
+                      ),
+                    if (info != null && i == names.length - 1)
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: AppMetrics.spaceMd,
+                          vertical: AppMetrics.spaceXs,
+                        ),
+                        decoration: BoxDecoration(
+                          color: colors.accent,
+                          borderRadius: BorderRadius.circular(
+                            AppMetrics.radiusXl,
+                          ),
+                        ),
+                        child: Text(
+                          names[i],
+                          style: text.titleSmall?.copyWith(
+                            color: colors.onAccent,
+                          ),
+                        ),
+                      )
+                    else
+                      Text(
+                        names[i],
+                        style: text.bodyLarge?.copyWith(
+                          color: info == null
+                              ? statusColor
+                              : colors.textSecondary,
+                        ),
+                      ),
+                  ],
                 ],
               ),
             ),
@@ -152,9 +151,7 @@ class _MissionOwnershipFieldState extends State<MissionOwnershipField> {
                 padding: const EdgeInsets.only(top: AppMetrics.spaceSm),
                 child: Text(
                   '原归属目前不可用于新任务，请选择其他归属或独立任务',
-                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                    color: context.appColors.error,
-                  ),
+                  style: text.bodyMedium?.copyWith(color: colors.error),
                 ),
               ),
           ],
@@ -207,34 +204,16 @@ class _OwnershipPickerState extends State<_OwnershipPicker> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(
-                    AppMetrics.spaceXl,
-                    AppMetrics.spaceMd,
-                    AppMetrics.spaceSm,
-                    0,
-                  ),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          '任务归属',
-                          style: Theme.of(context).textTheme.titleLarge,
-                        ),
-                      ),
-                      IconButton(
-                        onPressed: () => Navigator.pop(context),
-                        tooltip: '关闭归属选择',
-                        icon: const Icon(Icons.close_rounded),
-                      ),
-                    ],
-                  ),
+                AppDialogHeader(
+                  title: const Text('任务归属'),
+                  onClose: () => Navigator.pop(context),
+                  closeTooltip: '关闭归属选择',
                 ),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(
-                    AppMetrics.spaceXl,
-                    AppMetrics.spaceSm,
-                    AppMetrics.spaceXl,
+                    AppMetrics.dialogHorizontalPadding,
+                    0,
+                    AppMetrics.dialogHorizontalPadding,
                     AppMetrics.spaceMd,
                   ),
                   child: AppSearchField(

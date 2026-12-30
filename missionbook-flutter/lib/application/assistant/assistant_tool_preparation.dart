@@ -39,7 +39,7 @@ extension _AssistantToolPreparation on AssistantTools {
           entry.key == 'mode') {
         continue;
       }
-      if (entry.value != null) {
+      if (entry.value != null || entry.key == 'desireLevel') {
         merged[entry.key] = entry.value;
       } else {
         merged.remove(entry.key);
@@ -140,7 +140,16 @@ extension _AssistantToolPreparation on AssistantTools {
       } on FormatException catch (error) {
         throw ToolRejected('invalid_file', error.message);
       }
-      final name = file['name'];
+      final name = file['name'] as String;
+      var nextInput = input;
+      if (toolName == 'deletePlanningFile') {
+        final providedName = (input['name'] as String?)?.trim();
+        if (providedName == null || providedName.isEmpty) {
+          nextInput = {...input, 'name': name};
+        } else if (providedName != name) {
+          throw ToolRejected('invalid_file', '资料名称不符，请先核对文件（当前名称：$name）');
+        }
+      }
       final title = switch (toolName) {
         'inspectPlanningPage' =>
           '将「$name」第 ${input['page']} 页及本地文字发送给视觉模型，可能产生调用费用',
@@ -148,7 +157,7 @@ extension _AssistantToolPreparation on AssistantTools {
           '将「$name」位置 ${input['offset']} 的一段正文发送至当前连接的开发环境',
         _ => '删除「$name」的资料库副本和处理结果',
       };
-      return PreparedToolCall(input, snapshot: {'targetTitle': title});
+      return PreparedToolCall(nextInput, snapshot: {'targetTitle': title});
     }
     if (toolName == 'manageMissions') {
       if (input['missionIds'] == null &&
@@ -220,30 +229,32 @@ extension _AssistantToolPreparation on AssistantTools {
       return PreparedToolCall(input, snapshot: {'targetTitle': '写入笔记「$title」'});
     }
     if (toolName == 'forgetNote' && _knowledge != null) {
-      final currentGoal = defaultGoalId?.call();
-      final goal =
-          input['goalId'] as String? ??
-          (input['scope'] == 'goal' ? currentGoal : null);
-      if ((input['scope'] == 'goal' && currentGoal == null) ||
-          (goal != null && goal != currentGoal)) {
-        throw const ToolRejected('goal_required', '请先打开对应目标再忘记该笔记');
-      }
-      final scope = input['scope'] == 'goal' || goal != null
+      final targetGoal = await resolveKnowledgeGoal(
+        input,
+        defaultGoalId?.call(),
+        _goals.reader,
+      );
+      final scope = input['scope'] == 'goal' || input['goalId'] != null
           ? KnowledgeScopeKind.goal
           : KnowledgeScopeKind.personal;
       final note = input['id'] is String
           ? await _knowledge.findNoteById(input['id'] as String)
           : await _knowledge.findNote(
               scopeKind: scope,
-              goalId: goal,
+              goalId: scope == KnowledgeScopeKind.goal ? targetGoal : null,
               title: input['title'] as String,
             );
       if (note == null ||
           note.forgotten ||
-          (note.goalId != null && note.goalId != currentGoal)) {
+          (note.goalId != null && note.goalId != targetGoal) ||
+          ((input['scope'] != null || input['goalId'] != null) &&
+              note.scopeKind != scope) ||
+          (input['title'] != null &&
+              normalizeNoteTitle(input['title'] as String) !=
+                  normalizeNoteTitle(note.title))) {
         throw const ToolRejected('not_found', '当前范围内没有该笔记');
       }
-      final label = note.goalId == null ? '个人笔记' : '当前目标笔记';
+      final label = note.goalId == null ? '个人笔记' : '目标笔记';
       return PreparedToolCall(
         {...input, 'title': note.title},
         snapshot: {
@@ -253,16 +264,23 @@ extension _AssistantToolPreparation on AssistantTools {
         },
       );
     }
-    if (toolName == 'saveSkill' && _knowledge != null) {
-      final name = input['name'] as String? ?? input['id'] as String? ?? '';
-      return PreparedToolCall(input, snapshot: {'targetTitle': '保存技能「$name」'});
-    }
-    if (toolName == 'manageSkill' && _knowledge != null) {
-      final name = input['name'] as String? ?? input['id'] as String? ?? '';
-      final verb = input['mode'] == 'delete' ? '删除' : '停用';
+    if ((toolName == 'saveSkill' || toolName == 'manageSkill') &&
+        _knowledge != null) {
+      final rawName = (input['name'] as String?)?.trim();
+      final rawId = (input['id'] as String?)?.trim();
+      final displayName = rawName != null && rawName.isNotEmpty
+          ? rawName
+          : (rawId != null && rawId.isNotEmpty
+                ? ((await _knowledge.findSkillById(rawId))?.name ?? rawId)
+                : '');
+      final verb = toolName == 'saveSkill'
+          ? '保存'
+          : input['mode'] == 'delete'
+          ? '删除'
+          : '停用';
       return PreparedToolCall(
         input,
-        snapshot: {'targetTitle': '$verb技能「$name」'},
+        snapshot: {'targetTitle': '$verb技能「$displayName」'},
       );
     }
     if (toolName == 'evaluateSkillOutcome' && _knowledge != null) {
@@ -573,7 +591,7 @@ extension _AssistantToolPreparation on AssistantTools {
   }
 
   /// 仅当本次计划明确声明了本会话已实际读取且未改动的技能版本时，才绑定采纳元数据；
-  /// 无法确认时不记录，避免污染学习结果。
+  /// 在保存计划前核实技能版本及条目，让模型有机会纠正。
   Future<Map<String, Object?>?> _resolvePlanAppliedSkill(
     Object? raw, {
     required List<Map<String, Object?>> items,
@@ -581,7 +599,13 @@ extension _AssistantToolPreparation on AssistantTools {
     required String? sessionId,
   }) async {
     final knowledge = _knowledge;
-    if (knowledge == null || raw is! Map) return null;
+    if (raw is! Map) return null;
+    if (knowledge == null) {
+      throw const ToolRejected(
+        'skill_unavailable',
+        '未保存计划，当前无法登记技能，请移除 appliedSkill。',
+      );
+    }
     final name = raw['name'];
     final rawItemIds = raw['itemIds'];
     if (name is! String ||
@@ -591,9 +615,17 @@ extension _AssistantToolPreparation on AssistantTools {
       return null;
     }
     final skill = await knowledge.findSkillByName(name.trim());
-    if (skill == null || !skill.status.isSelectable) return null;
+    if (skill == null || !skill.status.isSelectable) {
+      throw const ToolRejected(
+        'skill_unavailable',
+        '未保存计划，请核对独立技能名称与状态，或移除 appliedSkill。',
+      );
+    }
     if (_loadedSkillRevision?.call(sessionId, skill.id) != skill.revision) {
-      return null;
+      throw const ToolRejected(
+        'skill_read_required',
+        '未保存计划。请先用 skill(method="get", name=...) 读取该技能最新正文，核对后再排期，或移除 appliedSkill。',
+      );
     }
     final requested = {
       for (final id in rawItemIds.whereType<String>())
@@ -610,8 +642,14 @@ extension _AssistantToolPreparation on AssistantTools {
       if (!skill.isAvailableFor(itemGoalId)) continue;
       validItemIds.add(itemId);
     }
-    if (validItemIds.isEmpty) return null;
-    final expectedOutcome = raw['expectedOutcome'] is String &&
+    if (validItemIds.length != requested.length) {
+      throw const ToolRejected(
+        'invalid_skill_items',
+        '未保存计划。appliedSkill.itemIds 只能引用技能适用范围内且未跳过的条目。',
+      );
+    }
+    final expectedOutcome =
+        raw['expectedOutcome'] is String &&
             (raw['expectedOutcome'] as String).trim().isNotEmpty
         ? (raw['expectedOutcome'] as String).trim()
         : skill.expectedOutcome;

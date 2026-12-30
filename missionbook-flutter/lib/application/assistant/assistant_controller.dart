@@ -32,6 +32,8 @@ export 'planning_schedule.dart';
 import 'assistant_schedule.dart';
 import 'assistant_planning_scope.dart';
 import '../../domain/entities/execution_entities.dart';
+import '../../domain/repositories/assistant_knowledge_repository.dart'
+    show KnowledgeFingerprint;
 import '../../domain/entities/interaction_entities.dart';
 import '../../domain/entities/pending_request.dart';
 import '../../domain/entities/mission_entities.dart';
@@ -531,8 +533,7 @@ class AssistantController extends ChangeNotifier {
         targetSession == 'default' ||
         currentSessionId == targetSession;
     if (!isCurrentTarget || isBusy || needsOutcomeResolution) {
-      final queueKey =
-          (targetSession.isNotEmpty && targetSession != 'default')
+      final queueKey = (targetSession.isNotEmpty && targetSession != 'default')
           ? targetSession
           : _queueSessionKey;
       _messageQueue.enqueue(
@@ -586,7 +587,13 @@ class AssistantController extends ChangeNotifier {
       },
     ),
     readOnlyWhen: (input) => input['method'] == 'get',
-    preservedOutputKeys: const ['task', 'tasks', 'taskId', 'enabled', 'deleted'],
+    preservedOutputKeys: const [
+      'task',
+      'tasks',
+      'taskId',
+      'enabled',
+      'deleted',
+    ],
     execute: (rawInput, context) async {
       final service = _planningSchedules;
       if (service == null) {
@@ -736,10 +743,11 @@ class AssistantController extends ChangeNotifier {
           cancellation: context.cancellation,
           expectedDeliverables: expected,
           timeoutMinutes: timeoutMinutes,
-          isExternalProjectAuthorized: (path) => isAuthorizedExternalProjectPath(
-            path,
-            _authorizedProjectDirsForSession(sessionId),
-          ),
+          isExternalProjectAuthorized: (path) =>
+              isAuthorizedExternalProjectPath(
+                path,
+                _authorizedProjectDirsForSession(sessionId),
+              ),
         );
         return ToolOutput.success(jsonEncode(result));
       }
@@ -781,8 +789,13 @@ class AssistantController extends ChangeNotifier {
   bool get activePlanningGoalArmed {
     final sessionId = currentSessionId;
     if (sessionId == null) return false;
+    return _isRunningGoal(sessionId);
+  }
+
+  bool _isRunningGoal(String sessionId) {
     final goal = _planningGoals[sessionId];
     return goal != null &&
+        goal.autoContinue &&
         goal.phase == PlanningGoalPhase.active &&
         _armedGoalSessions.contains(sessionId);
   }
@@ -814,7 +827,9 @@ class AssistantController extends ChangeNotifier {
     _armedGoalSessions.remove(sessionId);
     if (!pauseIfActive) return;
     final goal = _planningGoals[sessionId];
-    if (goal != null && goal.phase == PlanningGoalPhase.active) {
+    if (goal != null &&
+        goal.autoContinue &&
+        goal.phase == PlanningGoalPhase.active) {
       final paused = goal.copyWith(
         revision: goal.revision + 1,
         phase: PlanningGoalPhase.paused,
@@ -853,13 +868,17 @@ class AssistantController extends ChangeNotifier {
             revision: current.revision + 1,
             objective: trimmed,
             phase: PlanningGoalPhase.active,
+            autoContinue: true,
             roundsStarted:
-                current.phase == PlanningGoalPhase.complete ||
+                !current.autoContinue ||
+                    current.phase == PlanningGoalPhase.complete ||
                     current.roundsStarted >= current.maxGoalRounds
                 ? 1
                 : null,
             clearBlockedReason: true,
-            clearLastVerification: current.phase == PlanningGoalPhase.complete,
+            clearLastVerification:
+                !current.autoContinue ||
+                current.phase == PlanningGoalPhase.complete,
             updatedAt: now,
           );
     await _planningGoalStore.save(next);
@@ -1011,10 +1030,11 @@ class AssistantController extends ChangeNotifier {
     definition: ToolDefinition(
       name: 'planningGoal',
       description:
-          '管理当前规划对话的持续目标（与个人日程目标独立）：'
-          'method="get" 查看目标、步骤与验收标准；'
-          'method="update" 同步步骤清单状态（steps）；'
-          'method="post", scope="verify" 提交真实文件与核对证据进行硬性验收（不达标将返回缺口要求返工）；'
+          '管理当前规划对话的执行计划与持续目标（与个人日程目标独立）：'
+          'method="get" 查看计划/目标、步骤与验收标准；'
+          'method="post", scope="start" 主动为复杂多步任务建立本会话执行计划（objective + 可选 steps/criteria，不会触发自动续轮烧额度）；'
+          'method="update" 同步步骤清单状态（steps；若尚无计划则自动建立轻量计划）；'
+          'method="post", scope="verify" 提交真实文件与核对证据进行验收（不达标将返回缺口要求返工）；'
           'method="post", scope="block" 在确需用户决策或外部授权时标记受阻。',
       inputSchema: const {
         'type': 'object',
@@ -1022,16 +1042,21 @@ class AssistantController extends ChangeNotifier {
           'method': {
             'type': 'string',
             'enum': ['get', 'update', 'post'],
-            'description': '必填：get 查询目标与步骤；update 同步完整步骤清单；post 提交验收或标记受阻',
+            'description': '必填：get 查询；update 同步完整步骤清单；post 建立计划/提交验收/标记受阻',
           },
           'scope': {
             'type': 'string',
-            'enum': ['verify', 'block'],
-            'description': 'method="post" 时的动作：verify 提交验收证据；block 标记受阻',
+            'enum': ['start', 'verify', 'block'],
+            'description':
+                'method="post" 时的动作：start 建立本会话执行计划；verify 提交验收证据；block 标记受阻',
+          },
+          'objective': {
+            'type': 'string',
+            'description': '计划目标说明（scope="start" 时必填；无计划时配合 update 可选）',
           },
           'steps': {
             'type': 'array',
-            'description': 'method="update" 时提交的完整步骤清单（未传的旧步骤会被替换）',
+            'description': '完整步骤清单（update 会替换未传的旧步骤；start 时可选）',
             'items': {
               'type': 'object',
               'properties': {
@@ -1045,6 +1070,13 @@ class AssistantController extends ChangeNotifier {
                 'note': {'type': 'string', 'description': '可选进度备注'},
               },
               'required': ['title', 'status'],
+            },
+          },
+          'criteria': {
+            'type': 'array',
+            'description': '可选验收条件清单（字符串描述或结构化验收对象）',
+            'items': {
+              'type': ['string', 'object'],
             },
           },
           'evidenceSummary': {'type': 'string'},
@@ -1061,6 +1093,8 @@ class AssistantController extends ChangeNotifier {
     ),
     readOnlyWhen: (input) => input['method'] == 'get',
     preservedOutputKeys: const [
+      'started',
+      'autoContinue',
       'verified',
       'phase',
       'revision',
@@ -1075,9 +1109,67 @@ class AssistantController extends ChangeNotifier {
       }
       final resolved = resolveToolCall('planningGoal', rawInput);
       final input = resolved.input;
-      var goal =
+      final goal =
           _planningGoals[sessionId] ?? await _planningGoalStore.load(sessionId);
       if (goal != null) _planningGoals[sessionId] = goal;
+
+      List<PlanningGoalStep> parseSteps(Object? raw) {
+        if (raw is! List) return const [];
+        return [for (final item in raw) ?PlanningGoalStep.fromJson(item)];
+      }
+
+      List<PlanningGoalCriterion> parseCriteria(Object? raw) {
+        if (raw is! List) return const [];
+        final out = <PlanningGoalCriterion>[];
+        for (final item in raw) {
+          if (item is String && item.trim().isNotEmpty) {
+            out.add(
+              PlanningGoalCriterion(
+                id: 'c-${out.length + 1}',
+                description: item.trim(),
+              ),
+            );
+          } else {
+            final parsed = PlanningGoalCriterion.fromJson(item);
+            if (parsed != null) out.add(parsed);
+          }
+        }
+        return out;
+      }
+
+      Future<PlanningGoalSnapshot> createPlan(
+        String objective,
+        List<PlanningGoalStep> steps, {
+        List<PlanningGoalCriterion> criteria = const [],
+      }) async {
+        final now = _clock();
+        final created = PlanningGoalSnapshot(
+          sessionId: sessionId,
+          objective: objective,
+          phase: PlanningGoalPhase.active,
+          autoContinue: false,
+          steps: steps,
+          criteria: criteria,
+          createdAt: now,
+          updatedAt: now,
+        );
+        await _planningGoalStore.save(created);
+        _planningGoals[sessionId] = created;
+        _armedGoalSessions.remove(sessionId);
+        _notifyListeners();
+        return created;
+      }
+
+      if (goal != null &&
+          goal.autoContinue &&
+          !_isRunningGoal(sessionId) &&
+          const {
+            'updatePlanningGoal',
+            'blockPlanningGoal',
+            'verifyPlanningGoal',
+          }.contains(resolved.legacyName)) {
+        return ToolOutput.failure('goal_inactive', '持续目标未在执行中，请由用户恢复后再修改或验收');
+      }
 
       switch (resolved.legacyName) {
         case 'getPlanningGoal':
@@ -1087,21 +1179,77 @@ class AssistantController extends ChangeNotifier {
               'armed': _armedGoalSessions.contains(sessionId),
             }),
           );
-        case 'updatePlanningGoal':
-          if (goal == null) {
-            return ToolOutput.failure('no_goal', '当前会话未开启持续目标');
+        case 'startPlanningGoal':
+          final objective = (input['objective'] as String?)?.trim() ?? '';
+          if (objective.isEmpty) {
+            throw const ToolRejected('invalid_input', 'objective 不能为空');
           }
+          if (goal != null &&
+              goal.autoContinue &&
+              goal.phase != PlanningGoalPhase.complete) {
+            // 暂停、受阻和重新打开的持续目标仍归用户所有。
+            return ToolOutput.success(
+              jsonEncode({
+                'started': false,
+                'alreadyActive': goal.phase == PlanningGoalPhase.active,
+                'armed': _armedGoalSessions.contains(sessionId),
+                'autoContinue': true,
+                'goal': goal.toJson(),
+                'message': '已保留用户持续目标、步骤和验收标准。仅在持续目标运行时可用 update 同步进度。',
+              }),
+            );
+          }
+          final created = await createPlan(
+            objective,
+            parseSteps(input['steps']),
+            criteria: parseCriteria(input['criteria']),
+          );
+          return ToolOutput.success(
+            jsonEncode({
+              'started': true,
+              'autoContinue': false,
+              'revision': created.revision,
+              'phase': created.phase.name,
+              'totalSteps': created.steps.length,
+            }),
+          );
+        case 'updatePlanningGoal':
           final rawSteps = input['steps'];
           if (rawSteps is! List) {
             throw const ToolRejected('invalid_input', 'steps 必须是步骤数组');
           }
-          final parsedSteps = <PlanningGoalStep>[];
-          for (var i = 0; i < rawSteps.length; i++) {
-            final step = PlanningGoalStep.fromJson(rawSteps[i]);
-            if (step != null) parsedSteps.add(step);
+          final parsedSteps = parseSteps(rawSteps);
+          if (goal == null) {
+            if (parsedSteps.isEmpty) {
+              return ToolOutput.failure(
+                'no_goal',
+                '请提供至少一个步骤，或先调用 planningGoal(method="post", scope="start", objective=...) 建立计划',
+              );
+            }
+            final rawObjective = (input['objective'] as String?)?.trim();
+            final created = await createPlan(
+              rawObjective != null && rawObjective.isNotEmpty
+                  ? rawObjective
+                  : parsedSteps.first.title,
+              parsedSteps,
+            );
+            return ToolOutput.success(
+              jsonEncode({
+                'updated': true,
+                'autoCreated': true,
+                'autoContinue': false,
+                'revision': created.revision,
+                'completedSteps': created.completedStepCount,
+                'totalSteps': created.steps.length,
+              }),
+            );
           }
+          final resumeActive =
+              !goal.autoContinue && goal.phase == PlanningGoalPhase.blocked;
           final updated = goal.copyWith(
             revision: goal.revision + 1,
+            phase: resumeActive ? PlanningGoalPhase.active : goal.phase,
+            clearBlockedReason: resumeActive,
             steps: parsedSteps,
             updatedAt: _clock(),
           );
@@ -1118,7 +1266,10 @@ class AssistantController extends ChangeNotifier {
           );
         case 'verifyPlanningGoal':
           if (goal == null) {
-            return ToolOutput.failure('no_goal', '当前会话未开启持续目标');
+            return ToolOutput.failure(
+              'no_goal',
+              '当前会话尚未建立执行计划；复杂任务可先调用 planningGoal(method="post", scope="start", objective=...) 建立计划',
+            );
           }
           final evidenceSummary = input['evidenceSummary'] as String? ?? '';
           final rawIds = input['deliverableFileIds'];
@@ -1135,6 +1286,9 @@ class AssistantController extends ChangeNotifier {
             library: library,
             now: _clock(),
           );
+          if (!identical(_planningGoals[sessionId], goal)) {
+            return ToolOutput.failure('goal_changed', '验收期间目标已变化，请重新核对');
+          }
           final next = goal.copyWith(
             revision: goal.revision + 1,
             phase: report.passed
@@ -1162,7 +1316,10 @@ class AssistantController extends ChangeNotifier {
           );
         case 'blockPlanningGoal':
           if (goal == null) {
-            return ToolOutput.failure('no_goal', '当前会话未开启持续目标');
+            return ToolOutput.failure(
+              'no_goal',
+              '当前会话尚未建立执行计划；复杂任务可先调用 planningGoal(method="post", scope="start", objective=...) 建立计划',
+            );
           }
           final code = (input['code'] as String?)?.trim().isNotEmpty == true
               ? (input['code']! as String).trim()
@@ -1215,9 +1372,7 @@ class AssistantController extends ChangeNotifier {
       return;
     }
     final goal = _planningGoals[sessionId];
-    if (goal == null ||
-        goal.phase != PlanningGoalPhase.active ||
-        !_armedGoalSessions.contains(sessionId)) {
+    if (goal == null || !_isRunningGoal(sessionId)) {
       return;
     }
     if (goal.roundsStarted >= goal.maxGoalRounds) {
@@ -1372,7 +1527,11 @@ class AssistantController extends ChangeNotifier {
     _drafts.remove(key);
     _notifyDraftChanged();
     try {
-      await enqueueMessage(text, attachments: draft.attachments, timing: timing);
+      await enqueueMessage(
+        text,
+        attachments: draft.attachments,
+        timing: timing,
+      );
     } catch (_) {
       if (!wasRunning && !_closed) _restoreDraft(key, draft);
       rethrow;
@@ -1808,9 +1967,7 @@ class AssistantController extends ChangeNotifier {
     }
     final messages = foldHistoricalContextForRequest(
       rawMessages.take(completeLength).toList(),
-      {
-        for (final tool in _effectiveRuntimeTools) tool.definition.name: tool,
-      },
+      {for (final tool in _effectiveRuntimeTools) tool.definition.name: tool},
       pruneToolResultChars: _configuration.context.pruneToolResultChars,
     );
     var pendingEstimate = 0.0;
@@ -1834,9 +1991,7 @@ class AssistantController extends ChangeNotifier {
         ModelRequest(
           systemPrompt: prompt,
           messages: messages,
-          tools: [
-            for (final tool in _effectiveRuntimeTools) tool.definition,
-          ],
+          tools: [for (final tool in _effectiveRuntimeTools) tool.definition],
           maxOutputTokens: session?.outputTokens ?? profile.maxOutputTokens,
         ),
       );
@@ -2196,8 +2351,7 @@ class AssistantController extends ChangeNotifier {
     }
   }
 
-  static const _proactiveStaleMessage =
-      '相关任务材料或目标已更新，原建议已失效，请按最新事实重新规划';
+  static const _proactiveStaleMessage = '相关任务材料或目标已更新，原建议已失效，请按最新事实重新规划';
 
   Future<bool> _ensureProactiveContextCurrent(ProactiveInboxItem item) async {
     final store = _proactiveInboxStore;
@@ -2929,7 +3083,8 @@ class AssistantController extends ChangeNotifier {
     }
     final targetMissionId = item.missionId?.trim() ?? '';
     if (targetMissionId.isNotEmpty && !missionIds.contains(targetMissionId)) {
-      final isFollowUp = item.dedupeKey.contains('followup') ||
+      final isFollowUp =
+          item.dedupeKey.contains('followup') ||
           item.dedupeKey.contains('overdue');
       if (isFollowUp) {
         return '草案没有重新安排触发任务';

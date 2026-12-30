@@ -274,6 +274,45 @@ void main() {
     expect(adapter.acted, contains(PendingRequestAction.reject));
   });
 
+  testWidgets('最后一项处理完成后关闭待处理中心，标题与列表只留一份间距', (tester) async {
+    final adapter = _FakeAdapter([_operationRequest()]);
+    final service = PendingRequestService()..attach(adapter);
+    await service.refresh();
+    addTearDown(service.dispose);
+    await tester.pumpWidget(
+      _host(
+        Builder(
+          builder: (context) => TextButton(
+            onPressed: () => showDialog<void>(
+              context: context,
+              builder: (_) => Dialog(
+                child: PendingRequestSheet(
+                  service: service,
+                  onOpen: (_) {},
+                  onAct: (_, _) async {
+                    adapter.requests.clear();
+                    await service.refresh();
+                  },
+                ),
+              ),
+            ),
+            child: const Text('查看'),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('查看'));
+    await tester.pumpAndSettle();
+    final title = tester.getRect(find.text('待处理中心'));
+    final card = tester.getRect(find.byType(PendingRequestActionCard));
+    expect(card.left, title.left);
+    expect(card.top - title.bottom, AppMetrics.dialogTitleGap);
+    await tester.tap(find.text('批准'));
+    await tester.pumpAndSettle();
+    expect(find.byType(Dialog), findsNothing);
+    expect(find.text('查看'), findsOneWidget);
+  });
+
   testWidgets('空服务时各组件保持静默', (tester) async {
     final service = PendingRequestService();
     addTearDown(service.dispose);

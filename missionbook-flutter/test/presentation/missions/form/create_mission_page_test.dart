@@ -8,10 +8,13 @@ import 'dart:ui' show SemanticsAction;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/core/theme/app_theme.dart';
+import 'package:mission_book/core/theme/app_tokens.dart';
 import 'package:mission_book/application/missions/mission_service.dart';
 import 'package:mission_book/domain/repositories/repositories.dart';
 import 'package:mission_book/presentation/missions/form/mission_form_page.dart';
+import 'package:mission_book/presentation/widgets/app_common_widgets.dart';
 import 'package:mission_book/presentation/widgets/app_date_picker.dart';
+import 'package:mission_book/presentation/widgets/app_inputs.dart';
 
 // UTC 仍是 12 月 31 日，上海已跨年；默认日期测试不依赖运行当天。
 DateTime _formClock() => DateTime.utc(2031, 12, 31, 16, 5);
@@ -266,7 +269,7 @@ void main() {
     expect(repository.schedule!.scheduledDate, '2026-10-24');
     expect(
       tester
-          .widget<TextButton>(find.byKey(const ValueKey(TimePolicy.fixed)))
+          .widget<AppPillButton>(find.byKey(const ValueKey(TimePolicy.fixed)))
           .onPressed,
       isNull,
     );
@@ -574,5 +577,84 @@ void main() {
     expect(choice.height, greaterThanOrEqualTo(48));
     expect(find.text('分钟'), findsOneWidget);
     expect(find.text('所属节点'), findsNothing);
+  });
+
+  testWidgets('新建任务宽屏表单统一必填标识、52dp控件高度、详细方案齐边与时间分段', (tester) async {
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light,
+        home: MissionFormPage(
+          missionService: MissionService(PendingRepository()),
+          initialScheduledDate: '2026-10-24',
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // 必填字段带星号，选填字段不带星号。
+    for (final requiredLabel in ['任务名称 *', '计划日期 *', '计划时长 *']) {
+      expect(find.text(requiredLabel), findsOneWidget);
+    }
+    for (final optionalLabel in ['任务归属（可选）', '地点（选填）', '材料说明（选填）']) {
+      expect(find.text(optionalLabel), findsOneWidget);
+      expect(find.text('$optionalLabel *'), findsNothing);
+    }
+
+    // 所有单行输入框与选择器保持统一 52dp 高度。
+    for (final key in [
+      const Key('mission-ownership'),
+      const ValueKey('mission-title'),
+      const Key('mission-location'),
+      const ValueKey('mission-date'),
+      const ValueKey('mission-duration'),
+    ]) {
+      expect(
+        tester.getRect(find.byKey(key)).height,
+        closeTo(AppMetrics.actionMinHeight, 1),
+        reason: '$key 应与其他单行输入/选择器等高',
+      );
+    }
+
+    // 时间安排统一使用胶囊分段控件。
+    final timeControl = tester.widget<AppSegmentedControl<TimePolicy>>(
+      find.byType(AppSegmentedControl<TimePolicy>),
+    );
+    expect(timeControl.pill, isTrue);
+
+    // 展开详细方案后核对其头部与上下输入框左右齐边、与分隔线留有间距、且全部选填字段无星号。
+    final toggleFinder = find.byKey(const Key('mission-plan-toggle'));
+    final headerSurface = find.descendant(
+      of: toggleFinder,
+      matching: find.byType(AppInteractiveSurface),
+    );
+    final headerRect = tester.getRect(headerSurface);
+    final criteriaRect = tester.getRect(
+      find.byKey(const ValueKey('mission-evidence-criteria')),
+    );
+    expect(headerRect.left, closeTo(criteriaRect.left, 0.5));
+    expect(headerRect.right, closeTo(criteriaRect.right, 0.5));
+    final dividerBottom = tester
+        .getRect(find.byType(Divider).last)
+        .bottom;
+    expect(
+      headerRect.top - dividerBottom,
+      greaterThanOrEqualTo(AppMetrics.sectionGap - 0.5),
+    );
+
+    await tester.tap(headerSurface);
+    await tester.pumpAndSettle();
+    for (final optionalPlanLabel in ['具体目标', '执行步骤', '方案备注', '任务说明', '为什么做']) {
+      expect(find.text(optionalPlanLabel), findsOneWidget);
+      expect(find.text('$optionalPlanLabel *'), findsNothing);
+    }
+    final objectiveRect = tester.getRect(
+      find.byKey(const Key('mission-objective')),
+    );
+    expect(headerRect.left, closeTo(objectiveRect.left, 0.5));
+    expect(headerRect.right, closeTo(objectiveRect.right, 0.5));
   });
 }
