@@ -82,9 +82,9 @@ flutter:
     - assets/skills/memory/
     - assets/skills/tasks/
     - assets/skills/planning/
+    - assets/skills/planning-schedule/
     - assets/skills/workspace/
-    - assets/branding/mission_book_logo_v4.png
-    - assets/branding/shuqi-avatar.png
+    - assets/branding/
     - assets/illustrations/journey-garden-v2.png
     - assets/illustrations/goal-waymarker.png
     - assets/illustrations/goal-flag.png

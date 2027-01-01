@@ -8,7 +8,8 @@ import 'package:mission_book/application/web/web_service.dart';
 import 'package:mission_book/data/analysis/drift_analysis_store.dart';
 import 'package:mission_book/data/assistant/drift_unified_reader.dart';
 import 'package:mission_book/data/repositories/drift_goal_repository.dart';
-import 'package:mission_book/data/repositories/drift_memory_repository.dart';
+import 'package:mission_book/application/memory/assistant_knowledge_service.dart';
+import 'package:mission_book/data/repositories/drift_assistant_knowledge_repository.dart';
 import 'package:mission_book/data/repositories/drift_record_repository.dart';
 import 'package:mission_book/data/web/web_settings_store.dart';
 import '../../support/service_fixtures.dart';
@@ -79,7 +80,9 @@ void main() {
       missions: missions,
       goals: goals,
       records: RecordService(DriftRecordRepository(db), missions),
-      memory: DriftMemoryRepository(db),
+      knowledge: AssistantKnowledgeService(
+        DriftAssistantKnowledgeRepository(db),
+      ),
       analysis: DriftAnalysisStore(db),
       usage: AppUsageService(FakeAppUsageRepository()),
       web: WebService(
@@ -167,6 +170,7 @@ void main() {
     expect((await call('memory', {'method': 'get'}))['code'], 'unknown_tool');
     await openFull();
     final planning = factory.bind(
+      exposePrivateKnowledge: false,
       resolveCall: (_) => throw StateError('未执行'),
       userStatement: () => '',
       userMessageId: () => null,
@@ -175,7 +179,7 @@ void main() {
     final tools = (await rpc('tools/list', {}))['tools'] as List;
     expect(tools, hasLength(planning.tools.length + 3));
     final docs = await Future.wait(bridge.skills.skills.map((s) => s.load()));
-    expect(docs, hasLength(6));
+    expect(docs, hasLength(5));
     for (final t in planning.tools) {
       final name = t.definition.name;
       final mapped = tools.singleWhere((e) => e['name'] == name);
@@ -283,7 +287,7 @@ void main() {
     expect(await missions.findScheduledOn(scheduledDate: date), isEmpty);
   });
 
-  test('记录、记忆原话确认、清单隔离及清理回执', () async {
+  test('记录可以读写，完整开发授权依然隔离私人笔记和会话定时任务', () async {
     await openFull();
     final record = await approve('record', {
       'method': 'post',
@@ -297,76 +301,13 @@ void main() {
       }))['items'].toString(),
       contains('实验笔记'),
     );
-    const quote = '我喜欢早上读书';
-    final memoryContent = '$quote ${List.filled(50, '扩展偏好').join('、')}';
-    await call('memory', {
-      'method': 'post',
-      'layer': 'semantic',
-      'content': memoryContent,
-      'topic': '阅读偏好',
-      'basis': quote,
-    });
-    final proposal = bridge.pending!;
-    expect(
-      await bridge.review(proposal, approve: true),
-      'confirmation_required',
-    );
-    expect(
-      await bridge.review(proposal, approve: true, confirmedQuote: '其他'),
-      'confirmation_required',
-    );
-    expect((await call('memory', {'method': 'get'}))['items'], isEmpty);
-    expect(
-      await bridge.review(proposal, approve: true, confirmedQuote: quote),
-      'saved',
-    );
-    final source = await db
-        .customSelect('SELECT source_ref FROM memory_items WHERE forgotten=0')
-        .getSingle();
-    expect(source.read<String>('source_ref'), startsWith('development:dsh-'));
-    Future<JsonMap> selection() async {
-      final page = await call('memory', {'method': 'get'});
-      return {
-        'method': 'delete',
-        'mode': 'forget',
-        'selectionId': page['selectionId'],
-        'items': [
-          {'itemId': (page['items'] as List).single['itemId']},
-        ],
-      };
+    for (final name in ['memory', 'planningSchedule']) {
+      for (final method in ['get', 'post', 'update', 'delete']) {
+        expect((await call(name, {'method': method}))['code'], 'unknown_tool');
+      }
     }
-
-    final old = await selection();
-    await openFull();
-    expect((await call('memory', old))['code'], 'invalid_selection');
-    final selected = await call('memory', await selection());
-    expect(selected['status'], 'pending');
-    final memoryProposal = bridge.pending!.business!;
-    expect(memoryProposal.memoryItems.single['content'], memoryContent);
-    expect(memoryProposal.memoryItems.single['topic'], '阅读偏好');
-    expect(
-      await bridge.review(
-        bridge.pending!,
-        approve: true,
-        confirmDeletion: true,
-      ),
-      'saved',
-    );
-    final receipt =
-        (await call('proposalStatus', {
-              'proposalId': selected['proposalId'],
-            }))['result']
-            as JsonMap;
-    expect(receipt['status'], 'success');
-    expect(
-      (await call('mission', {
-        'method': 'get',
-        'scope': 'operation',
-        'operationId': receipt['operationId'],
-      }))['status'],
-      'success',
-    );
-    expect((await call('memory', {'method': 'get'}))['items'], isEmpty);
+    expect(bridge.pending, isNull);
+    expect(await db.select(db.assistantNotes).get(), isEmpty);
   });
 
   test('执行结束必须由用户核实原话，提交后保留事实', () async {
@@ -494,12 +435,7 @@ void main() {
     final tools = (await rpc('tools/list', {}))['tools'] as List;
     expect(
       tools.map((e) => e['name']),
-      unorderedEquals([
-        'skill',
-        'mission',
-        'previewFixed',
-        'proposalStatus',
-      ]),
+      unorderedEquals(['skill', 'mission', 'previewFixed', 'proposalStatus']),
     );
     final guide = await rpc('tools/call', {
       'name': 'skill',

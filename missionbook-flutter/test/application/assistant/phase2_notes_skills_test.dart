@@ -385,6 +385,88 @@ void main() {
       expect(manual.status, 'created');
     });
 
+    test('关闭记忆和学习后，主动检查不发送私人笔记且可按真实版本保存下次跟进', () async {
+      final goal = await createGoal('完成第一篇读书笔记');
+      await knowledge.writeNote(
+        scopeKind: KnowledgeScopeKind.personal,
+        title: '私人作息',
+        contentMd: '习惯凌晨看书',
+        origin: NoteOrigin.userManual,
+        actor: KnowledgeActor.userManual,
+      );
+      await knowledge.saveMemoryContextEnabled(false);
+      await knowledge.saveAutoLearningEnabled(false);
+      final inbox = DriftProactiveInboxStore(db);
+      addTearDown(inbox.close);
+      final profile = UserPlanningProfileBuilder(
+        missions: missions,
+        knowledge: knowledge,
+        clock: () => now,
+      );
+      final prompts = <String>[];
+      final planner = ProactivePlanner(
+        missions: missions,
+        goals: goals,
+        unifiedReader: DriftUnifiedReader(db),
+        model: (prompt, {bool json = false}) async {
+          prompts.add(prompt);
+          return jsonEncode({
+            'decision': 'none',
+            'nextCheckIn': {
+              'afterHours': 24,
+              'purpose': '查看第一篇读书笔记是否有提纲',
+              'expectedChange': '列出三个要点',
+            },
+          });
+        },
+        planningProfile:
+            (
+              goalId,
+              topic, {
+              int? targetPlannedMinutes,
+              bool includeGoalTelemetry = true,
+              Set<String> requestedSkillNames = const {},
+            }) => profile.build(goalId: goalId, topic: topic),
+        clock: () => now,
+      );
+      var busy = true;
+      final orchestrator = ProactiveOrchestrator(
+        store: inbox,
+        missions: missions,
+        goals: goals,
+        knowledge: knowledge,
+        planner: planner,
+        mainBusy: () => busy,
+        clock: () => now,
+      );
+      addTearDown(orchestrator.dispose);
+      await orchestrator.start();
+      busy = false;
+      await orchestrator.kick();
+      final pending = await inbox.list(
+        statuses: const {ProactiveInboxStatus.pending},
+      );
+      expect(prompts, hasLength(1));
+      expect(prompts.single, contains('已关闭记忆读取'));
+      expect(prompts.single, contains('自动学习已关闭'));
+      expect(prompts.single, isNot(contains('习惯凌晨看书')));
+      expect(prompts.single, isNot(contains('noteUpdates')));
+      expect(prompts.single, isNot(contains('requestSkills')));
+      expect(prompts.single, contains('nextCheckIn'));
+      expect(pending.single.goalId, goal.id);
+      expect(pending.single.context?['purpose'], '查看第一篇读书笔记是否有提纲');
+      expect(
+        pending.single.availableAt,
+        now.add(const Duration(days: 1)).millisecondsSinceEpoch,
+      );
+      final snapshot = await knowledge.assembleContext(goalId: goal.id);
+      await knowledge.saveMemoryContextEnabled(true);
+      expect(
+        await repo.commitLearningDecision(snapshot.revision, () async => true),
+        isFalse,
+      );
+    });
+
     test('后台主动规划支持单轮 requestSkills 补读、安静时可学习', () async {
       final goal = await createGoal('独立解微分方程');
       for (final i in [1, 2, 3]) {

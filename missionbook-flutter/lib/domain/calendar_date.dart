@@ -14,6 +14,25 @@ DateTime validateScheduledDate(String value) {
   return date;
 }
 
+/// 按传入时刻的日历字段和实际偏移输出，可直接作为 [parseZonedInstant] 的输入。
+String formatZonedInstant(DateTime local) {
+  final minutes = local.timeZoneOffset.inMinutes;
+  String two(int value) => value.toString().padLeft(2, '0');
+  final offset =
+      '${minutes < 0 ? '-' : '+'}${two(minutes.abs() ~/ 60)}:${two(minutes.abs() % 60)}';
+  final stamp = DateTime.utc(
+    local.year,
+    local.month,
+    local.day,
+    local.hour,
+    local.minute,
+    local.second,
+    local.millisecond,
+    local.microsecond,
+  ).toIso8601String();
+  return '${stamp.substring(0, stamp.length - 1)}$offset';
+}
+
 /// 不接受无时区或会被 DateTime.parse 自动顺延的时刻。
 DateTime parseZonedInstant(String value, String label) {
   final match = RegExp(

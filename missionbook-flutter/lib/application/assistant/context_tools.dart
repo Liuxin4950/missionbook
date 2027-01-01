@@ -618,7 +618,8 @@ List<AgentTool> contextTools({
     if (knowledge != null && builtinSkills != null && exposePrivateKnowledge)
       tool(
         'skill',
-        '统一技能工具。method=get 查看内置指南与独立技能目录或按 name 读正文；post 创建试用技能(trial)；update 修订 AI 技能（用户/锁定技能仅提建议）或用 scope=outcome 记录实测结果；delete 停用/删除 AI 技能。内置指南只读。',
+        'method=get 查看目录或按 name 读正文；post 创建试用技能(trial)；update 修订 AI 技能（用户/锁定技能仅提建议）或用 scope=outcome 记录实测结果；delete 停用/删除 AI 技能。内置指南只读：\n'
+            '${builtinSkills.skills.map((s) => "${s.name} — ${s.description}").join("\n")}',
         {
           'method': {
             'type': 'string',

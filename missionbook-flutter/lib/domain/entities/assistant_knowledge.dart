@@ -3,6 +3,7 @@ import 'dart:convert';
 /// 内置规划指南名称始终只读，不允许被个人或 AI 技能覆盖。
 const reservedBuiltinSkillNames = <String>{
   'planning',
+  'planning-schedule',
   'workspace',
   'tasks',
   'memory',

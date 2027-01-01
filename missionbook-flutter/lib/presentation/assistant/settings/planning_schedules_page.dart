@@ -66,6 +66,10 @@ class _PlanningSchedulesPageState extends State<PlanningSchedulesPage>
     super.initState();
     _lastDevClient = widget.development?.client;
     _service?.addListener(_onChanged);
+    final service = _service;
+    if (service != null && !service.loaded && service.error == null) {
+      unawaited(service.start());
+    }
     widget.development?.addListener(_onDevChanged);
     unawaited(_refreshDsh());
   }
@@ -202,7 +206,17 @@ class _PlanningSchedulesPageState extends State<PlanningSchedulesPage>
       destructive: true,
     );
     if (confirmed && mounted) {
-      await service.delete(task.id);
+      await _changeTask(() => service.delete(task.id, expected: task));
+    }
+  }
+
+  Future<void> _changeTask(Future<void> Function() change) async {
+    try {
+      await change();
+    } catch (error) {
+      if (mounted) {
+        showAppNotice(context, userErrorMessage(error, fallback: '修改定时任务失败'));
+      }
     }
   }
 
@@ -266,6 +280,18 @@ class _PlanningSchedulesPageState extends State<PlanningSchedulesPage>
               help: '当前环境未启用规划定时任务服务',
               enabled: false,
             )
+          : service.error != null
+          ? AppSettingsRow(
+              icon: Icons.refresh_outlined,
+              title: service.error!,
+              value: '重试',
+              onTap: service.start,
+            )
+          : !service.loaded
+          ? const AppSettingsRow(
+              icon: Icons.schedule_outlined,
+              title: '正在读取定时任务',
+            )
           : AppSettingsCardColumn(
               children: [
                 AppSettingsRow(
@@ -289,7 +315,8 @@ class _PlanningSchedulesPageState extends State<PlanningSchedulesPage>
                     _PlanningScheduleCard(
                       task: task,
                       busy: _busyTaskId == task.id,
-                      onToggle: (v) => service.setEnabled(task.id, v),
+                      onToggle: (v) =>
+                          _changeTask(() => service.setEnabled(task.id, v)),
                       onEdit: () => _openEditDialog(task),
                       onRunNow: () => _runNow(task),
                       onDelete: () => _confirmDeletePlanningTask(task),
@@ -764,7 +791,17 @@ class _PlanningScheduleDialogState extends State<_PlanningScheduleDialog> {
       _error = null;
     });
     try {
-      final interval = int.tryParse(_interval.text.trim());
+      final interval =
+          _kind == PlanningScheduleKind.after ||
+              _kind == PlanningScheduleKind.every
+          ? int.tryParse(_interval.text.trim())
+          : null;
+      final dailyTime =
+          _kind == PlanningScheduleKind.daily ||
+          _kind == PlanningScheduleKind.weekly;
+      final weekdays = _kind == PlanningScheduleKind.weekly
+          ? _weekdays.toList()
+          : const <int>[];
       final oneShotAt = _kind == PlanningScheduleKind.at
           ? DateTime(
               _date.year,
@@ -778,28 +815,15 @@ class _PlanningScheduleDialogState extends State<_PlanningScheduleDialog> {
       if (existing != null) {
         await widget.service.update(
           taskId: existing.id,
+          expected: existing,
           sessionId: _sessionId,
           title: _title.text,
           prompt: _prompt.text,
           kind: _kind,
-          intervalMinutes:
-              _kind == PlanningScheduleKind.after ||
-                  _kind == PlanningScheduleKind.every
-              ? (interval ?? 60)
-              : null,
-          hour:
-              _kind == PlanningScheduleKind.daily ||
-                  _kind == PlanningScheduleKind.weekly
-              ? _time.hour
-              : null,
-          minute:
-              _kind == PlanningScheduleKind.daily ||
-                  _kind == PlanningScheduleKind.weekly
-              ? _time.minute
-              : null,
-          weekdays: _kind == PlanningScheduleKind.weekly
-              ? (_weekdays.toList()..sort())
-              : const [],
+          intervalMinutes: interval,
+          hour: dailyTime ? _time.hour : null,
+          minute: dailyTime ? _time.minute : null,
+          weekdays: weekdays,
           oneShotAt: oneShotAt,
         );
       } else {
@@ -808,24 +832,10 @@ class _PlanningScheduleDialogState extends State<_PlanningScheduleDialog> {
           title: _title.text,
           prompt: _prompt.text,
           kind: _kind,
-          intervalMinutes:
-              _kind == PlanningScheduleKind.after ||
-                  _kind == PlanningScheduleKind.every
-              ? (interval ?? 60)
-              : null,
-          hour:
-              _kind == PlanningScheduleKind.daily ||
-                  _kind == PlanningScheduleKind.weekly
-              ? _time.hour
-              : null,
-          minute:
-              _kind == PlanningScheduleKind.daily ||
-                  _kind == PlanningScheduleKind.weekly
-              ? _time.minute
-              : null,
-          weekdays: _kind == PlanningScheduleKind.weekly
-              ? (_weekdays.toList()..sort())
-              : const [],
+          intervalMinutes: interval,
+          hour: dailyTime ? _time.hour : null,
+          minute: dailyTime ? _time.minute : null,
+          weekdays: weekdays,
           oneShotAt: oneShotAt,
         );
       }

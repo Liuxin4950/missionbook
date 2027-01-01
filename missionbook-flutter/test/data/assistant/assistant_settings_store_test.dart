@@ -7,8 +7,33 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/data/assistant/assistant_settings_store.dart';
 
+class _LockedStorage extends FlutterSecureStorage {
+  @override
+  Future<String?> read({
+    required String key,
+    IOSOptions? iOptions,
+    AndroidOptions? aOptions,
+    LinuxOptions? lOptions,
+    WebOptions? webOptions,
+    MacOsOptions? mOptions,
+    WindowsOptions? wOptions,
+  }) async => throw PlatformException(
+    code: 'Libsecret error',
+    message: 'Failed to unlock the keyring',
+  );
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test('Linux 密钥环不可用时提示解锁，不能加载为默认配置', () async {
+    final store = SecureAssistantSettingsStore(storage: _LockedStorage());
+    await expectLater(
+      store.load(),
+      throwsA(
+        isA<StateError>().having((e) => e.message, '提示', contains('解锁默认密钥环')),
+      ),
+    );
+  });
   test('删除整项服务后读回空目录，不恢复默认服务', () async {
     FlutterSecureStorage.setMockInitialValues({});
     const store = SecureAssistantSettingsStore();
@@ -63,6 +88,19 @@ void main() {
     );
     expect(calls.last.arguments['avatar'], 'compass');
     expect(calls.last.arguments['customAvatarBase64'], isNull);
+    expect(calls.last.arguments['avatarAsset'], isNull);
+    for (final avatar in AssistantAvatar.presets) {
+      await store.savePersona(AssistantPersona(avatar: avatar, name: '自己起的名字'));
+      final persona = (await store.load()).persona;
+      expect(persona.avatar, avatar);
+      expect(persona.name, '自己起的名字');
+      expect(calls.last.arguments['avatarAsset'], avatar.asset);
+      expect(calls.last.arguments['customAvatarBase64'], isNull);
+      expect(
+        (await rootBundle.load(avatar.asset!)).lengthInBytes,
+        greaterThan(0),
+      );
+    }
   });
 
   test('自定义头像随角色持久化，缺失或损坏头像不影响其他角色字段', () async {

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:agent_core/agent_core.dart';
@@ -18,6 +19,7 @@ import 'package:mission_book/data/assistant/drift_unified_reader.dart';
 import 'package:mission_book/data/local/app_database.dart';
 import 'package:mission_book/data/repositories/drift_goal_repository.dart';
 import 'package:mission_book/data/repositories/drift_mission_repository.dart';
+import 'package:mission_book/domain/entities/execution_entities.dart';
 
 import '../../support/assistant_fakes.dart';
 import '../../support/service_fixtures.dart';
@@ -285,6 +287,70 @@ void main() {
     expect(next.requests, hasLength(1));
     expect(next.requests.single.reasoningEffort, ReasoningEffort.high);
     expect((await sessionState(ai)).modelProfileId, 'next-model');
+  });
+
+  test('生成中先改档再切模型，显示和下一轮请求都使用目标模型自己的档位', () async {
+    final release = Completer<void>();
+    final started = Completer<void>();
+    final current = _Model((_) async {
+      started.complete();
+      await release.future;
+      return textResponse('完成');
+    });
+    final next = _Model((_) => textResponse('完成'));
+    final ai = await create(
+      current,
+      profile: _profile(
+        reasoningEfforts: const {
+          ReasoningEffort.off: null,
+          ReasoningEffort.high: 'high',
+        },
+      ),
+      extraProfiles: [_profile(id: 'next')],
+      extraModels: {'next': next},
+    );
+    final running = ai.send('第一轮');
+    await started.future.timeout(const Duration(seconds: 2));
+    try {
+      await ai.setReasoningEffort(ReasoningEffort.high);
+      await ai.selectSessionModel('next');
+      expect(ai.reasoningEffort, ReasoningEffort.off);
+      await ai.selectSessionModel('deepseek-chat');
+      expect(ai.reasoningEffort, ReasoningEffort.high);
+      await ai.selectSessionModel('next');
+    } finally {
+      release.complete();
+      await running;
+    }
+    await ai.send('第二轮');
+    expect(next.requests.single.reasoningEffort, ReasoningEffort.off);
+    expect(current.requests.single.reasoningEffort, ReasoningEffort.off);
+  });
+
+  test('生成结束后改回原模型，下一轮不再应用之前暂存的选择', () async {
+    final release = Completer<void>();
+    final started = Completer<void>();
+    final current = _Model((_) async {
+      if (!started.isCompleted) started.complete();
+      await release.future;
+      return textResponse('完成');
+    });
+    final next = _Model((_) => textResponse('其他模型'));
+    final ai = await create(
+      current,
+      extraProfiles: [_profile(id: 'next')],
+      extraModels: {'next': next},
+    );
+    final running = ai.send('第一轮');
+    await started.future.timeout(const Duration(seconds: 2));
+    await ai.selectSessionModel('next');
+    release.complete();
+    await running;
+    await ai.selectSessionModel('deepseek-chat');
+    expect(ai.modelProfileId, 'deepseek-chat');
+    await ai.send('第二轮');
+    expect(current.requests, hasLength(2));
+    expect(next.requests, isEmpty);
   });
 
   test('只在生成中调整思考档位时，下一轮使用新的档位', () async {
@@ -571,9 +637,22 @@ void main() {
   }
 
   for (final reason in [ModelStopReason.maxTokens, ModelStopReason.completed]) {
-    test('reflection queue respects actual completion: ${reason.name}', () async {
-      // Even syntactically valid JSON must not publish after a max-token stop.
-      final model = _Model((_) => _response(reason));
+    test('任务评价只发布正常完成的结构化结果： ${reason.name}', () async {
+      // 同一份合法评价 JSON，因输出上限中断时也不能发布。
+      final evaluation = jsonEncode({
+        'summary': '已自报完成阅读',
+        'evidenceStatus': 'self_report_accepted',
+        'criteriaChecks': [
+          {
+            'criterion': '阅读',
+            'status': 'supported',
+            'basis': '用户自报',
+            'refIds': ['report'],
+          },
+        ],
+        'refIds': ['report'],
+      });
+      final model = _Model((_) => _response(reason, text: evaluation));
       final ai = await create(model);
       final service = AnalysisService(
         store: DriftAnalysisStore(db),
@@ -581,21 +660,41 @@ void main() {
         mainBusy: () => ai.isRunning,
       );
       try {
-        await db.customStatement(
-          "INSERT INTO analysis_jobs(scope,target_id,status) VALUES('reflection','global','pending')",
+        final detail = await createMissionForTest(
+          missions,
+          title: '阅读',
+          scheduledDate: '2030-01-01',
+          timeZone: 'UTC',
+          plannedDurationMinutes: 30,
+        );
+        await missions.execute(
+          missions.prepareExecution(
+            detail: detail,
+            type: ExecutionEventType.start,
+          ),
+        );
+        final started = await missions.findDetail(missionId: detail.mission.id);
+        await missions.execute(
+          missions.prepareExecution(
+            detail: started!,
+            type: ExecutionEventType.end,
+            report: UserReportedResult.completed,
+          ),
         );
         await service.drain();
         final job = await db.select(db.analysisJobs).getSingle();
+        final versions = await db.select(db.analysisVersions).get();
         if (reason == ModelStopReason.completed) {
-          expect(job.status, 'pending');
-          expect(job.sourceVersion, 2);
+          expect(job.status, 'ready', reason: job.error);
+          expect(versions.single.content, '已自报完成阅读');
+          expect(versions.single.sourceVersion, job.sourceVersion);
           expect(job.attempts, 0);
           expect(job.error, isNull);
         } else {
           expect(job.status, 'failed');
-          expect(job.sourceVersion, 1);
+          expect(versions, isEmpty);
           expect(job.attempts, 1);
-          expect(job.error, isNot(contains('{"actions"')));
+          expect(job.error, isNot(contains('已自报完成阅读')));
         }
         expect(model.requests, hasLength(1));
         expect(model.requests.single.jsonOutput, isTrue);

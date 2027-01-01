@@ -50,6 +50,13 @@ final class SkillWriteResult {
   };
 }
 
+typedef KnowledgeContextSnapshot = ({
+  String revision,
+  bool autoLearningEnabled,
+  bool memoryContextEnabled,
+  Map<String, KnowledgeFingerprint> fingerprints,
+});
+
 /// 助手笔记、独立技能、技能实测应用记录与学习开关的统一仓储契约。
 abstract interface class AssistantKnowledgeRepository {
   Stream<void> get changes;
@@ -59,8 +66,7 @@ abstract interface class AssistantKnowledgeRepository {
 
   /// 返回综合事实版本及按条目细分的指纹（`n:<id>`、`s:<id>`），
   /// 供会话区分“纯新增”与“修改/撤回/禁用”。
-  Future<({String revision, Map<String, KnowledgeFingerprint> fingerprints})>
-  contextSnapshot();
+  Future<KnowledgeContextSnapshot> contextSnapshot();
 
   /// 在同一本地事务中复核模型读到的版本，再提交学习和后续检查。
   Future<bool> commitLearningDecision(

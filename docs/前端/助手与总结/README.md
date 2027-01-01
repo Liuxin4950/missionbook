@@ -42,7 +42,7 @@
 |---|---|
 | [assistant_controller.dart](../../../missionbook-flutter/lib/application/assistant/assistant_controller.dart) | 主控制器：持有状态与生命周期，委派会话/配置/操作/模型网关四个子职责 |
 | [assistant_sessions.dart](../../../missionbook-flutter/lib/application/assistant/assistant_sessions.dart) / [assistant_interactions.dart](../../../missionbook-flutter/lib/application/assistant/assistant_interactions.dart) | 会话打开/发送/分支、上下文注入、记忆刷新与提交入口；普通聊天与主动待办共用的结构化交互解析、恢复、版本校验与提交 |
-| [assistant_configuration.dart](../../../missionbook-flutter/lib/application/assistant/assistant_configuration.dart) / [assistant_model_gateway.dart](../../../missionbook-flutter/lib/application/assistant/assistant_model_gateway.dart) | 服务与模型目录保存/删除、凭据轮换、运行时重建；独立分析/摘要/连接测试请求与输入预算检查 |
+| [assistant_configuration.dart](../../../missionbook-flutter/lib/application/assistant/assistant_configuration.dart) / [assistant_model_gateway.dart](../../../missionbook-flutter/lib/application/assistant/assistant_model_gateway.dart) | 生成中调整思考档位时按模型保存，会话只标记待刷新，下一轮按最终选定的模型读取档位。服务与模型目录保存/删除、凭据轮换、运行时重建；独立分析/摘要/连接测试请求与输入预算检查 |
 | [assistant_provider_catalog.dart](../../../missionbook-flutter/lib/application/assistant/assistant_provider_catalog.dart) / [assistant_model_catalog.dart](../../../missionbook-flutter/lib/application/assistant/assistant_model_catalog.dart) | `ProviderConfig`/`ProviderModel`/`ProviderCatalog`/`ModelSelection` 与配置编译；从自定义服务拉取模型编号列表 |
 | [assistant_operations.dart](../../../missionbook-flutter/lib/application/assistant/assistant_operations.dart) / [assistant_permission.dart](../../../missionbook-flutter/lib/application/assistant/assistant_permission.dart) | 工具授权、提案编辑/确认/取消、未知结果核对；`decideAssistantToolPermission` 统一裁决（权限模式 + 规划策略/授权 + 入口 → allow/confirm/requireInformation/missingCapability/reject） |
 | [pending_request_service.dart](../../../missionbook-flutter/lib/application/assistant/pending_request_service.dart) / [assistant_pending_adapters.dart](../../../missionbook-flutter/lib/application/assistant/assistant_pending_adapters.dart) / [development_pending_adapters.dart](../../../missionbook-flutter/lib/application/assistant/development_pending_adapters.dart) | 待处理请求汇总：来源合并/去重、版本门禁、单飞提交、状态投影与持久快照对账；工具操作、主动待办与 DSH 审批/提问来源适配器 |
@@ -103,7 +103,7 @@
 
 ```text
 用户输入
-  → 会话上下文替换（宿主时间/引用/规划窗口 → 引用任务方案 → 记忆块 → 首轮近期摘要）
+  → 会话上下文替换（执行计划与入口 → 引用任务方案 → 个人笔记与技能 → 时间、引用、权限和读取状态 → 首轮近期摘要）
   → AgentRuntime 发起模型请求（systemPrompt + 历史 + 工具定义）
   → 模型返回文本 / 工具调用
      → 工具：prepare（快照/校验/预览）→ 按权限确认 → execute（业务服务 + 幂等回执）→ 结果 bounded()
@@ -117,8 +117,17 @@
 
 窄窗标题下方显示当前模式，点击标题区切换。Android 朗读开关在右上角，窄屏设置入口在会话侧栏，麦克风仍用于输入。开发会话按视口构建历史行，复用未变化的分组前缀。流式 Markdown 只复用空行确认的独立普通段落，复杂语法沿用完整解析，改写时重算。
 
+## 角色头像与定时跟进
+
+- [角色设置](../../../missionbook-flutter/lib/presentation/assistant/settings/assistant_settings_page.dart)从 `AssistantAvatar.presets` 生成书祺、大肥鱼、Gemini、ChatGPT 和 Claude。自定义入口的相机插画只用于选图，用户选择的照片仍保存在原缩略图字段中。旧书页和指南针标识继续支持历史回显。换头像保留名称、角色、表达方式和模型。
+- 设置预览、应用内入口和 Windows 悬浮窗共用 `AssistantPersonaAvatar`。Android 按[跨应用悬浮协议](../平台资源/README.md)接收同一资源路径。Linux 安全存储不可读时提示检查默认密钥环，解锁后重试，避免建立可覆盖旧设置的默认表单。
+- 规划会话用 `planningSchedule` 处理定时跟进。只在有对应服务时向模型提供[内置定时指南](../../../missionbook-flutter/assets/skills/planning-schedule/SKILL.md)，触发条件和限制见[会话定时任务](主动规划与表达策略.md#会话定时任务)。
+
 ## 统一人格、工具权限与待处理请求
 
-- **统一人格与独立技能**：主会话、悬浮入口、自动总结（`AnalysisService`）、执行监督（`AssistantSupervision`）、主动规划（`ProactivePlanner`/`ProactiveOrchestrator`）和开发模式委托共用 `assistantRoleContext(persona)`。角色设置仅保存名称、称呼、定位（`customRole`）与风格（`customReplyStyle`），不再保存单篇 `skillsMarkdown`；可复用方法统一由 `assistant_skills` 独立表与内置只读指南经 `skill` 工具与 `PlanningSkillsPage` 管理。开发桥接默认 `exposePrivateKnowledge: false`，不暴露私人笔记与个人技能。
+- 角色设置的“预览提示词”和主会话调用同一个 `AssistantController.systemPromptFor`。预览使用编辑中的角色，不包含动态笔记、会话内容和工具参数。运行时、预算估算和提示词共用 `_effectiveRuntimeTools`。单独问候的模型请求不携带工具。
+- 默认角色优先核对实际进度，按当前委托推进。日程选择与计时见 [tasks](../../../missionbook-flutter/assets/skills/tasks/SKILL.md)，续办与遇阻见 [planning](../../../missionbook-flutter/assets/skills/planning/SKILL.md)，偏好和可复用方法见 [memory](../../../missionbook-flutter/assets/skills/memory/SKILL.md)。
+
+- **统一人格与独立技能**：主会话、悬浮入口、自动总结（`AnalysisService`）、执行监督（`AssistantSupervision`）、主动规划（`ProactivePlanner`/`ProactiveOrchestrator`）和开发模式委托共用 `assistantRoleContext(persona)`。角色设置保存名称、头像、称呼、定位（`customRole`）与风格（`customReplyStyle`），不再保存单篇 `skillsMarkdown`；可复用方法统一由 `assistant_skills` 独立表与内置只读指南经 `skill` 工具与 `PlanningSkillsPage` 管理。开发桥接默认 `exposePrivateKnowledge: false`，不暴露私人笔记与个人技能。
 - **工具权限与四级目标清理**：全部注册写工具纳入 `_knownWriteTools` 并统一遵循 standard（询问）/relaxed（自动）/full（完全）三档；`manageGoal` 支持 `archive`/`restore`/`detach`/`deleteFuture`/`purge`（`app_settings` 键 `goal.archive.<id>`，对 AI 查询返回 `ARCHIVED`）；带 `nodes` 的目标写入必须明确指定 `post/outline`，避免丢弃大纲后只创建目标。`createGoalOutline` 返回 `goalNodeId` 与临时 `key`/`parentKey` 映射，`agent_loop` 递归还原顶层与嵌套 JSON 字符串数组。
 - **统一待处理请求**：`PendingRequestService` 按 `dedupeKey` 合并同源请求（kind 优先级 `operationApproval > planReview > proactive > question`），`act` 先按 `id`+`version` 版本门禁、再按请求 `id` 单飞提交；稳定保留实时请求 `createdAt`，持久化采用单飞串行队列 + 不含 `updatedAt` 的快照指纹差异跳过（避免重复写库）；重启后对账缺失请求转为 `stale` 恢复项。聊天澄清只在原回复内处理，普通模型选项不再进入全局队列，见[会话交互与通知边界](主动规划与表达策略.md#会话结构化交互与通知边界)。`ProactiveOrchestrator` 改为事件驱动 `kick()` + 仅在主会话忙时挂单次退避重试，不再 2 秒空轮询；`outcome_unknown` 操作支持手动核对解锁（`acknowledgeUnknownOutcome`），`devExecute` 复用 `DshTurnRunner` 并接入 `PlanningExecutionPendingAdapter`。

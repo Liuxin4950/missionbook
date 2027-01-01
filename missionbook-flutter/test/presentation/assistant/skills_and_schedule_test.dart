@@ -21,69 +21,56 @@ class _Endpoint implements BridgeEndpoint {
 }
 
 void main() {
-  testWidgets('规划设置按需展开技能文档', (tester) async {
-    final catalog = planningSkills(hasContextTools: true);
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: AppTheme.light,
-        home: PlanningSkillsPage(catalog: catalog),
-      ),
-    );
-    expect(find.byType(AssistantMarkdown), findsNothing);
-    await tester.tap(find.text('planning'));
-    await tester.pumpAndSettle();
-    expect(
-      tester.widget<AssistantMarkdown>(find.byType(AssistantMarkdown)).text,
-      contains('mission(method="post", scope="plan")'),
-    );
-    expect(tester.takeException(), isNull);
-  });
-  testWidgets('规划技能页宽屏左侧目录右侧预览并可切换', (tester) async {
-    // 上一个用例加载过的资源 Future 属于旧测试 zone，清掉缓存避免一直停在加载态。
-    rootBundle.clear();
-    tester.view.physicalSize = const Size(1440, 1000);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: AppTheme.light,
-        home: PlanningSkillsPage(
-          catalog: planningSkills(hasContextTools: true),
+  for (final width in [390.0, 1440.0]) {
+    testWidgets('内置指南按需展开，宽屏并排、窄屏单列（$width）', (tester) async {
+      rootBundle.clear();
+      tester.view.physicalSize = Size(width, 1000);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light,
+          home: PlanningSkillsPage(
+            catalog: planningSkills(hasContextTools: true),
+          ),
         ),
-      ),
-    );
-    await tester.pump();
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 50)),
-    );
-    await tester.pumpAndSettle();
-    final split = find.byKey(const Key('planning-skills-split'));
-    expect(split, findsOneWidget);
-    expect(tester.getSize(split).width, 1160.0);
-    expect(
-      find.byKey(const ValueKey('planning-skill-item-planning')),
-      findsOneWidget,
-    );
-    // 默认选中首项并在右侧展示文档，点击左侧目录切换预览。
-    final first = tester
-        .widget<AssistantMarkdown>(find.byType(AssistantMarkdown))
-        .text;
-    expect(first, contains('mission(method="post", scope="plan")'));
-    await tester.tap(
-      find.byKey(const ValueKey('planning-skill-item-workspace')),
-    );
-    await tester.pump();
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 50)),
-    );
-    await tester.pumpAndSettle();
-    expect(
-      tester.widget<AssistantMarkdown>(find.byType(AssistantMarkdown)).text,
-      isNot(first),
-    );
-    expect(tester.takeException(), isNull);
-  });
+      );
+      await tester.pumpAndSettle();
+      final planning = find.text('planning · 只读');
+      final workspace = find.text('workspace · 只读');
+      expect(find.byType(AssistantMarkdown), findsNothing);
+      if (width == 390) {
+        expect(
+          tester.getTopLeft(workspace).dy,
+          greaterThan(tester.getBottomLeft(planning).dy),
+        );
+      } else {
+        expect(
+          tester.getTopLeft(workspace).dx,
+          greaterThan(tester.getTopRight(planning).dx),
+        );
+      }
+      for (final (label, name, heading) in [
+        (planning, 'planning', '# 规划与编排'),
+        (workspace, 'workspace', '# 资料空间'),
+      ]) {
+        await tester.ensureVisible(label);
+        await tester.tap(label);
+        await tester.pump();
+        await tester.runAsync(
+          () => rootBundle.loadString('assets/skills/$name/SKILL.md'),
+        );
+        await tester.pumpAndSettle();
+        final document = tester.widget<AssistantMarkdown>(
+          find.byType(AssistantMarkdown),
+        );
+        expect(document.text.trimLeft(), startsWith(heading));
+        await tester.tap(label);
+        await tester.pumpAndSettle();
+        expect(find.byType(AssistantMarkdown), findsNothing);
+      }
+    });
+  }
 
   testWidgets('手机查看课表并确认后写入真实任务库', (tester) async {
     tester.view.physicalSize = const Size(320, 640);

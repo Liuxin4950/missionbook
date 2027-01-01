@@ -332,6 +332,18 @@ class AssistantPersonaAvatar extends StatefulWidget {
   final Color? color;
   final String? customAvatarBase64;
 
+  static Widget asset(String path, {required double size}) => ClipOval(
+    child: Image.asset(
+      path,
+      width: size,
+      height: size,
+      fit: BoxFit.contain,
+      // 同一预设在多个入口共用解码缓存，保留足够像素供小尺寸抗锯齿缩放。
+      cacheWidth: 256,
+      excludeFromSemantics: true,
+    ),
+  );
+
   @override
   State<AssistantPersonaAvatar> createState() => _AssistantPersonaAvatarState();
 }
@@ -380,18 +392,8 @@ class _AssistantPersonaAvatarState extends State<AssistantPersonaAvatar> {
   }
 
   Widget _builtInAvatar(BuildContext context) {
-    if (widget.avatar == AssistantAvatar.spark) {
-      return ClipOval(
-        child: Image.asset(
-          'assets/branding/shuqi-avatar.png',
-          width: widget.size,
-          height: widget.size,
-          fit: BoxFit.contain,
-          cacheWidth: (widget.size * MediaQuery.devicePixelRatioOf(context))
-              .ceil(),
-          excludeFromSemantics: true,
-        ),
-      );
+    if (widget.avatar.asset case final asset?) {
+      return AssistantPersonaAvatar.asset(asset, size: widget.size);
     }
     return Icon(
       widget.avatar == AssistantAvatar.book

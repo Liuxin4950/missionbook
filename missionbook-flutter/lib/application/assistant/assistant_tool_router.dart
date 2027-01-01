@@ -1627,10 +1627,13 @@ ResolvedToolCall _resolvePlanningSchedule(Map<String, Object?> raw) {
         readOnly: true,
       );
     case 'post':
+    case 'update':
+      final create = method == 'post';
       final input = _pick(
         raw,
         {},
         keys: [
+          if (!create) ...['taskId', 'enabled'],
           'title',
           'prompt',
           'kind',
@@ -1641,17 +1644,44 @@ ResolvedToolCall _resolvePlanningSchedule(Map<String, Object?> raw) {
           'runAt',
         ],
       );
-      _require(input, ['title', 'prompt', 'kind'], 'planningSchedule(post)');
-      return ResolvedToolCall(
-        legacyName: 'createPlanningSchedule',
-        input: input,
-        readOnly: false,
+      final action = 'planningSchedule($method)';
+      if (create && raw.containsKey('enabled')) {
+        throw const ToolRejected('invalid_input', '新建任务默认启用，enabled 仅用于修改现有任务');
+      }
+      _require(
+        input,
+        create ? ['title', 'prompt', 'kind'] : ['taskId'],
+        action,
       );
-    case 'update':
-      final input = _pick(raw, {}, keys: ['taskId', 'enabled']);
-      _require(input, ['taskId', 'enabled'], 'planningSchedule(update)');
+      if (!create && input.length == 1) {
+        throw const ToolRejected('invalid_input', '请提供要修改的内容、触发规则或 enabled');
+      }
+      // 修改时间必须完整指定规则，避免把旧任务的时间参数带入新周期。
+      const timeKeys = {
+        'intervalMinutes',
+        'hour',
+        'minute',
+        'weekdays',
+        'runAt',
+      };
+      final timeFields = input.keys.where(timeKeys.contains);
+      if (input.containsKey('kind') || timeFields.isNotEmpty) {
+        final allowed = switch (input['kind']) {
+          'at' => ['runAt'],
+          'after' || 'every' => ['intervalMinutes'],
+          'daily' => ['hour', 'minute'],
+          'weekly' => ['hour', 'minute', 'weekdays'],
+          _ => throw const ToolRejected('invalid_input', '请提供有效的定时类型 kind'),
+        };
+        _require(input, allowed.where((k) => k != 'minute').toList(), action);
+        if (timeFields.any((key) => !allowed.contains(key))) {
+          throw ToolRejected('invalid_input', '当前定时类型只接受 ${allowed.join("、")}');
+        }
+      }
       return ResolvedToolCall(
-        legacyName: 'updatePlanningSchedule',
+        legacyName: create
+            ? 'createPlanningSchedule'
+            : 'updatePlanningSchedule',
         input: input,
         readOnly: false,
       );

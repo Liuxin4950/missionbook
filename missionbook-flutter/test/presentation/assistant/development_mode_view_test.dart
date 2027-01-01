@@ -175,6 +175,9 @@ void main() {
     await tester.drag(find.byType(Slider), const Offset(300, 0));
     await tester.pumpAndSettle();
     expect(controller.selectedReasoningEffort, 'max');
+    expect(find.byType(Slider), findsOneWidget);
+    await tester.tapAt(Offset(sheet.center.dx, sheet.top / 2));
+    await tester.pumpAndSettle();
     expect(find.byType(Slider), findsNothing);
     expect(
       find.descendant(

@@ -55,15 +55,11 @@ extension AssistantConfiguration on AssistantController {
 
   AgentRuntime _buildRuntime() {
     final configuration = _configuration;
-    final hasUnifiedSkill = _tools.tools.any(
-      (tool) => tool.definition.name == 'skill',
-    );
     return AgentRuntime(
       configuration: configuration,
       store: _sessionStore,
       credentials: _settingsStore.resolveCredential,
-      tools: _tools.tools,
-      skills: hasUnifiedSkill ? null : skills,
+      tools: _effectiveRuntimeTools,
       authorize: _operationCoordinator._authorize,
       modelOverrides: _overridesFor(configuration),
     );
@@ -316,20 +312,22 @@ extension AssistantConfiguration on AssistantController {
         throw StateError('该服务还没有配置凭据');
       }
       final summary = _configuration.summaryModelProfile;
-      if (session.modelProfileId == profileId &&
-          session.summaryProfileId == summary) {
-        return;
+      if (session.modelProfileId != profileId ||
+          session.summaryProfileId != summary) {
+        await session.selectModels(conversation: profileId, summary: summary);
+        await _applyReasoningEffort();
       }
-      await session.selectModels(conversation: profileId, summary: summary);
-      await _applyReasoningEffort();
+      // 本轮已结束，用户的新选择取代生成时暂存的模型。
+      _nextTurnModelSelections.remove(session.id);
     });
   }
 
   /// 在新一轮开始前应用生成期间暂存的模型选择。
   Future<void> _applyNextTurnSettings(AgentSession session) async {
     final selected = _nextTurnModelSelections[session.id];
-    final queuedEffort = _nextTurnReasoningSelections[session.id];
-    if (selected == null && queuedEffort == null) return;
+    if (selected == null && !_pendingReasoningRefresh.contains(session.id)) {
+      return;
+    }
     if (selected != null &&
         (!_settings.catalog.isSelectable(selected) ||
             !_settings.profileHasCredential(selected))) {
@@ -342,17 +340,9 @@ extension AssistantConfiguration on AssistantController {
         summary: _configuration.summaryModelProfile,
       );
     }
-    final profileId = selected ?? session.modelProfileId;
-    final effort = queuedEffort ?? reasoningEffortFor(profileId);
-    if (session.reasoningEffort != effort ||
-        session.outputTokens != session.modelProfile.maxOutputTokens) {
-      await session.configureGeneration(
-        thinking: effort,
-        clearMaxOutputTokens: true,
-      );
-    }
+    await _configureSessionEffort(session);
     _nextTurnModelSelections.remove(session.id);
-    _nextTurnReasoningSelections.remove(session.id);
+    _pendingReasoningRefresh.remove(session.id);
     _notifyListeners();
   }
 
@@ -375,12 +365,10 @@ extension AssistantConfiguration on AssistantController {
       if (model != null && !model.offers(effort)) {
         throw StateError('当前模型不提供该思考档位');
       }
-      await _settingsStore.saveReasoningEffort(selectedProfileId, effort);
       final sessionId = currentSessionId;
-      if (sessionId != null) {
-        _nextTurnReasoningSelections[sessionId] = effort;
-      }
+      await _settingsStore.saveReasoningEffort(selectedProfileId, effort);
       await _loadSettings();
+      if (sessionId != null) _pendingReasoningRefresh.add(sessionId);
       if (!_closed) _notifyListeners();
       return;
     }
@@ -409,6 +397,10 @@ extension AssistantConfiguration on AssistantController {
     if (_settings.catalog.modelOfProfile(session.modelProfileId) == null) {
       return;
     }
+    await _configureSessionEffort(session);
+  }
+
+  Future<void> _configureSessionEffort(AgentSession session) async {
     final effort = reasoningEffortFor(session.modelProfileId);
     if (session.reasoningEffort != effort ||
         session.outputTokens != session.modelProfile.maxOutputTokens) {

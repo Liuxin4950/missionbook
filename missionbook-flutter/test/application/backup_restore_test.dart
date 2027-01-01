@@ -19,6 +19,8 @@ import 'package:mission_book/data/local/database_schema_helpers.dart';
 import '../support/local_resources_fake.dart';
 import '../support/service_fixtures.dart';
 import 'package:mission_book/data/local/app_database.dart';
+import 'package:mission_book/data/repositories/drift_assistant_knowledge_repository.dart';
+import 'package:mission_book/domain/entities/assistant_knowledge.dart';
 import 'package:mission_book/data/repositories/drift_mission_repository.dart';
 import 'package:mission_book/data/repositories/drift_record_repository.dart';
 import 'package:mission_book/data/assistant/drift_session_store.dart';
@@ -218,36 +220,19 @@ void main() {
         content: '完整文字\n含引号与逗号，; 和 emoji 📘',
       ),
     );
-    await source
-        .into(source.appSettings)
-        .insert(
-          AppSettingsCompanion.insert(
-            key: 'memory.extraction.enabled',
-            value: '0',
-            updatedAt: now.millisecondsSinceEpoch,
-          ),
-        );
-    await source.customStatement(
-      'INSERT INTO memory_items(id,layer,topic_id,content,certainty,importance,'
-      'created_at,updated_at,expires_at,forgotten,user_edited,source_kind,'
-      'source_ref,goal_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-      [
-        'memory',
-        'semantic',
-        null,
-        '喜欢先理解调用链',
-        'stated',
-        60,
-        now.millisecondsSinceEpoch,
-        now.millisecondsSinceEpoch,
-        null,
-        0,
-        1,
-        'user',
-        null,
-        null,
-      ],
-    );
+    final knowledge = DriftAssistantKnowledgeRepository(source);
+    try {
+      await knowledge.saveAutoLearningEnabled(false);
+      await knowledge.upsertNote(
+        scopeKind: KnowledgeScopeKind.personal,
+        title: '学习偏好',
+        contentMd: '喜欢先理解调用链',
+        origin: NoteOrigin.userManual,
+        actor: KnowledgeActor.userManual,
+      );
+    } finally {
+      await knowledge.close();
+    }
     final session = await DriftSessionStore(source).create('conversation');
     await session.append('session_created', {
       'id': 'conversation',
@@ -316,6 +301,7 @@ void main() {
     );
     await importer.restore(preview, {
       BackupSection.business,
+      BackupSection.memory,
       BackupSection.assistant,
     });
     expect(await targetMissions.reader.findAllDetails(), hasLength(2));
@@ -333,15 +319,16 @@ void main() {
       (await target.select(target.records).get()).single.content,
       '完整文字\n含引号与逗号，; 和 emoji 📘',
     );
-    final restoredMemory =
-        (await target.select(target.memoryItems).get()).single;
-    expect(restoredMemory.content, '喜欢先理解调用链');
-    expect(restoredMemory.layer, 'semantic');
-    expect(restoredMemory.sourceKind, 'user');
-    expect(restoredMemory.importance, 60);
-    expect(restoredMemory.userEdited, true);
+    final restoredMemory = await target.select(target.assistantNotes).getSingle();
+    expect(restoredMemory.title, '学习偏好');
+    expect(restoredMemory.contentMd, '喜欢先理解调用链');
+    expect(restoredMemory.scopeKind, KnowledgeScopeKind.personal.code);
+    expect(restoredMemory.origin, NoteOrigin.userManual.code);
+    expect(restoredMemory.revision, 1);
     expect(restoredMemory.forgotten, false);
-    expect((await target.select(target.appSettings).get()).single.value, '0');
+    final setting = await target.select(target.appSettings).getSingle();
+    expect(setting.key, DriftAssistantKnowledgeRepository.autoLearningSettingKey);
+    expect(setting.value, '0');
     final session =
         (await target.select(target.assistantSessions).get()).single;
     expect(session.writerToken, isNull);

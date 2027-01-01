@@ -11,7 +11,6 @@ import 'package:flutter/services.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/colors.dart';
 import '../../../domain/entities/proactive_inbox.dart';
-import '../../../application/assistant/assistant_controller.dart';
 import '../../../application/assistant/assistant_planning_scope.dart';
 import '../../../application/assistant/assistant_media.dart';
 import '../shared/assistant_turn_content.dart';
@@ -827,9 +826,7 @@ class AssistantLauncherState extends State<AssistantLauncher>
                                   avatar: controller.persona.avatar,
                                   customAvatarBase64:
                                       controller.persona.customAvatarBase64,
-                                  size:
-                                      controller.persona.avatar ==
-                                          AssistantAvatar.spark
+                                  size: controller.persona.hasAvatarImage
                                       ? constraints.biggest.shortestSide
                                       : AppMetrics.iconLg,
                                   color: context.appColors.onPrimary,

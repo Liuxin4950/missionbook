@@ -1,93 +1,84 @@
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/data/local/app_database.dart';
-import 'package:mission_book/data/repositories/drift_memory_repository.dart';
+import 'package:mission_book/data/repositories/drift_assistant_knowledge_repository.dart';
+import 'package:mission_book/domain/entities/assistant_knowledge.dart';
 
 void main() {
-  test('关闭并重开数据库后仍使用原清单和原用户消息完成清理', () async {
+  test('重启后按已确认的编号和版本忘记，清除正文和来源，旧版本不能覆盖', () async {
     final directory = await Directory.systemTemp.createTemp(
       'missionbook-memory-',
     );
     final file = File('${directory.path}/test.sqlite');
-    var database = AppDatabase(executor: NativeDatabase(file));
+    var db = AppDatabase(executor: NativeDatabase(file));
+    var repository = DriftAssistantKnowledgeRepository(db);
+    Future<void> reopen() async {
+      await repository.close();
+      await db.close();
+      db = AppDatabase(executor: NativeDatabase(file));
+      repository = DriftAssistantKnowledgeRepository(db);
+    }
+
     try {
-      var repository = DriftMemoryRepository(database);
-      await database
-          .into(database.assistantSessions)
-          .insert(
-            AssistantSessionsCompanion.insert(
-              id: 'session',
-              title: '测试',
-              createdAt: 1,
-              updatedAt: 1,
-            ),
-          );
-      await database
-          .into(database.assistantSessionRecords)
-          .insert(
-            AssistantSessionRecordsCompanion.insert(
-              sessionId: 'session',
-              sequence: 0,
-              timestamp: 1,
-              type: 'message_added',
-              data: jsonEncode({
-                'message': {
-                  'id': 'user',
-                  'role': 'user',
-                  'content': [
-                    {'type': 'text', 'text': '删除第1条'},
-                  ],
-                },
-              }),
-            ),
-          );
-      await repository.saveMemory({
-        'id': 'memory',
-        'content': '测试事实',
-        'layer': 'semantic',
-        'certainty': 'stated',
-        'topic': '主题',
-        'sourceKind': 'user',
-      });
-      await repository.selectMemory(
-        sessionId: 'session',
-        selectionId: 'selection',
+      final created = await repository.upsertNote(
+        scopeKind: KnowledgeScopeKind.personal,
+        title: '读书习惯',
+        contentMd: '清晨读书',
+        origin: NoteOrigin.userStated,
+        actor: KnowledgeActor.userStated,
+        sourceRefs: ['session:one'],
+        operationId: 'save',
       );
-      await database.close();
-
-      database = AppDatabase(executor: NativeDatabase(file));
-      repository = DriftMemoryRepository(database);
-      final result = await repository.forgetSelection(
-        sessionId: 'session',
-        sourceMessageId: 'user',
-        selectionId: 'selection',
-        itemIds: ['1'],
-        operationId: 'operation',
+      await reopen();
+      final forgotten = await repository.forgetNote(
+        id: created.noteId,
+        expectedRevision: created.revision,
+        actor: KnowledgeActor.userStated,
+        operationId: 'forget',
       );
-      expect(result['status'], 'success');
-      expect(
-        (await database.select(database.memoryItems).get()).single.forgotten,
-        isTrue,
-      );
-      await database.close();
-
-      database = AppDatabase(executor: NativeDatabase(file));
-      repository = DriftMemoryRepository(database);
-      expect(
-        await repository.forgetSelection(
-          sessionId: 'session',
-          sourceMessageId: 'user',
-          selectionId: 'selection',
-          itemIds: ['1'],
-          operationId: 'operation',
+      expect(forgotten.status, 'forgotten');
+      await reopen();
+      final row = await db.select(db.assistantNotes).getSingle();
+      expect(row.forgotten, true);
+      expect(row.title, isEmpty);
+      expect(row.contentMd, isEmpty);
+      expect(row.sourceRefsJson, '[]');
+      expect(await repository.listNotes(), isEmpty);
+      await expectLater(
+        repository.upsertNote(
+          scopeKind: KnowledgeScopeKind.personal,
+          title: '读书习惯',
+          contentMd: '晚饭后读书',
+          origin: NoteOrigin.aiObserved,
+          actor: KnowledgeActor.aiAuto,
         ),
-        result,
+        throwsA(
+          isA<KnowledgeConflictException>().having(
+            (e) => e.code,
+            'code',
+            'forgotten_note',
+          ),
+        ),
+      );
+      await expectLater(
+        repository.forgetNote(
+          id: created.noteId,
+          expectedRevision: created.revision,
+          actor: KnowledgeActor.userStated,
+        ),
+        throwsA(
+          isA<KnowledgeConflictException>().having(
+            (e) => e.code,
+            'code',
+            'revision_conflict',
+          ),
+        ),
       );
     } finally {
-      await database.close();
+      await repository.close();
+      await db.close();
       await directory.delete(recursive: true);
     }
   });

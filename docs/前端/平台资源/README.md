@@ -34,6 +34,8 @@
 | 系统托盘 | 无 | `WindowsSystemTray` | 无 |
 | 备份与文件导出 | 文件选择器放开空 MIME 至 4 GiB；原生文件另存为 | 原生文件对话框导出 | Blob + `<a download>` UTF-8 导出；同步基线存 `localStorage`；`DevelopmentArchiveStore.supportsWrite=false` 跳过开发档案恢复 |
 
+`syncAssistantOverlayPersona` 由 [assistant_overlay_appearance.dart](../../../missionbook-flutter/lib/data/assistant/assistant_overlay_appearance.dart) 发送名称、稳定头像标识、内置资源相对路径 `avatarAsset` 和可选的自定义缩略图。Android 更新偏好后刷新悬浮球，优先解码自定义图片，其次读取 Flutter 资源，旧书祺设置没有路径时沿用原始资源。Windows 通过标识解析相同预设。
+
 平台端口（文件选择、设备信息、小组件外观设置存储）与诊断日志、错误提示见[设置与诊断](../设置与诊断/README.md)；客户端整体装配见[应用装配与导航](../应用装配与导航/README.md)；助手对话与待处理请求主流程见[助手与总结](../助手与总结/README.md)。
 
 ## 文件地图

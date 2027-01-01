@@ -15,12 +15,14 @@ import 'package:mission_book/data/local/app_database.dart';
 import 'package:mission_book/data/repositories/drift_assistant_knowledge_repository.dart';
 import 'package:mission_book/data/repositories/drift_goal_repository.dart';
 import 'package:mission_book/data/repositories/drift_mission_repository.dart';
+import 'package:mission_book/domain/calendar_date.dart';
 import 'package:mission_book/domain/entities/assistant_knowledge.dart';
 
 import '../../support/assistant_fakes.dart';
 import '../../support/service_fixtures.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   late AppDatabase database;
   late MissionService missions;
   late GoalService goals;
@@ -69,6 +71,89 @@ void main() {
     }
     throw StateError('等待持续目标状态超时');
   }
+
+  test('今天先做什么从当前身份和日程出发，用户委托后才启动计时', () async {
+    settings.permissionMode = AssistantPermissionMode.full;
+    final creation = missions.prepareCreation(
+      title: '独立完成第一道证明题',
+      scheduledDate: '2026-12-21',
+      timeZone: 'Asia/Shanghai',
+      plannedDurationMinutes: 25,
+    );
+    await missions.createPrepared(creation);
+    final id = creation.mission.id;
+    final model = ScriptedModel([
+      (_) => toolResponse('steps', 'skill', {'method': 'get', 'name': 'tasks'}),
+      (_) => toolResponse('today', 'mission', {
+        'method': 'get',
+        'scope': 'schedule',
+        'date': '2026-12-21',
+      }),
+      (_) => textResponse('先做第一道证明题，留 25 分钟独立写出证明。'),
+      (_) => toolResponse('start', 'mission', {
+        'method': 'post',
+        'scope': 'execution',
+        'missionId': id,
+        'type': 'START',
+      }),
+      (_) => textResponse('已开始计时'),
+    ]);
+    final assistant = makeController(model);
+    await assistant.initialize();
+    await assistant.send('你好，我今天先做什么？');
+    final first = model.requests.first;
+    expect(first.systemPrompt, assistant.systemPromptFor(assistant.persona));
+    expect(first.systemPrompt, startsWith('你是 MissionBook 内的助手，助手名称为 "书祺"'));
+    expect(first.systemPrompt, contains('目标督促伙伴'));
+    expect(first.systemPrompt, contains('第一个未完成步骤'));
+    expect(first.systemPrompt, isNot(contains('planningSchedule')));
+    expect(first.systemPrompt, isNot(contains('memory(method=')));
+    final skill = first.tools.singleWhere((t) => t.name == 'skill');
+    expect(skill.description, contains('今天先做什么'));
+    expect(skill.description, contains('接着上次做'));
+    final results = assistant.transcript
+        .whereType<ToolResultMessage>()
+        .toList();
+    expect(results.first.text, contains('type="START"'));
+    expect(results.last.isError, isFalse);
+    expect(results.last.text, contains('独立完成第一道证明题'));
+    expect((await missions.findDetail(missionId: id))!.events, isEmpty);
+    await assistant.send('开始刚才那项');
+    expect(
+      assistant.transcript.whereType<ToolResultMessage>().last.isError,
+      isFalse,
+    );
+    expect((await missions.findDetail(missionId: id))!.phase.name, 'running');
+  });
+
+  test('头像不覆盖自定义角色，单独问候不带工具，实质请求恢复工具', () async {
+    settings.persona = const AssistantPersona(
+      name: '小舟',
+      userAddress: '林同学',
+      avatar: AssistantAvatar.gemini,
+      customRole: '陪我读历史，先听我说，不要催进度。',
+    );
+    final model = ScriptedModel([
+      (_) => textResponse('你好呀'),
+      (_) => textResponse('我们接着读。'),
+    ]);
+    final assistant = makeController(model);
+    await assistant.initialize();
+    await assistant.send('你好');
+    expect(model.requests.single.tools, isEmpty);
+    await assistant.send('接着上次做');
+    final request = model.requests.last;
+    expect(request.tools.map((t) => t.name), contains('planningGoal'));
+    expect(request.systemPrompt, contains('小舟'));
+    expect(request.systemPrompt, contains('林同学'));
+    expect(request.systemPrompt, contains('先听我说，不要催进度'));
+    expect(request.systemPrompt, isNot(contains('目标督促伙伴')));
+    expect(request.systemPrompt, isNot(contains('Gemini')));
+    expect(
+      request.messages.whereType<ContextMessage>().map((m) => m.text).join(),
+      contains('近期聊天摘要未开启'),
+    );
+  });
 
   test('planningGoal update 经授权准备后保留 method 并成功写入步骤', () async {
     final model = ScriptedModel([
@@ -214,6 +299,297 @@ void main() {
     final result = assistant.transcript.whereType<ToolResultMessage>().single;
     expect(result.isError, isFalse);
     expect(result.errorCode, isNull);
+  });
+
+  test('首轮能发现定时指南，读取、创建、改期、暂停和删除使用同一条记录', () async {
+    settings.permissionMode = AssistantPermissionMode.full;
+    final repo = DriftAssistantKnowledgeRepository(database);
+    addTearDown(repo.close);
+    final schedules = PlanningScheduleService(
+      store: MemoryPlanningScheduleStore(),
+      onDeliver: (_) async {},
+      clock: () => DateTime(2026, 12, 21, 10),
+    );
+    addTearDown(schedules.dispose);
+    final model = ScriptedModel([
+      (_) => toolResponse('guide', 'skill', {
+        'method': 'get',
+        'name': 'planning-schedule',
+      }),
+      (_) => toolResponse('new', 'planningSchedule', {
+        'method': 'post',
+        'title': '工作日复盘',
+        'prompt': '检查今日任务进度',
+        'kind': 'weekly',
+        'hour': 20,
+        'weekdays': [1, 2, 3, 4, 5],
+      }),
+      (_) => textResponse('创建完成'),
+      (_) => toolResponse('list', 'planningSchedule', {'method': 'get'}),
+      (_) => toolResponse('edit', 'planningSchedule', {
+        'method': 'update',
+        'taskId': schedules.tasks.single.id,
+        'title': '晨间复盘',
+        'kind': 'daily',
+        'hour': 8,
+        'minute': 30,
+      }),
+      (_) => textResponse('已调整'),
+      (_) => toolResponse('pause', 'planningSchedule', {
+        'method': 'update',
+        'taskId': schedules.tasks.single.id,
+        'enabled': false,
+      }),
+      (_) => textResponse('已停用'),
+      (_) => toolResponse('remove', 'planningSchedule', {
+        'method': 'delete',
+        'taskId': schedules.tasks.single.id,
+      }),
+      (_) => textResponse('已移除'),
+    ]);
+    final assistant = makeController(
+      model,
+      planningSchedules: schedules,
+      knowledge: AssistantKnowledgeService(repo),
+    );
+    await assistant.initialize();
+    await assistant.send('每个工作日晚上八点提醒我复盘');
+    final first = model.requests.first;
+    expect(first.systemPrompt, contains('planningSchedule'));
+    expect(first.systemPrompt, contains('跨会话'));
+    expect(
+      first.tools.singleWhere((t) => t.name == 'skill').description,
+      contains('planning-schedule'),
+    );
+    final context = first.messages
+        .whereType<ContextMessage>()
+        .map((m) => m.text)
+        .join();
+    final times = RegExp(r'(?:宿主当前时间：|设备本地时间 )([^。]+)').allMatches(context);
+    expect(times, hasLength(2));
+    for (final time in times) {
+      expect(parseZonedInstant(time[1]!, 'runAt'), DateTime.utc(2026, 12, 21));
+    }
+    final results = assistant.transcript
+        .whereType<ToolResultMessage>()
+        .toList();
+    expect(results.first.text, contains('intervalMinutes'));
+    final task = schedules.tasks.single;
+    expect(task.sessionId, assistant.currentSessionId);
+    expect(task.nextRunAt, DateTime(2026, 12, 21, 20).toUtc());
+    final receipt = jsonDecode(results.last.text)['task'];
+    expect(receipt['taskId'], task.id);
+    expect(
+      parseZonedInstant(receipt['nextRunLocal'] as String, 'runAt'),
+      task.nextRunAt,
+    );
+    await assistant.send('改到每天早上八点半');
+    final edited = schedules.tasks.single;
+    expect(edited.id, task.id);
+    expect(edited.weekdays, isEmpty);
+    expect(edited.prompt, task.prompt);
+    expect(edited.title, '晨间复盘');
+    expect(edited.enabled, isTrue);
+    expect(edited.nextRunAt, DateTime(2026, 12, 22, 8, 30).toUtc());
+    await assistant.send('暂停该提醒');
+    expect(schedules.tasks.single.enabled, isFalse);
+    expect(schedules.tasks.single.nextRunAt, isNull);
+    await assistant.send('删除它');
+    expect(schedules.tasks, isEmpty);
+  });
+
+  test('定时任务授权等待期间，设置页修改过的内容不能被旧提案删除', () async {
+    final schedules = PlanningScheduleService(
+      store: MemoryPlanningScheduleStore(),
+      onDeliver: (_) async {},
+    );
+    addTearDown(schedules.dispose);
+    final task = await schedules.create(
+      sessionId: 'default',
+      title: '晚间复盘',
+      prompt: '提醒复盘',
+      kind: PlanningScheduleKind.daily,
+      hour: 20,
+    );
+    final model = ScriptedModel([
+      (_) => toolResponse('delete-task', 'planningSchedule', {
+        'method': 'delete',
+        'taskId': task.id,
+      }),
+      (_) => textResponse('请重新核对'),
+    ]);
+    final assistant = makeController(model, planningSchedules: schedules);
+    await assistant.initialize();
+    final sending = assistant.send('删除晚间复盘');
+    await waitFor(
+      () => assistant.operations.any(
+        (o) => o.status == AssistantOperationStatus.waitingConfirmation,
+      ),
+    );
+    expect(assistant.operations.single.targetTitle, contains('晚间复盘'));
+    await schedules.update(taskId: task.id, title: '每日检查');
+    expect(assistant.confirmProposal('delete-task'), isNull);
+    await sending;
+    expect(
+      assistant.transcript.whereType<ToolResultMessage>().last.isError,
+      isTrue,
+    );
+    expect(schedules.tasks.single.title, '每日检查');
+  });
+
+  test('无时区、错误日期和过去的定时均明确拒绝，不能报保存成功', () async {
+    settings.permissionMode = AssistantPermissionMode.full;
+    final schedules = PlanningScheduleService(
+      store: MemoryPlanningScheduleStore(),
+      onDeliver: (_) async {},
+      clock: () => DateTime.utc(2026, 12, 21),
+    );
+    addTearDown(schedules.dispose);
+    final model = ScriptedModel([
+      for (final at in [
+        '2030-02-01T12:30',
+        '2030-02-31T12:30:00Z',
+        '2020-01-01T12:00:00Z',
+      ])
+        (_) => toolResponse('bad-$at', 'planningSchedule', {
+          'method': 'post',
+          'title': '错误时刻',
+          'prompt': '提醒',
+          'kind': 'at',
+          'runAt': at,
+        }),
+      (_) => textResponse('没有创建'),
+    ]);
+    final assistant = makeController(model, planningSchedules: schedules);
+    await assistant.initialize();
+    await assistant.send('设置一个提醒');
+    expect(schedules.tasks, isEmpty);
+    expect(
+      assistant.transcript.whereType<ToolResultMessage>().map(
+        (m) => m.errorCode,
+      ),
+      ['invalid_input', 'invalid_input', 'invalid_input'],
+    );
+  });
+
+  test('半小时后跟进能查日程，到期指令不能作为批量排期的用户原话', () async {
+    settings.permissionMode = AssistantPermissionMode.full;
+    var now = DateTime.utc(2026, 12, 21);
+    late AssistantController assistant;
+    final schedules = PlanningScheduleService(
+      store: MemoryPlanningScheduleStore(),
+      clock: () => now,
+      onDeliver: (task) => assistant.deliverScheduledTask(task),
+    );
+    addTearDown(schedules.dispose);
+    const instruction = '检查今日任务并建议下一步';
+    final model = ScriptedModel([
+      (_) => toolResponse('after', 'planningSchedule', {
+        'method': 'post',
+        'title': '进度检查',
+        'prompt': instruction,
+        'kind': 'after',
+        'intervalMinutes': 30,
+      }),
+      (_) => textResponse('已安排。'),
+      (_) => toolResponse('check', 'mission', {
+        'method': 'get',
+        'scope': 'schedule',
+        'date': '2026-12-21',
+      }),
+      (_) => toolResponse('unbound', 'mission', {
+        'method': 'post',
+        'scope': 'plan',
+        'title': '自动保存',
+        'intent': 'EXECUTE',
+        'executionBasis': instruction,
+        'items': [
+          {
+            'itemId': 'new',
+            'kind': 'CREATE',
+            'title': '补练习题',
+            'scheduledDate': '2026-12-21',
+            'plannedMinutes': 20,
+          },
+        ],
+      }),
+      (_) => textResponse('已检查日程，未新增任务。'),
+    ]);
+    assistant = makeController(model, planningSchedules: schedules);
+    await assistant.initialize();
+    await assistant.send('半小时后帮我看看进度');
+    now = now.add(const Duration(minutes: 29));
+    await schedules.checkDueTasks();
+    expect(model.requests, hasLength(2));
+    now = now.add(const Duration(minutes: 1));
+    await schedules.checkDueTasks();
+    expect(
+      model.requests[2].messages.whereType<UserMessage>().last.text,
+      contains(instruction),
+    );
+    final results = assistant.transcript
+        .whereType<ToolResultMessage>()
+        .toList();
+    expect(results[1].isError, isFalse);
+    expect(results[2].errorCode, 'invalid_execution_basis');
+    expect(await database.select(database.missions).get(), isEmpty);
+    expect(schedules.tasks.single.enabled, isFalse);
+    expect(schedules.tasks.single.history, hasLength(1));
+  });
+
+  test('到点时不抢走其他会话，切回后投递且不递归建任务', () async {
+    settings.permissionMode = AssistantPermissionMode.full;
+    var now = DateTime(2026, 12, 21, 9);
+    late AssistantController assistant;
+    final schedules = PlanningScheduleService(
+      store: MemoryPlanningScheduleStore(),
+      clock: () => now,
+      onDeliver: (task) => assistant.deliverScheduledTask(task),
+    );
+    addTearDown(schedules.dispose);
+    final model = ScriptedModel([
+      (_) => textResponse('第一会话'),
+      (_) => textResponse('第二会话'),
+      (_) => toolResponse('recursive', 'planningSchedule', {
+        'method': 'post',
+        'title': '再次提醒',
+        'kind': 'after',
+        'intervalMinutes': 1,
+        'prompt': '起身',
+      }),
+      (_) => textResponse('现在该休息了'),
+    ]);
+    assistant = makeController(model, planningSchedules: schedules);
+    await assistant.initialize();
+    await assistant.send('打开第一会话');
+    final target = assistant.currentSessionId!;
+    await schedules.create(
+      sessionId: target,
+      title: '休息',
+      prompt: '请起身',
+      kind: PlanningScheduleKind.after,
+      intervalMinutes: 10,
+    );
+    await assistant.startNewSession();
+    await assistant.send('打开第二会话');
+    now = now.add(const Duration(minutes: 11));
+    await schedules.checkDueTasks();
+    expect(schedules.tasks.single.history.single.succeeded, isTrue);
+    expect(assistant.currentSessionId, isNot(target));
+    expect(model.requests, hasLength(2));
+    await assistant.openConversation(target);
+    await waitFor(() => model.requests.length >= 4 && !assistant.isBusy);
+    expect(
+      model.requests[2].messages.whereType<UserMessage>().last.text,
+      contains('请起身'),
+    );
+    expect(
+      assistant.transcript.whereType<ToolResultMessage>().last.isError,
+      isTrue,
+    );
+    expect(schedules.tasks.single.enabled, isFalse);
+    await schedules.checkDueTasks();
+    expect(model.requests, hasLength(4));
   });
 
   test('AI 主动调用 planningGoal(start/update/verify) 无需 /goal 且不触发自动续轮', () async {

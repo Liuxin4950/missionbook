@@ -102,8 +102,10 @@ void main() {
       autoInstallPortableNode: true,
       runtimeDirResolver: () async => temp.path,
       environment: const {},
-      fileExists: (path) =>
-          path.startsWith(temp.path) && File(path).existsSync(),
+      fileExists: (path) {
+        final local = path.replaceAll('\\', Platform.pathSeparator);
+        return local.startsWith(temp.path) && File(local).existsSync();
+      },
       runProcess: (exe, args, {environment, workingDirectory}) async {
         if (args.contains('--version')) {
           return ProcessResult(1, 0, exe.endsWith('node.exe') ? 'v24.13.0' : '0.3.2', '');
@@ -113,7 +115,7 @@ void main() {
       startProcess: (exe, args, {environment, workingDirectory}) async {
         // 模拟 npm install 成功落盘 @deepseek-ai/dsh。
         final bin = File(
-          '${temp.path}\\node_modules\\@deepseek-ai\\dsh\\lib\\bin.js',
+          [temp.path, 'node_modules', '@deepseek-ai', 'dsh', 'lib', 'bin.js'].join(Platform.pathSeparator),
         );
         await bin.parent.create(recursive: true);
         await bin.writeAsString('// dsh');

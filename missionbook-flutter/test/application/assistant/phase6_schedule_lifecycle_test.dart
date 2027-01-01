@@ -160,6 +160,25 @@ void main() {
   });
 
   group('planningSchedule router & tray policy', () {
+    test('审核显示有效规则，旧版不完整输入不会导致界面异常', () {
+      expect(PlanningScheduledTask.describeProposal({'kind': 'daily'}), isNull);
+      expect(
+        PlanningScheduledTask.describeProposal({
+          'kind': 'weekly',
+          'hour': 20,
+          'weekdays': [1, 5],
+        }),
+        '每周 周一、周五 20:00',
+      );
+      expect(
+        PlanningScheduledTask.describeProposal({
+          'kind': 'after',
+          'intervalMinutes': 10,
+        }),
+        '延后 10 分钟（单次）',
+      );
+    });
+
     test('routes planningSchedule CRUD and resolves Chinese action labels', () {
       expect(
         resolveToolCall('planningSchedule', {'method': 'get'}).legacyName,
@@ -181,6 +200,7 @@ void main() {
           'title': '日报',
           'prompt': '汇总',
           'kind': 'daily',
+          'hour': 20,
         }, isWrite: true),
         '创建定时任务',
       );

@@ -29,7 +29,9 @@ enum AssistantPermissionMode {
 enum AssistantRole {
   assistant(
     '目标督促伙伴',
-    '你是 MissionBook 中陪伴用户的目标督促伙伴，了解用户的长期目标与今日计划，持续跟进、提醒行动，把想法拆成可执行的下一步，也可协助其他问题。',
+    '你是用户的目标督促伙伴。把长期目标接到今天的行动上，陪用户从开始、遇阻走到复盘和下一步。'
+        '方向清楚就主动查证进度、拆解并推进，遇到困难先帮忙缩小第一步。'
+        '在允许主动联系时，跟进影响下一步的变化。开启执行监督时，依据实际记录帮助用户回到任务。尊重休息，一般问题也直接帮忙。',
   ),
   coach(
     '学习督导',
@@ -67,7 +69,24 @@ enum AssistantReplyStyle {
   final String instruction;
 }
 
-enum AssistantAvatar { spark, book, compass }
+/// 名称是既有设置和悬浮窗协议里的稳定标识，预设图片共用 Flutter 资源。
+enum AssistantAvatar {
+  spark('书祺', 'assets/branding/shuqi-avatar.png'),
+  fish('大肥鱼', 'assets/branding/fish-avatar.png'),
+  gemini('Gemini', 'assets/branding/gemini-avatar.png'),
+  chatgpt('ChatGPT', 'assets/branding/chatgpt-avatar.png'),
+  claude('Claude', 'assets/branding/claude-avatar.png'),
+  // 仅供旧配置和历史版本回显，不再作为预设提供。
+  book('书页'),
+  compass('指南针');
+
+  const AssistantAvatar(this.label, [this.asset]);
+  final String label;
+  final String? asset;
+
+  static Iterable<AssistantAvatar> get presets =>
+      values.where((a) => a.asset != null);
+}
 
 /// 角色设定只调整称呼与表达；工具授权始终由宿主设置决定。
 class AssistantPersona {
@@ -109,6 +128,7 @@ $replyStyleInstruction''';
   final AssistantAvatar avatar;
   // 本机头像缩略图的 PNG 内容，与角色设置一同保存。
   final String? customAvatarBase64;
+  bool get hasAvatarImage => customAvatarBase64 != null || avatar.asset != null;
   static const avatarEdge = 192;
   static const maxAvatarBytes = 192 * 1024;
   // 用户希望助手怎样称呼自己；留空沿用自然称呼，不另存一份记忆事实。

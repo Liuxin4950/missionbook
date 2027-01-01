@@ -350,17 +350,25 @@ class AssistantOverlayService : Service() {
             clipToOutline = true
         }
         val custom = prefs.getString("persona_custom_avatar", null)
+        val preset = prefs.getString("persona_avatar", "spark")
+        // 初次启动和旧版偏好尚未同步资源路径时仍显示默认头像。
+        val asset = prefs.getString("persona_avatar_asset", null)
+            ?: "assets/branding/shuqi-avatar.png".takeIf { preset == "spark" }
         val bitmap = try {
             if (custom != null) {
                 val bytes = Base64.decode(custom, Base64.DEFAULT)
                 BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-            } else if (prefs.getString("persona_avatar", "spark") == "spark") {
-                assets.open("flutter_assets/assets/branding/shuqi-avatar.png").use { BitmapFactory.decodeStream(it) }
+            } else if (asset != null) {
+                assets.open("flutter_assets/$asset").use {
+                    BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply {
+                        inSampleSize = 4
+                    })
+                }
             } else null
         } catch (error: Exception) { Log.w(TAG, "读取悬浮头像失败", error); null }
         if (bitmap != null) avatar.setImageBitmap(bitmap)
         else {
-            avatar.setImageResource(if (prefs.getString("persona_avatar", "spark") == "compass") R.drawable.assistant_compass else R.drawable.assistant_book)
+            avatar.setImageResource(if (preset == "compass") R.drawable.assistant_compass else R.drawable.assistant_book)
             avatar.setPadding(dp(8), dp(8), dp(8), dp(8))
         }
         label.addView(avatar, FrameLayout.LayoutParams(-1, -1))

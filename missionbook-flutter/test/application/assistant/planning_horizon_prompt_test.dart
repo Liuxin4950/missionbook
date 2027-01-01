@@ -26,13 +26,15 @@ void main() {
   test('常驻提示不包含规划教程，按需加载保留规划依据与范围约束', () async {
     final prompt = buildAssistantSystemPrompt(const AssistantPersona());
     expect(prompt, isNot(contains(firstRound)));
-    final skills = planningSkills(hasContextTools: true);
+    final skills = planningSkills(hasContextTools: true, hasScheduleTool: true);
     final section = await skills.read('planning');
     expect(section, contains(firstRound));
     expect(section, contains(reviewDriven));
     expect(section, contains(userOverride));
     for (final skill in skills.skills) {
-      expect(await skill.load(), contains('name: ${skill.name}\n'));
+      final guide = await skill.load();
+      expect(guide, contains('name: ${skill.name}\n'));
+      expect(guide, contains('description: ${skill.description}\n'));
     }
     expect(skills.read('../planning'), throwsA(anything));
     expect(planningSkills(hasContextTools: false)['memory'], isNull);

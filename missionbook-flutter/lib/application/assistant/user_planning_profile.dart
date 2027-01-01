@@ -48,26 +48,22 @@ class UserPlanningProfileBuilder {
         // 同目标估时失败不影响全局统计与知识上下文返回。
       }
     }
-    KnowledgeContextResult? knowledgeContext;
-    if (_knowledge != null) {
-      try {
-        knowledgeContext = await _knowledge.assembleContext(
-          goalId: goalId,
-          topic: topic,
-          tokenBudget: includeSkillBodies
-              ? AssistantKnowledgeService.defaultProactiveTokenBudget
-              : AssistantKnowledgeService.defaultTokenBudget,
-          includeSkillCatalog: true,
-          includeSkillBodies: includeSkillBodies,
-          requestedSkillNames: requestedSkillNames,
-        );
-      } catch (_) {
-        // 笔记与技能读取失败不影响客观执行统计返回。
-      }
-    }
+    final knowledgeContext = await _knowledge?.assembleContext(
+      goalId: goalId,
+      topic: topic,
+      tokenBudget: includeSkillBodies
+          ? AssistantKnowledgeService.defaultProactiveTokenBudget
+          : AssistantKnowledgeService.defaultTokenBudget,
+      includeSkillBodies: includeSkillBodies,
+      requestedSkillNames: requestedSkillNames,
+    );
     return {
       'telemetry': telemetry,
       'goalTelemetry': ?goalTelemetry,
+      if (knowledgeContext != null) ...{
+        'memoryState': knowledgeContext.modelGuidance,
+        'autoLearningEnabled': knowledgeContext.autoLearningEnabled,
+      },
       if (knowledgeContext != null && !knowledgeContext.isEmpty)
         'knowledge': knowledgeContext.blocks,
       if (knowledgeContext != null)

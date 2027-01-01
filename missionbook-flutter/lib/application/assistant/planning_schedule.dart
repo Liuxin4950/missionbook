@@ -3,6 +3,9 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../domain/calendar_date.dart';
+import '../errors/user_error_message.dart';
+
 /// 规划模式定时任务触发周期类型。
 enum PlanningScheduleKind {
   after('延后一次'),
@@ -38,10 +41,9 @@ class PlanningScheduleDelivery {
     final atRaw = map['triggeredAt'] as String?;
     final summary = map['summary'] as String?;
     if (atRaw == null || summary == null) return null;
-    final at = DateTime.tryParse(atRaw);
-    if (at == null) return null;
+    if (map['succeeded'] is! bool) return null;
     return PlanningScheduleDelivery(
-      triggeredAt: at.toUtc(),
+      triggeredAt: parseZonedInstant(atRaw, '投递时间'),
       succeeded: map['succeeded'] == true,
       summary: summary,
     );
@@ -66,7 +68,7 @@ class PlanningScheduledTask {
     List<PlanningScheduleDelivery> history = const [],
     DateTime? createdAt,
   }) : id = id ?? 'psched-${const Uuid().v4()}',
-       weekdays = List.unmodifiable(weekdays),
+       weekdays = List.unmodifiable(weekdays.toSet().toList()..sort()),
        history = List.unmodifiable(history),
        createdAt = (createdAt ?? DateTime.now()).toUtc();
 
@@ -78,9 +80,11 @@ class PlanningScheduledTask {
   final int? intervalMinutes;
   final int? hour;
   final int? minute;
+
   /// ISO 星期 1（周一）.. 7（周日）。
   final List<int> weekdays;
   final bool enabled;
+
   /// `kind == at` 的原始单次目标时间，停用后再启用不会丢失。
   final DateTime? oneShotAt;
   final DateTime? nextRunAt;
@@ -93,19 +97,93 @@ class PlanningScheduledTask {
       kind == PlanningScheduleKind.daily ||
       kind == PlanningScheduleKind.weekly;
 
-  String get scheduleSummary {
+  bool sameRule(PlanningScheduledTask other) =>
+      kind == other.kind &&
+      intervalMinutes == other.intervalMinutes &&
+      hour == other.hour &&
+      (minute ?? 0) == (other.minute ?? 0) &&
+      listEquals(weekdays, other.weekdays) &&
+      oneShotAt == other.oneShotAt;
+
+  PlanningScheduledTask scheduledAfter(DateTime now, {DateTime? keepTime}) {
+    if (sessionId.trim().isEmpty) throw ArgumentError('请选择投递会话');
+    if (title.isEmpty || title.runes.length > 120) {
+      throw ArgumentError('定时任务标题需在 1–120 字之间');
+    }
+    if (prompt.isEmpty) throw ArgumentError('定时任务执行指令不能为空');
+    final next =
+        keepTime ??
+        computeNextScheduleRun(
+          kind: kind,
+          after: now,
+          intervalMinutes: intervalMinutes,
+          hour: hour,
+          minute: minute,
+          weekdays: weekdays,
+          oneShotAt: oneShotAt,
+        );
+    if (enabled && next == null) {
+      throw ArgumentError('单次定时必须指定未来时间，请重新设置 runAt');
+    }
+    return copyWith(nextRunAt: next, clearNextRunAt: !enabled);
+  }
+
+  String get scheduleSummary => _describe(
+    kind,
+    intervalMinutes: intervalMinutes,
+    hour: hour,
+    minute: minute,
+    weekdays: weekdays,
+    at: oneShotAt?.toLocal(),
+  );
+
+  /// 授权卡和管理页共用同一套时间格式，历史消息可能缺少完整规则。
+  static String? describeProposal(Map<String, Object?> input) {
+    final kind = PlanningScheduleKind.values
+        .where((k) => k.name == input['kind'])
+        .firstOrNull;
+    if (kind == null) return null;
+    final rawDays = input['weekdays'];
+    final at = input['runAt'];
+    if (kind == PlanningScheduleKind.at) return at is String ? at : null;
+    final interval = input['intervalMinutes'];
+    final hour = input['hour'];
+    final minute = input['minute'];
+    if (kind == PlanningScheduleKind.every ||
+        kind == PlanningScheduleKind.after) {
+      if (interval is! int) return null;
+    } else if (hour is! int || (minute != null && minute is! int)) {
+      return null;
+    }
+    return _describe(
+      kind,
+      intervalMinutes: interval is int ? interval : null,
+      hour: hour is int ? hour : null,
+      minute: minute is int ? minute : null,
+      weekdays: rawDays is List ? rawDays.whereType<int>().toList() : const [],
+    );
+  }
+
+  static String _describe(
+    PlanningScheduleKind kind, {
+    int? intervalMinutes,
+    int? hour,
+    int? minute,
+    required List<int> weekdays,
+    DateTime? at,
+  }) {
     String hhmm(int h, int m) =>
         '${h.toString().padLeft(2, '0')}:${m.toString().padLeft(2, '0')}';
     return switch (kind) {
-      PlanningScheduleKind.after => '延后 ${intervalMinutes ?? 1} 分钟（单次）',
+      PlanningScheduleKind.after => '延后 $intervalMinutes 分钟（单次）',
       PlanningScheduleKind.at =>
-        nextRunAt == null
+        at == null
             ? '单次定时'
-            : '${nextRunAt!.toLocal().month}/${nextRunAt!.toLocal().day} ${hhmm(nextRunAt!.toLocal().hour, nextRunAt!.toLocal().minute)}（单次）',
-      PlanningScheduleKind.every => '每 ${intervalMinutes ?? 60} 分钟循环',
-      PlanningScheduleKind.daily => '每天 ${hhmm(hour ?? 9, minute ?? 0)}',
+            : '${calendarDate(at)} ${hhmm(at.hour, at.minute)}（单次）',
+      PlanningScheduleKind.every => '每 $intervalMinutes 分钟循环',
+      PlanningScheduleKind.daily => '每天 ${hhmm(hour!, minute ?? 0)}',
       PlanningScheduleKind.weekly =>
-        '每周 ${_weekdayLabels(weekdays)} ${hhmm(hour ?? 9, minute ?? 0)}',
+        '每周 ${_weekdayLabels(weekdays)} ${hhmm(hour!, minute ?? 0)}',
     };
   }
 
@@ -175,52 +253,57 @@ class PlanningScheduledTask {
     if (id.isEmpty || sessionId.isEmpty || title.isEmpty || prompt.isEmpty) {
       return null;
     }
-    final kind =
-        PlanningScheduleKind.values
-            .where((k) => k.name == map['kind'])
-            .firstOrNull ??
-        PlanningScheduleKind.every;
-    final rawDays = map['weekdays'];
-    final rawHistory = map['history'];
-    return PlanningScheduledTask(
+    final kind = PlanningScheduleKind.values
+        .where((k) => k.name == map['kind'])
+        .firstOrNull;
+    if (kind == null || map['enabled'] is! bool) return null;
+    final rawDays = (map['weekdays'] as List?)?.cast<int>() ?? const <int>[];
+    final history = <PlanningScheduleDelivery>[];
+    for (final item in map['history'] as List? ?? const []) {
+      final entry = PlanningScheduleDelivery.fromJson(item);
+      if (entry == null) return null;
+      history.add(entry);
+    }
+    DateTime? time(String key) {
+      final value = map[key] as String?;
+      return value == null ? null : parseZonedInstant(value, '定时时刻');
+    }
+
+    final created = time('createdAt');
+    final next = time('nextRunAt');
+    final enabled = map['enabled'] as bool;
+    if (created == null || (enabled && next == null)) return null;
+    // 旧版创建时允许省略部分规则，落盘时也省略。只在旧数据入口还原当时的行为。
+    final calendar =
+        kind == PlanningScheduleKind.daily ||
+        kind == PlanningScheduleKind.weekly;
+    final task = PlanningScheduledTask(
       id: id,
       sessionId: sessionId,
       title: title,
       prompt: prompt,
       kind: kind,
-      intervalMinutes: map['intervalMinutes'] is int
-          ? map['intervalMinutes']! as int
-          : null,
-      hour: map['hour'] is int ? map['hour']! as int : null,
-      minute: map['minute'] is int ? map['minute']! as int : null,
-      weekdays: rawDays is List
-          ? [
-              for (final d in rawDays)
-                if (d is int && d >= 1 && d <= 7) d,
-            ]
+      intervalMinutes: switch (kind) {
+        PlanningScheduleKind.after => map['intervalMinutes'] as int? ?? 1,
+        PlanningScheduleKind.every => map['intervalMinutes'] as int? ?? 60,
+        _ => null,
+      },
+      hour: calendar ? map['hour'] as int? ?? 9 : null,
+      minute: calendar ? map['minute'] as int? : null,
+      weekdays: kind == PlanningScheduleKind.weekly
+          ? (rawDays.isEmpty ? const [DateTime.monday] : rawDays)
           : const [],
-      enabled: map['enabled'] != false,
-      oneShotAt: map['oneShotAt'] is String
-          ? DateTime.tryParse(map['oneShotAt']! as String)?.toUtc()
-          : (kind == PlanningScheduleKind.at && map['nextRunAt'] is String
-                ? DateTime.tryParse(map['nextRunAt']! as String)?.toUtc()
-                : null),
-      nextRunAt: map['nextRunAt'] is String
-          ? DateTime.tryParse(map['nextRunAt']! as String)?.toUtc()
+      enabled: enabled,
+      oneShotAt: kind == PlanningScheduleKind.at
+          ? time('oneShotAt') ?? next
           : null,
-      lastRunAt: map['lastRunAt'] is String
-          ? DateTime.tryParse(map['lastRunAt']! as String)?.toUtc()
-          : null,
-      history: rawHistory is List
-          ? [
-              for (final h in rawHistory)
-                ?PlanningScheduleDelivery.fromJson(h),
-            ]
-          : const [],
-      createdAt: map['createdAt'] is String
-          ? DateTime.tryParse(map['createdAt']! as String)?.toUtc()
-          : null,
+      nextRunAt: next,
+      lastRunAt: time('lastRunAt'),
+      history: history,
+      createdAt: created,
     );
+    if (enabled) task.scheduledAfter(created);
+    return task;
   }
 }
 
@@ -235,22 +318,38 @@ DateTime? computeNextScheduleRun({
   DateTime? oneShotAt,
 }) {
   final nowLocal = after.toLocal();
+  if (kind == PlanningScheduleKind.daily ||
+      kind == PlanningScheduleKind.weekly) {
+    if (hour == null ||
+        hour < 0 ||
+        hour > 23 ||
+        (minute ?? 0) < 0 ||
+        (minute ?? 0) > 59) {
+      throw ArgumentError('请提供有效的 hour（0–23）与 minute（0–59）');
+    }
+  }
+  final m = minute ?? 0;
   switch (kind) {
     case PlanningScheduleKind.after:
-      final mins = (intervalMinutes ?? 1).clamp(1, 525600);
-      return after.toUtc().add(Duration(minutes: mins));
-    case PlanningScheduleKind.at:
-      if (oneShotAt == null) return null;
-      return oneShotAt.toUtc().isAfter(after.toUtc())
-          ? oneShotAt.toUtc()
-          : null;
     case PlanningScheduleKind.every:
-      final mins = (intervalMinutes ?? 60).clamp(1, 525600);
-      return after.toUtc().add(Duration(minutes: mins));
+      if (intervalMinutes == null ||
+          intervalMinutes < 1 ||
+          intervalMinutes > 525600) {
+        throw ArgumentError('intervalMinutes 必须为 1–525600 的整数');
+      }
+      return after.toUtc().add(Duration(minutes: intervalMinutes));
+    case PlanningScheduleKind.at:
+      if (oneShotAt == null) throw ArgumentError('请指定单次定时的 runAt');
+      return oneShotAt.isAfter(after) ? oneShotAt.toUtc() : null;
     case PlanningScheduleKind.daily:
-      final h = (hour ?? 9).clamp(0, 23);
-      final m = (minute ?? 0).clamp(0, 59);
-      var candidate = DateTime(nowLocal.year, nowLocal.month, nowLocal.day, h, m);
+      final h = hour!;
+      var candidate = DateTime(
+        nowLocal.year,
+        nowLocal.month,
+        nowLocal.day,
+        h,
+        m,
+      );
       if (!candidate.isAfter(nowLocal)) {
         candidate = DateTime(
           nowLocal.year,
@@ -262,12 +361,11 @@ DateTime? computeNextScheduleRun({
       }
       return candidate.toUtc();
     case PlanningScheduleKind.weekly:
-      final h = (hour ?? 9).clamp(0, 23);
-      final m = (minute ?? 0).clamp(0, 59);
-      final allowed = (weekdays.isEmpty ? const [1] : weekdays)
-          .where((d) => d >= 1 && d <= 7)
-          .toSet();
-      if (allowed.isEmpty) return null;
+      final h = hour!;
+      final allowed = weekdays.toSet();
+      if (allowed.isEmpty || allowed.any((d) => d < 1 || d > 7)) {
+        throw ArgumentError('每周定时需提供 weekdays，周一至周日为 1–7');
+      }
       for (var offset = 0; offset <= 7; offset++) {
         final day = DateTime(
           nowLocal.year,
@@ -324,12 +422,17 @@ class PlanningScheduleService extends ChangeNotifier {
   List<PlanningScheduledTask> _tasks = const [];
   final Set<String> _runningTaskIds = {};
   Timer? _timer;
-  bool _started = false;
+  Future<void>? _loading;
+  Future<void>? _saving;
+  bool _loaded = false;
   bool _disposed = false;
   bool _processingDue = false;
+  String? _error;
 
   List<PlanningScheduledTask> get tasks => _tasks;
   bool get hasEnabledTasks => _tasks.any((t) => t.enabled);
+  bool get loaded => _loaded;
+  String? get error => _error;
 
   List<PlanningScheduledTask> tasksForSession(String sessionId) => [
     for (final task in _tasks)
@@ -337,12 +440,81 @@ class PlanningScheduleService extends ChangeNotifier {
   ];
 
   Future<void> start() async {
-    if (_started || _disposed) return;
-    _started = true;
-    _tasks = List.unmodifiable(await _store.loadAll());
     if (_disposed) return;
-    notifyListeners();
+    try {
+      await ensureLoaded();
+    } on StateError {
+      // 读取失败保留原始存储并在管理页提供重试。
+      return;
+    }
     await checkDueTasks();
+  }
+
+  Future<void> ensureLoaded() async {
+    if (_disposed) throw StateError('定时任务服务已关闭');
+    if (!_loaded) {
+      await (_loading ??= _load().whenComplete(() => _loading = null));
+    }
+  }
+
+  Future<void> _load() async {
+    try {
+      _tasks = List.unmodifiable(await _store.loadAll());
+      _loaded = true;
+      _error = null;
+      _armTimer();
+    } catch (error) {
+      debugPrint('读取定时任务失败：${error.runtimeType}');
+      _error = '定时任务读取失败，原数据已保留，请重试';
+      throw StateError(_error!);
+    } finally {
+      if (!_disposed) notifyListeners();
+    }
+  }
+
+  // 管理页、工具及投递回执都修改同一份列表。只在成功落盘后发布快照，
+  // 等待模型处理期间不持锁，允许用户停用、编辑或删除任务。
+  Future<T> _change<T>(T Function(List<PlanningScheduledTask>) edit) async {
+    await ensureLoaded();
+    while (_saving != null) {
+      await _saving;
+    }
+    if (_disposed) throw StateError('定时任务服务已关闭');
+    final done = Completer<void>();
+    _saving = done.future;
+    try {
+      final next = List.of(_tasks);
+      final result = edit(next);
+      if (listEquals(next, _tasks)) return result;
+      final snapshot = List<PlanningScheduledTask>.unmodifiable(next);
+      try {
+        await _store.saveAll(snapshot);
+      } catch (error) {
+        debugPrint('保存定时任务失败：${error.runtimeType}');
+        throw StateError('定时任务保存失败，请核对后重试');
+      }
+      _tasks = snapshot;
+      _error = null;
+      _armTimer();
+      if (!_disposed) notifyListeners();
+      return result;
+    } finally {
+      _saving = null;
+      done.complete();
+    }
+  }
+
+  int _indexOf(
+    List<PlanningScheduledTask> tasks,
+    String id, {
+    PlanningScheduledTask? expected,
+  }) {
+    final index = tasks.indexWhere((task) => task.id == id);
+    if (index < 0) throw ArgumentError('未找到定时任务，请重新查询任务编号');
+    if (expected != null && tasks[index] != expected) {
+      throw ArgumentError('定时任务已发生变化，请重新核对后操作');
+    }
+    return index;
   }
 
   Future<PlanningScheduledTask> create({
@@ -355,51 +527,27 @@ class PlanningScheduleService extends ChangeNotifier {
     int? minute,
     List<int> weekdays = const [],
     DateTime? oneShotAt,
-  }) async {
-    final trimmedTitle = title.trim();
-    final trimmedPrompt = prompt.trim();
-    if (trimmedTitle.isEmpty || trimmedTitle.runes.length > 120) {
-      throw ArgumentError('定时任务标题需在 1–120 字之间');
-    }
-    if (trimmedPrompt.isEmpty) {
-      throw ArgumentError('定时任务执行指令不能为空');
-    }
-    final now = _clock();
-    final nextRun = computeNextScheduleRun(
-      kind: kind,
-      after: now,
-      intervalMinutes: intervalMinutes,
-      hour: hour,
-      minute: minute,
-      weekdays: weekdays,
-      oneShotAt: oneShotAt,
-    );
-    if (nextRun == null) {
-      throw ArgumentError('定时时间必须在当前时刻之后');
-    }
+  }) => _change((tasks) {
     final task = PlanningScheduledTask(
       sessionId: sessionId,
-      title: trimmedTitle,
-      prompt: trimmedPrompt,
+      title: title.trim(),
+      prompt: prompt.trim(),
       kind: kind,
       intervalMinutes: intervalMinutes,
       hour: hour,
       minute: minute,
       weekdays: weekdays,
-      enabled: true,
-      oneShotAt: kind == PlanningScheduleKind.at ? oneShotAt?.toUtc() : null,
-      nextRunAt: nextRun,
-      createdAt: now,
+      oneShotAt: oneShotAt?.toUtc(),
+      createdAt: _clock(),
     );
-    _tasks = List.unmodifiable([..._tasks, task]);
-    await _store.saveAll(_tasks);
-    _armTimer();
-    notifyListeners();
-    return task;
-  }
+    final created = task.scheduledAfter(task.createdAt);
+    tasks.add(created);
+    return created;
+  });
 
-  Future<void> update({
+  Future<PlanningScheduledTask> update({
     required String taskId,
+    PlanningScheduledTask? expected,
     String? title,
     String? prompt,
     String? sessionId,
@@ -410,145 +558,74 @@ class PlanningScheduleService extends ChangeNotifier {
     List<int>? weekdays,
     DateTime? oneShotAt,
     bool? enabled,
-  }) async {
-    final now = _clock();
-    final updated = <PlanningScheduledTask>[];
-    var changed = false;
-    for (final task in _tasks) {
-      if (task.id != taskId) {
-        updated.add(task);
-        continue;
-      }
-      final nextTitle = (title ?? task.title).trim();
-      final nextPrompt = (prompt ?? task.prompt).trim();
-      if (nextTitle.isEmpty || nextTitle.runes.length > 120) {
-        throw ArgumentError('定时任务标题需在 1–120 字之间');
-      }
-      if (nextPrompt.isEmpty) {
-        throw ArgumentError('定时任务执行指令不能为空');
-      }
-      final nextKind = kind ?? task.kind;
-      final nextOneShot = nextKind == PlanningScheduleKind.at
-          ? (oneShotAt ?? task.oneShotAt)?.toUtc()
-          : null;
-      final nextEnabled = enabled ?? task.enabled;
-      final nextRun = nextEnabled
-          ? computeNextScheduleRun(
-              kind: nextKind,
-              after: now,
-              intervalMinutes: intervalMinutes ?? task.intervalMinutes,
-              hour: hour ?? task.hour,
-              minute: minute ?? task.minute,
-              weekdays: weekdays ?? task.weekdays,
-              oneShotAt: nextOneShot,
-            )
-          : null;
-      changed = true;
-      updated.add(
-        task.copyWith(
-          sessionId: sessionId,
-          title: nextTitle,
-          prompt: nextPrompt,
-          kind: nextKind,
-          intervalMinutes: intervalMinutes ?? task.intervalMinutes,
-          hour: hour ?? task.hour,
-          minute: minute ?? task.minute,
-          weekdays: weekdays ?? task.weekdays,
-          oneShotAt: nextOneShot,
-          enabled: nextEnabled && nextRun != null,
-          nextRunAt: nextRun,
-          clearNextRunAt: !nextEnabled || nextRun == null,
-        ),
-      );
-    }
-    if (!changed) return;
-    _tasks = List.unmodifiable(updated);
-    await _store.saveAll(_tasks);
-    _armTimer();
-    notifyListeners();
-  }
+  }) => _change((tasks) {
+    final index = _indexOf(tasks, taskId, expected: expected);
+    final old = tasks[index];
+    final replaceRule = kind != null;
+    final task = PlanningScheduledTask(
+      id: old.id,
+      sessionId: sessionId ?? old.sessionId,
+      title: title?.trim() ?? old.title,
+      prompt: prompt?.trim() ?? old.prompt,
+      kind: kind ?? old.kind,
+      intervalMinutes:
+          intervalMinutes ?? (replaceRule ? null : old.intervalMinutes),
+      hour: hour ?? (replaceRule ? null : old.hour),
+      minute: minute ?? (replaceRule ? null : old.minute),
+      weekdays: weekdays ?? (replaceRule ? const [] : old.weekdays),
+      oneShotAt: oneShotAt?.toUtc() ?? (replaceRule ? null : old.oneShotAt),
+      enabled: enabled ?? old.enabled,
+      createdAt: old.createdAt,
+      lastRunAt: old.lastRunAt,
+      history: old.history,
+    );
+    final keepTime = old.enabled && task.enabled && old.sameRule(task);
+    return tasks[index] = task.scheduledAfter(
+      _clock(),
+      keepTime: keepTime ? old.nextRunAt : null,
+    );
+  });
 
   Future<void> setEnabled(String taskId, bool enabled) async {
-    final now = _clock();
-    final updated = <PlanningScheduledTask>[];
-    var changed = false;
-    for (final task in _tasks) {
-      if (task.id != taskId) {
-        updated.add(task);
-        continue;
-      }
-      changed = true;
-      final nextRun = enabled
-          ? (task.nextRunAt != null && task.nextRunAt!.isAfter(now.toUtc())
-                ? task.nextRunAt
-                : computeNextScheduleRun(
-                    kind: task.kind,
-                    after: now,
-                    intervalMinutes: task.intervalMinutes,
-                    hour: task.hour,
-                    minute: task.minute,
-                    weekdays: task.weekdays,
-                    oneShotAt: task.oneShotAt,
-                  ))
-          : null;
-      updated.add(
-        task.copyWith(
-          enabled: enabled && nextRun != null,
-          nextRunAt: nextRun,
-          clearNextRunAt: !enabled || nextRun == null,
-        ),
-      );
-    }
-    if (!changed) return;
-    _tasks = List.unmodifiable(updated);
-    await _store.saveAll(_tasks);
-    _armTimer();
-    notifyListeners();
+    await update(taskId: taskId, enabled: enabled);
   }
 
-  Future<void> deleteForSession(String sessionId) async {
-    final next = _tasks.where((t) => t.sessionId != sessionId).toList();
-    if (next.length == _tasks.length) return;
-    _tasks = List.unmodifiable(next);
-    await _store.saveAll(_tasks);
-    _armTimer();
-    notifyListeners();
-  }
+  Future<void> deleteForSession(String sessionId) => _change((tasks) {
+    tasks.removeWhere((task) => task.sessionId == sessionId);
+  });
 
-  Future<void> delete(String taskId) async {
-    final next = _tasks.where((t) => t.id != taskId).toList();
-    if (next.length == _tasks.length) return;
-    _tasks = List.unmodifiable(next);
-    await _store.saveAll(_tasks);
-    _armTimer();
-    notifyListeners();
-  }
+  Future<void> delete(String taskId, {PlanningScheduledTask? expected}) =>
+      _change((tasks) {
+        tasks.removeAt(_indexOf(tasks, taskId, expected: expected));
+      });
 
   Future<void> runNow(String taskId) async {
-    final task = _tasks.where((t) => t.id == taskId).firstOrNull;
-    if (task == null) return;
+    await ensureLoaded();
+    final task = _tasks[_indexOf(_tasks, taskId)];
     await _deliverTask(task, advanceSchedule: false);
   }
 
   Future<void> checkDueTasks() async {
-    if (_disposed || _processingDue) return;
+    if (_disposed || !_loaded || _processingDue) return;
     _processingDue = true;
     try {
-      final nowUtc = _clock().toUtc();
-      final due = [
-        for (final task in _tasks)
-          if (task.enabled &&
-              task.nextRunAt != null &&
-              !task.nextRunAt!.isAfter(nowUtc))
-            task,
-      ];
-      for (final task in due) {
+      _error = null;
+      final now = _clock().toUtc();
+      for (final task in _tasks) {
         if (_disposed) break;
-        await _deliverTask(task, advanceSchedule: true);
+        if (task.enabled &&
+            task.nextRunAt != null &&
+            !task.nextRunAt!.isAfter(now)) {
+          await _deliverTask(task, advanceSchedule: true);
+        }
       }
+    } catch (error) {
+      debugPrint('更新定时投递状态失败：${error.runtimeType}');
+      _error = '定时投递状态保存失败，请核对记录后重试';
     } finally {
       _processingDue = false;
       _armTimer();
+      if (!_disposed) notifyListeners();
     }
   }
 
@@ -556,91 +633,67 @@ class PlanningScheduleService extends ChangeNotifier {
     PlanningScheduledTask task, {
     required bool advanceSchedule,
   }) async {
-    if (!_runningTaskIds.add(task.id)) return;
+    if (!_runningTaskIds.add(task.id)) {
+      if (!advanceSchedule) throw StateError('该任务正在投递');
+      return;
+    }
     final triggeredAt = _clock().toUtc();
     try {
-      // 先推进并持久化下一次触发时刻，避免 _onDeliver 耗时较长导致：
-      // 1) 进程重启重复触发同一周期；2) 循环任务间隔短于耗时引发无限背靠背重发；
-      // 3) 覆盖用户在投递期间手动关闭的开关状态。
       if (advanceSchedule) {
-        final advanced = <PlanningScheduledTask>[];
-        for (final current in _tasks) {
-          if (current.id != task.id) {
-            advanced.add(current);
-            continue;
-          }
-          if (!current.isRecurring) {
-            advanced.add(
-              current.copyWith(
-                enabled: false,
-                clearNextRunAt: true,
-                lastRunAt: triggeredAt,
-              ),
-            );
-          } else {
-            final nextRun = computeNextScheduleRun(
-              kind: current.kind,
-              after: triggeredAt,
-              intervalMinutes: current.intervalMinutes,
-              hour: current.hour,
-              minute: current.minute,
-              weekdays: current.weekdays,
-            );
-            advanced.add(
-              current.copyWith(
-                enabled: current.enabled && nextRun != null,
-                nextRunAt: nextRun,
-                clearNextRunAt: nextRun == null,
-                lastRunAt: triggeredAt,
-              ),
-            );
-          }
-        }
-        _tasks = List.unmodifiable(advanced);
-        await _store.saveAll(_tasks);
-        if (!_disposed) notifyListeners();
+        final claimed = await _change((tasks) {
+          // 前一个任务可能耗时很久，投递前重新核对用户是否已修改后续任务。
+          final index = tasks.indexOf(task);
+          if (index < 0) return false;
+          tasks[index] = task
+              .copyWith(enabled: task.isRecurring, lastRunAt: triggeredAt)
+              .scheduledAfter(triggeredAt);
+          return true;
+        });
+        if (!claimed || _disposed) return;
       }
 
-      var succeeded = true;
-      var summary = '已投递到规划会话队列';
+      String? failure;
       try {
         await _onDeliver(task);
       } catch (error) {
-        succeeded = false;
-        summary = '投递失败：$error';
+        failure = userErrorMessage(error, fallback: '请检查助手设置和网络后重试');
       }
+      if (_disposed) return;
       final record = PlanningScheduleDelivery(
         triggeredAt: triggeredAt,
-        succeeded: succeeded,
-        summary: summary,
+        succeeded: failure == null,
+        summary: failure == null ? '已投递到规划会话队列' : '投递失败：$failure',
       );
-      final updated = <PlanningScheduledTask>[];
-      for (final current in _tasks) {
-        if (current.id != task.id) {
-          updated.add(current);
-          continue;
-        }
+      await _change((tasks) {
+        final index = tasks.indexWhere((current) => current.id == task.id);
+        if (index < 0) return;
+        final current = tasks[index];
         final history = [...current.history, record];
-        final trimmedHistory = history.length > _maxHistory
-            ? history.sublist(history.length - _maxHistory)
-            : history;
-        updated.add(current.copyWith(lastRunAt: triggeredAt, history: trimmedHistory));
-      }
-      _tasks = List.unmodifiable(updated);
-      await _store.saveAll(_tasks);
-      if (!_disposed) notifyListeners();
+        tasks[index] = current.copyWith(
+          lastRunAt: triggeredAt,
+          history: history.length > _maxHistory
+              ? history.sublist(history.length - _maxHistory)
+              : history,
+        );
+      });
+      if (!advanceSchedule && failure != null) throw StateError(failure);
     } finally {
       _runningTaskIds.remove(task.id);
+      _armTimer();
     }
   }
 
   void _armTimer() {
     _timer?.cancel();
     _timer = null;
-    if (_disposed) return;
+    if (_disposed || _processingDue || _error != null) return;
     DateTime? earliest;
     for (final task in _tasks) {
-      if (!task.enabled || task.nextRunAt == null) continue;
+      if (!task.enabled ||
+          task.nextRunAt == null ||
+          _runningTaskIds.contains(task.id)) {
+        continue;
+      }
       if (earliest == null || task.nextRunAt!.isBefore(earliest)) {
         earliest = task.nextRunAt;
       }

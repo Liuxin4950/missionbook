@@ -66,6 +66,7 @@ Future<void> syncAssistantOverlayPersona(AssistantPersona persona) async {
   await _notifyOverlay('syncAssistantOverlayPersona', {
     'name': persona.name,
     'avatar': persona.avatar.name,
+    'avatarAsset': persona.avatar.asset,
     'customAvatarBase64': persona.customAvatarBase64,
   });
 }

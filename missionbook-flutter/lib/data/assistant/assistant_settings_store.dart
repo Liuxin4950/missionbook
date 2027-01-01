@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'assistant_overlay_appearance.dart';
 import 'package:agent_core/agent_core.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../../application/assistant/assistant_provider_catalog.dart';
@@ -45,6 +46,18 @@ class SecureAssistantSettingsStore
 
   @override
   Future<AssistantSettings> load() async {
+    try {
+      return await _loadSettings();
+    } on PlatformException catch (error) {
+      // libsecret 取消解锁与从未配置是两种状态。保留原有配置，解锁后再重读。
+      if (error.code == 'Libsecret error') {
+        throw StateError('无法读取系统密钥环。请在桌面解锁默认密钥环，确认 Secret Service 可用后重试。');
+      }
+      rethrow;
+    }
+  }
+
+  Future<AssistantSettings> _loadSettings() async {
     final catalogJson = await _storage.read(key: _catalogKey);
     ProviderCatalog? catalog;
     String? warning;

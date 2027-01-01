@@ -15,6 +15,8 @@ final class KnowledgeContextResult {
     this.unreadNotes = const [],
     this.unreadSkills = const [],
     this.warning,
+    this.memoryContextEnabled = false,
+    this.autoLearningEnabled = false,
   });
 
   final Map<String, Object?> blocks;
@@ -27,8 +29,20 @@ final class KnowledgeContextResult {
   final List<Map<String, Object?>> unreadNotes;
   final List<String> unreadSkills;
   final String? warning;
+  final bool memoryContextEnabled;
+  final bool autoLearningEnabled;
 
   bool get isEmpty => blocks.isEmpty;
+
+  String get modelGuidance {
+    if (warning != null) return '本轮笔记与个人技能读取失败，不能据此断言没有记忆。';
+    final access = !memoryContextEnabled
+        ? '已关闭记忆读取，不查询私人笔记与技能'
+        : isEmpty
+        ? '记忆读取已开启，本轮范围没有展开的笔记或个人技能'
+        : '记忆读取已开启，先用本轮笔记与技能目录';
+    return '$access。自动学习${autoLearningEnabled ? "已开启" : "已关闭，不主动写观察或技能"}。';
+  }
 }
 
 /// 笔记与独立技能的统一应用层服务（唯一读写与上下文装配入口）。
@@ -261,13 +275,15 @@ class AssistantKnowledgeService {
     Set<String> requestedSkillNames = const {},
   }) async {
     try {
-      if (!await repository.isMemoryContextEnabled()) {
-        return const KnowledgeContextResult(
+      final snapshot = await repository.contextSnapshot();
+      if (!snapshot.memoryContextEnabled) {
+        return KnowledgeContextResult(
           injected: [],
-          revision: 'disabled',
+          // 后台规划提交时必须能与仓储版本核对，开关状态独立表达。
+          revision: snapshot.revision,
+          autoLearningEnabled: snapshot.autoLearningEnabled,
         );
       }
-      final snapshot = await repository.contextSnapshot();
       final revision = snapshot.revision;
       final now = _clock().toUtc();
       final cleanGoalId = goalId?.trim().isEmpty == true
@@ -283,13 +299,21 @@ class AssistantKnowledgeService {
               goalId: cleanGoalId,
             )).where((n) => !n.isExpiredAt(now)).toList();
 
-      // 优先顺序：个人用户明确声明/手工笔记 -> 当前目标笔记 -> 个人 AI 观察。
+      // 同一优先级中，用户本轮点名的笔记先占用正文预算，其余保持仓储顺序。
+      final topicLower = topic?.trim().toLowerCase() ?? '';
+      Iterable<AssistantNote> byTopic(Iterable<AssistantNote> notes) {
+        if (topicLower.isEmpty) return notes;
+        bool mentioned(AssistantNote note) =>
+            topicLower.contains(note.title.toLowerCase());
+        return notes
+            .where(mentioned)
+            .followedBy(notes.where((n) => !mentioned(n)));
+      }
+
       final orderedNotes = <AssistantNote>[
-        for (final n in personalNotes)
-          if (n.origin.isUserAuthority) n,
-        ...goalNotes,
-        for (final n in personalNotes)
-          if (!n.origin.isUserAuthority) n,
+        ...byTopic(personalNotes.where((n) => n.origin.isUserAuthority)),
+        ...byTopic(goalNotes),
+        ...byTopic(personalNotes.where((n) => !n.origin.isUserAuthority)),
       ];
 
       final injected = <Map<String, Object?>>[];
@@ -366,7 +390,6 @@ class AssistantKnowledgeService {
           final normalizedRequested = {
             for (final name in requestedSkillNames) normalizeSkillName(name),
           };
-          final topicLower = topic?.trim().toLowerCase() ?? '';
           // 先排被显式请求、当前目标专属、再按关键词匹配排序。
           final prioritized = List<AssistantSkill>.of(scopedSkills)
             ..sort((a, b) {
@@ -377,7 +400,8 @@ class AssistantKnowledgeService {
                 }
                 if (cleanGoalId != null && s.goalId == cleanGoalId) v += 40;
                 if (topicLower.isNotEmpty &&
-                    (s.name.toLowerCase().contains(topicLower) ||
+                    (topicLower.contains(s.name.toLowerCase()) ||
+                        s.name.toLowerCase().contains(topicLower) ||
                         s.description.toLowerCase().contains(topicLower))) {
                   v += 20;
                 }
@@ -466,6 +490,8 @@ class AssistantKnowledgeService {
         injected: injected,
         revision: revision,
         stateFingerprints: snapshot.fingerprints,
+        memoryContextEnabled: snapshot.memoryContextEnabled,
+        autoLearningEnabled: snapshot.autoLearningEnabled,
         noteRevisions: noteRevisions,
         skillRevisions: skillRevisions,
         unreadNotes: unreadNotes,

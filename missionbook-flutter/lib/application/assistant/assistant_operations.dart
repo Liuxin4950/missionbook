@@ -1,6 +1,6 @@
 part of 'assistant_controller.dart';
 
-/// 剥离附件与资料库引用块，仅保留用户亲手输入的话，防止资料内容冒充用户授权。
+/// 剥离附件与资料库引用块。剩余文本可能是宿主投递的自动消息。
 String userTextWithoutAttachments(UserMessage? message) =>
     message?.content
         .whereType<TextBlock>()
@@ -10,6 +10,14 @@ String userTextWithoutAttachments(UserMessage? message) =>
         .map((block) => block.text)
         .join('\n') ??
     '';
+
+/// 持续目标续轮可沿用上次用户陈述。定时投递有自己的指令，不能回溯借用更早的授权。
+String? _userStatement(String raw) {
+  final text = raw.trim();
+  if (text.startsWith('[持续目标自动续轮')) return null;
+  if (text.startsWith(_scheduledTaskPrefix)) return '';
+  return extractUserStatementText(text);
+}
 
 class _AssistantOperations {
   _AssistantOperations(this._controller);
@@ -26,7 +34,10 @@ class _AssistantOperations {
             .whereType<UserMessage>()
             .any(
               (message) =>
-                  userTextWithoutAttachments(message).contains(statement),
+                  _userStatement(
+                    userTextWithoutAttachments(message),
+                  )?.contains(statement) ==
+                  true,
             ) ??
         false;
   }
@@ -605,6 +616,10 @@ class _AssistantOperations {
           .whereType<UserMessage>()
           .lastOrNull;
       final userText = userTextWithoutAttachments(userMessage);
+      if (canonical == 'createPlanningSchedule' &&
+          userText.trimLeft().startsWith(_scheduledTaskPrefix)) {
+        return const ToolDecision.deny('这是到期投递，请执行本次指令，不要递归创建定时任务。');
+      }
       decision = decideAssistantToolPermission(
         toolName: toolName,
         isWrite: isWrite,
@@ -613,7 +628,7 @@ class _AssistantOperations {
         planningStrategy: _controller._settings.planningStrategy,
         planningAuthorization: _controller._settings.planningAuthorization,
         entryPoint: _controller.toolEntryPoint,
-        userMessageText: userText,
+        userMessageText: _userStatement(userText),
         authorizedProjectDirs: _controller._currentAuthorizedProjectDirs,
         externalProjectPath: resolvedExternalProjectPath,
       );
@@ -640,12 +655,32 @@ class _AssistantOperations {
     final session = _controller._sessions.active;
     final PreparedToolCall prepared;
     try {
-      prepared = await _controller._tools.prepare(
+      final proposal = await _controller._tools.prepare(
         tool.name,
         call.input,
         sessionId: _controller.currentSessionId,
         planningScope: _controller.planningScope,
       );
+      if (canonical == 'updatePlanningSchedule' ||
+          canonical == 'deletePlanningSchedule') {
+        final service = _controller.planningSchedules!;
+        await service.ensureLoaded();
+        final target = service.tasks
+            .where((task) => task.id == proposal.input['taskId'])
+            .firstOrNull;
+        if (target == null) {
+          throw const ToolRejected('not_found', '未找到定时任务，请重新查询任务编号');
+        }
+        prepared = PreparedToolCall(
+          proposal.input,
+          snapshot: {
+            'targetTitle': '${target.title} · ${target.scheduleSummary}',
+            'schedule': target,
+          },
+        );
+      } else {
+        prepared = proposal;
+      }
     } on ToolRejected catch (error) {
       return ToolDecision.deny(
         error.message,

@@ -358,6 +358,16 @@ class _AssistantOperationCardState extends State<AssistantOperationCard> {
     if (canonicalName == 'deletePlanningFile') {
       rows.add(('影响', '永久删除本机资料库副本和提取正文，保留原文件和对话记录'));
     }
+    if (operation.toolName == 'planningSchedule') {
+      final rule = PlanningScheduledTask.describeProposal(canonicalInput);
+      if (rule != null) rows.add(('触发时间', rule));
+      if (canonicalInput['enabled'] case final bool enabled) {
+        rows.add(('调整为', enabled ? '启用' : '暂停'));
+      }
+      if (canonicalInput['prompt'] case final String prompt) {
+        rows.add(('到时执行', prompt));
+      }
+    }
     final labels = {
       'name': canonicalName == 'updateAssistantPersona' ? '助手名称' : '文件名',
       'fileId': '资料编号',

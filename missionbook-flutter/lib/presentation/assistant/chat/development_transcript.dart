@@ -4,7 +4,6 @@ import 'dart:convert';
 
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../../../core/layout/app_layout.dart';
@@ -15,6 +14,7 @@ import '../../widgets/app_expansion.dart';
 import '../../widgets/app_sheets.dart';
 import '../shared/assistant_markdown.dart';
 import '../shared/assistant_thinking.dart';
+import 'assistant_copy_reply_button.dart';
 import 'development_diff.dart';
 import 'development_file_preview.dart';
 import 'development_tool_summary.dart';
@@ -980,19 +980,6 @@ class DevelopmentFinalAnswer extends StatefulWidget {
 }
 
 class _DevelopmentFinalAnswerState extends State<DevelopmentFinalAnswer> {
-  Future<void> _copy() async {
-    final text = widget.item.text.trim();
-    if (text.isEmpty) return;
-    var feedback = '已复制回复';
-    try {
-      await Clipboard.setData(ClipboardData(text: text));
-    } catch (_) {
-      feedback = '复制失败，请重试';
-    }
-    if (!mounted) return;
-    showAppNotice(context, feedback);
-  }
-
   Future<void> _selectText() async {
     final text = widget.item.text.trim();
     if (text.isEmpty) return;
@@ -1099,14 +1086,9 @@ class _DevelopmentFinalAnswerState extends State<DevelopmentFinalAnswer> {
                 crossAxisAlignment: WrapCrossAlignment.center,
                 runSpacing: AppMetrics.spaceXs,
                 children: [
-                  IconButton(
+                  AssistantCopyReplyButton(
                     key: const Key('development-copy-answer'),
-                    tooltip: '复制回复',
-                    onPressed: _copy,
-                    icon: const Icon(
-                      Icons.copy_rounded,
-                      size: AppMetrics.iconMd,
-                    ),
+                    text: text.trim(),
                   ),
                   IconButton(
                     key: const Key('development-select-answer'),

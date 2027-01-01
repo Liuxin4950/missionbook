@@ -36,7 +36,6 @@ import '../../assistant/settings/development_mode_settings_page.dart';
 import '../../../application/assistant/development_mode_controller.dart';
 
 import '../../../application/assistant/assistant_controller.dart';
-import '../../../application/assistant/assistant_ports.dart';
 import '../../../core/layout/app_layout.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
@@ -166,7 +165,13 @@ Map<AppSettingEntryId, Widget> assistantSettingRows(
           id,
           key: const Key('assistant-planning-schedules-entry'),
           icon: Icons.schedule_send_outlined,
-          value: count == 0 ? '未启用' : '$count 个启用',
+          value: schedules.error != null
+              ? '请重试'
+              : !schedules.loaded
+              ? '读取中'
+              : count == 0
+              ? '未启用'
+              : '$count 个启用',
           builder: (_) => PlanningSchedulesPage(
             controller: controller,
             development: development,
@@ -579,7 +584,7 @@ class _AssistantSettingsPageState extends State<_GeneralSettings>
   Future<void> _previewPrompt(AssistantPersona draft) {
     final colors = context.appColors;
     final textTheme = Theme.of(context).textTheme;
-    final rolePrompt = assistantRoleContext(draft).trim();
+    final prompt = _controller.systemPromptFor(draft);
     return showAdaptiveSheet<void>(
       context: context,
       builder: (sheetContext) => SafeArea(
@@ -594,7 +599,7 @@ class _AssistantSettingsPageState extends State<_GeneralSettings>
                 trailing: TextButton.icon(
                   onPressed: () async {
                     try {
-                      await Clipboard.setData(ClipboardData(text: rolePrompt));
+                      await Clipboard.setData(ClipboardData(text: prompt));
                       if (!mounted) return;
                       showAppNotice(context, '已复制');
                     } on PlatformException {
@@ -608,8 +613,7 @@ class _AssistantSettingsPageState extends State<_GeneralSettings>
                   ),
                   label: const Text('复制'),
                 ),
-                bottomGap:
-                    AppMetrics.spaceSm,
+                bottomGap: AppMetrics.spaceSm,
               ),
               Padding(
                 padding: const EdgeInsets.fromLTRB(
@@ -624,7 +628,7 @@ class _AssistantSettingsPageState extends State<_GeneralSettings>
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     Text(
-                      '以下内容会注入对话、悬浮入口、总结、执行监督与主动提醒（工具权限始终由宿主决定）。',
+                      '按当前编辑内容预览主会话提示词。总结、执行监督和主动提醒共用角色与风格。每轮的私人笔记、会话内容和工具参数不在预览中。',
                       style: textTheme.bodySmall?.copyWith(
                         color: colors.textSecondary,
                       ),
@@ -634,11 +638,13 @@ class _AssistantSettingsPageState extends State<_GeneralSettings>
                       padding: const EdgeInsets.all(AppMetrics.spaceMd),
                       decoration: BoxDecoration(
                         color: colors.surfaceMuted,
-                        borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
+                        borderRadius: BorderRadius.circular(
+                          AppMetrics.radiusMd,
+                        ),
                         border: Border.all(color: colors.hairline),
                       ),
                       child: SelectableText(
-                        rolePrompt,
+                        prompt,
                         style: textTheme.bodyMedium,
                       ),
                     ),
@@ -786,18 +792,12 @@ class _AssistantSettingsPageState extends State<_GeneralSettings>
           const AppSectionHeader('角色头像', subtle: true),
           const SizedBox(height: AppMetrics.spaceSm),
           AdaptiveColumns(
-            minColumnWidth: 104,
-            maxColumns: AppLayout.windowClassOf(context) == WindowClass.compact
-                ? 2
-                : 4,
+            minColumnWidth: 84,
+            maxColumns: 3,
             spacing: AppMetrics.spaceSm,
             children: [
-              for (final choice in [
-                (AssistantAvatar.spark, '书祺'),
-                (AssistantAvatar.book, '书页'),
-                (AssistantAvatar.compass, '指南针'),
-              ])
-                _buildAvatarChoice(choice.$1, choice.$2),
+              for (final avatar in AssistantAvatar.presets)
+                _buildAvatarChoice(avatar, avatar.label),
               _buildAvatarChoice(null, _pickingAvatar ? '处理中' : '自定义'),
             ],
           ),
@@ -945,27 +945,22 @@ class _AssistantSettingsPageState extends State<_GeneralSettings>
                 children: [
                   if (custom && _pickingAvatar)
                     const SizedBox.square(
-                      dimension: 40,
+                      dimension: AppMetrics.touchTargetMin,
                       child: Padding(
                         padding: EdgeInsets.all(AppMetrics.spaceSm),
                         child: CircularProgressIndicator(strokeWidth: 2),
                       ),
                     )
                   else if (custom && !selected)
-                    const Icon(
-                      Icons.add_photo_alternate_outlined,
-                      size: AppMetrics.iconXl,
+                    AssistantPersonaAvatar.asset(
+                      'assets/branding/custom-avatar.png',
+                      size: AppMetrics.touchTargetMin,
                     )
                   else
                     AssistantPersonaAvatar(
                       avatar: avatar ?? AssistantAvatar.spark,
                       customAvatarBase64: custom ? _customAvatarBase64 : null,
-                      size: 40,
-                      color: custom
-                          ? null
-                          : enabled
-                          ? context.appColors.primary
-                          : context.appColors.onDisabled,
+                      size: AppMetrics.touchTargetMin,
                     ),
                   const SizedBox(height: AppMetrics.spaceSm),
                   Text(label, textAlign: TextAlign.center),

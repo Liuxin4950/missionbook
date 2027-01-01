@@ -41,6 +41,7 @@ import '../../../core/theme/colors.dart';
 import '../../widgets/app_chrome.dart';
 import '../../widgets/app_common_widgets.dart';
 import 'chat_composer_controls.dart';
+import 'assistant_copy_reply_button.dart';
 import 'chat_composer_tools.dart';
 import 'assistant_chat_helpers.dart';
 import '../../widgets/app_expansion.dart';

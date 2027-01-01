@@ -50,6 +50,20 @@ class _TestSpeech implements AssistantSpeech {
 }
 
 /// 持续生成直到被取消的模型：用来稳定停在「正在生成」三态上。
+class _EffortStore extends MemoryAssistantSettingsStore {
+  final writes = <ReasoningEffort>[];
+
+  @override
+  Future<void> saveReasoningEffort(
+    String profileId,
+    ReasoningEffort effort,
+  ) async {
+    writes.add(effort);
+    if (writes.length == 1) throw StateError('思考程度未保存，请重试');
+    await super.saveReasoningEffort(profileId, effort);
+  }
+}
+
 class _HangingModel implements StreamingAgentModel {
   final finish = Completer<void>();
   final started = Completer<void>();
@@ -818,6 +832,31 @@ void main() {
       ),
       findsOneWidget,
     );
+  });
+
+  assistantTest('思考档位保存失败恢复原值，重试成功后重复选择不再写入', (tester) async {
+    final store = _EffortStore();
+    await mount(tester, ScriptedModel([]), settingsStore: store);
+    final before = assistant.reasoningEffort;
+    final efforts = assistant.reasoningEfforts;
+    final target = before == efforts.last ? efforts.first : efforts.last;
+    final drag = Offset(target == efforts.last ? 300 : -300, 0);
+    await tester.tap(find.byTooltip('模型与思考程度'));
+    await tester.pumpAndSettle();
+    final slider = find.byType(Slider);
+    await tester.drag(slider, drag);
+    await tester.pumpAndSettle();
+    expect(store.writes, [target]);
+    expect(assistant.reasoningEffort, before);
+    expect(tester.widget<Slider>(slider).value, efforts.indexOf(before));
+    expect(find.textContaining('未保存'), findsOneWidget);
+    await tester.drag(slider, drag);
+    await tester.pumpAndSettle();
+    expect(assistant.reasoningEffort, target);
+    expect(tester.widget<Slider>(slider).value, efforts.indexOf(target));
+    await tester.drag(slider, drag);
+    await tester.pumpAndSettle();
+    expect(store.writes, [target, target]);
   });
 
   assistantTest('模型与思考弹层点外部关闭不改写档位', (tester) async {

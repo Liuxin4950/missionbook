@@ -209,8 +209,12 @@ void main() {
       items: items,
       textScale: 2,
     );
-    final copy = find.byTooltip('复制回复');
-    final select = find.byTooltip('选择文字');
+    Finder action(String tooltip) => find.ancestor(
+      of: find.byTooltip(tooltip),
+      matching: find.byType(IconButton),
+    );
+    final copy = action('复制回复');
+    final select = action('选择文字');
     for (final button in [copy, select]) {
       expect(
         tester.getSize(button),
@@ -229,10 +233,15 @@ void main() {
     addTearDown(
       () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
     );
-    await tester.tap(copy);
+    await tester.tapAt(
+      tester.getTopLeft(copy) + const Offset(2, AppMetrics.touchTargetMin / 2),
+    );
     await tester.pumpAndSettle();
     expect(copied, reply);
-    await tester.tap(select);
+    await tester.tapAt(
+      tester.getTopLeft(select) +
+          const Offset(2, AppMetrics.touchTargetMin / 2),
+    );
     await tester.pumpAndSettle();
     final selected = find.descendant(
       of: find.byType(AppDialog),

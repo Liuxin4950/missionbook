@@ -64,8 +64,7 @@ class DriftAssistantKnowledgeRepository
   Future<String> contextRevision() async => (await contextSnapshot()).revision;
 
   @override
-  Future<({String revision, Map<String, KnowledgeFingerprint> fingerprints})>
-  contextSnapshot() async {
+  Future<KnowledgeContextSnapshot> contextSnapshot() async {
     final now = _nowMs();
     final autoLearn = await isAutoLearningEnabled();
     final contextEnabled = await isMemoryContextEnabled();
@@ -110,6 +109,8 @@ class DriftAssistantKnowledgeRepository
     }
     return (
       revision: knowledgeDigest(parts.join('|')),
+      memoryContextEnabled: contextEnabled,
+      autoLearningEnabled: autoLearn,
       fingerprints: fingerprints,
     );
   }

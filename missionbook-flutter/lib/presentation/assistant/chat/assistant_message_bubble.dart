@@ -209,7 +209,7 @@ class _MessageBubble extends StatelessWidget {
                         ),
                       ),
                       if (!isUser && exportText.isNotEmpty)
-                        _CopyReplyButton(text: exportText),
+                        AssistantCopyReplyButton(text: exportText),
                       if (!isUser &&
                           exportText.isNotEmpty &&
                           onDownloadText != null)
@@ -292,29 +292,6 @@ class _BubbleBorderPainter extends CustomPainter {
       oldDelegate.color != color ||
       oldDelegate.first != first ||
       oldDelegate.last != last;
-}
-
-class _CopyReplyButton extends StatelessWidget {
-  const _CopyReplyButton({required this.text});
-  final String text;
-
-  @override
-  Widget build(BuildContext context) => IconButton(
-    tooltip: '复制回复',
-    icon: const Icon(Icons.copy_rounded, size: AppMetrics.iconMd),
-    onPressed: () async {
-      var feedback = '已复制回复';
-      try {
-        await Clipboard.setData(ClipboardData(text: text));
-      } catch (_) {
-        feedback = '复制失败，请重试';
-      }
-      if (!context.mounted) {
-        return;
-      }
-      showAppNotice(context, feedback);
-    },
-  );
 }
 
 class _LibraryReferenceBubbleCard extends StatelessWidget {

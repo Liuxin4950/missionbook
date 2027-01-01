@@ -34,7 +34,7 @@ class AssistantToolResultFormatter {
       final now = tz.TZDateTime.from(_clock(), _location);
       formatted['timeContext'] = {
         'timeZone': _location.name,
-        'now': _instant(now, _location),
+        'now': formatZonedInstant(now),
         'today': calendarDate(now),
       };
     }
@@ -134,24 +134,8 @@ class AssistantToolResultFormatter {
     return _value(value, location);
   }
 
-  String _instant(DateTime instant, tz.Location location) {
-    final local = tz.TZDateTime.from(instant, location);
-    final minutes = local.timeZoneOffset.inMinutes;
-    String two(int value) => value.toString().padLeft(2, '0');
-    final offset =
-        '${minutes < 0 ? '-' : '+'}${two(minutes.abs() ~/ 60)}:${two(minutes.abs() % 60)}';
-    final stamp = DateTime.utc(
-      local.year,
-      local.month,
-      local.day,
-      local.hour,
-      local.minute,
-      local.second,
-      local.millisecond,
-      local.microsecond,
-    ).toIso8601String();
-    return '${stamp.substring(0, stamp.length - 1)}$offset';
-  }
+  String _instant(DateTime instant, tz.Location location) =>
+      formatZonedInstant(tz.TZDateTime.from(instant, location));
 }
 
 /// 统一的工具回执 JSON 对象解码入口（供表现层复用，避免 UI 层直接 `jsonDecode`）。

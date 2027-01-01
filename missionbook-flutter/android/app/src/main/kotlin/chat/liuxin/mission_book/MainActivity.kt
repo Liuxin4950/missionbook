@@ -356,13 +356,16 @@ class MainActivity : FlutterActivity() {
                             val prefs = getSharedPreferences(AssistantOverlayService.PREFS, MODE_PRIVATE)
                             val name = call.argument<String>("name") ?: "书祺"
                             val avatar = call.argument<String>("avatar") ?: "spark"
+                            val asset = call.argument<String>("avatarAsset")
                             val custom = call.argument<String>("customAvatarBase64")
                             check(name.length <= 48 && (custom?.length ?: 0) <= 262144) { "头像数据过大" }
                             val changed = prefs.getString("persona_name", null) != name ||
                                 prefs.getString("persona_avatar", null) != avatar ||
+                                prefs.getString("persona_avatar_asset", null) != asset ||
                                 prefs.getString("persona_custom_avatar", null) != custom
                             if (changed) {
                                 prefs.edit().putString("persona_name", name).putString("persona_avatar", avatar)
+                                    .putString("persona_avatar_asset", asset)
                                     .putString("persona_custom_avatar", custom).apply()
                                 if (overlayEnabled()) sendOverlayAction(AssistantOverlayService.ACTION_REFRESH)
                             }

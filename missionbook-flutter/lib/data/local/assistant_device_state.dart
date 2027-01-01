@@ -56,22 +56,30 @@ class AssistantDeviceState {
 
   /// 读取可随助手分区备份同步的完整键名设置（不加 `assistant_device:` 前缀）。
   Future<Map<String, Object?>> loadSetting(String fullKey) async {
-    final value = await _read(fullKey);
-    if (value == null) return {};
     try {
-      final map = jsonDecode(value);
-      return map is Map<String, Object?> ? map : {};
+      return await readSetting(fullKey) ?? {};
     } on FormatException {
       return {};
     }
   }
 
+  /// 仅缺失返回 null；先读新键，缺失时才允许查旧设备键。
+  Future<Map<String, Object?>?> readSetting(
+    String fullKey, {
+    bool includeLegacyDeviceKey = false,
+  }) async {
+    final value =
+        await _read(fullKey) ??
+        (includeLegacyDeviceKey ? await _read('$_prefix$fullKey') : null);
+    if (value == null) return null;
+    final map = jsonDecode(value);
+    if (map is! Map<String, Object?>) throw const FormatException('设置格式错误');
+    return map;
+  }
+
   /// 保存可随助手分区备份同步的完整键名设置（不加 `assistant_device:` 前缀）。
-  Future<void> saveSetting(String fullKey, Map<String, Object?> value) => _write(
-    fullKey,
-    jsonEncode(value),
-    DateTime.now().millisecondsSinceEpoch,
-  );
+  Future<void> saveSetting(String fullKey, Map<String, Object?> value) =>
+      _write(fullKey, jsonEncode(value), DateTime.now().millisecondsSinceEpoch);
 
   Future<String?> _read(String key) async {
     final row = await (db.select(

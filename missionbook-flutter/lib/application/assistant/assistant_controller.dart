@@ -31,6 +31,7 @@ import 'planning_schedule.dart';
 export 'planning_schedule.dart';
 import 'assistant_schedule.dart';
 import 'assistant_planning_scope.dart';
+import '../../domain/calendar_date.dart';
 import '../../domain/entities/execution_entities.dart';
 import '../../domain/repositories/assistant_knowledge_repository.dart'
     show KnowledgeFingerprint;
@@ -224,6 +225,8 @@ class _PendingAuthorization {
   }
 }
 
+const _scheduledTaskPrefix = '[定时任务触发';
+
 class AssistantController extends ChangeNotifier {
   late final _sessions = _AssistantSessions(this);
   late final _operationCoordinator = _AssistantOperations(this);
@@ -299,20 +302,11 @@ class AssistantController extends ChangeNotifier {
           _sessions.active?.transcript.whereType<UserMessage>().toList() ??
           const <UserMessage>[];
       for (var i = messages.length - 1; i >= 0; i--) {
-        final text = userTextWithoutAttachments(messages[i]).trim();
-        if (text.startsWith('[定时任务触发')) {
-          return '';
-        }
-        if (text.startsWith('[持续目标自动续轮')) {
-          continue;
-        }
-        return extractUserStatementText(text);
+        final userText = userTextWithoutAttachments(messages[i]);
+        final source = _userStatement(userText);
+        if (source != null) return source;
       }
-      final fallback = (_sessions._lastUserInput ?? '').trim();
-      if (fallback.startsWith('[定时任务触发') || fallback.startsWith('[持续目标自动续轮')) {
-        return '';
-      }
-      return extractUserStatementText(fallback);
+      return _userStatement(_sessions._lastUserInput ?? '') ?? '';
     }
 
     toolFactory = AssistantToolFactory(
@@ -329,6 +323,7 @@ class AssistantController extends ChangeNotifier {
     skills = planningSkills(
       hasContextTools: toolFactory.hasContextTools,
       hasKnowledgeTools: toolFactory.hasKnowledgeTools,
+      hasScheduleTool: _planningSchedules != null,
     );
     _tools = toolFactory.bind(
       library: library,
@@ -523,19 +518,21 @@ class AssistantController extends ChangeNotifier {
     if (_closed || _disposed) {
       throw StateError('助手已关闭，无法投递定时任务');
     }
-    if (!isProfileSelectable(modelProfileId)) {
-      throw StateError('未配置可用模型，定时任务未能执行');
-    }
-    final promptText = '[定时任务触发 · ${task.title}]\n${task.prompt}';
+    if (!initialized) throw StateError(errorMessage ?? '助手初始化失败');
+    final promptText = '$_scheduledTaskPrefix · ${task.title}]\n${task.prompt}';
     final targetSession = task.sessionId.trim();
     final isCurrentTarget =
-        targetSession.isEmpty ||
-        targetSession == 'default' ||
-        currentSessionId == targetSession;
+        targetSession == 'default' || currentSessionId == targetSession;
+    if (!isCurrentTarget && !conversations.any((c) => c.id == targetSession)) {
+      throw StateError('投递会话不存在，请重新选择会话');
+    }
+    if (isCurrentTarget && !isProfileSelectable(modelProfileId)) {
+      throw StateError('未配置可用模型，定时任务未能执行');
+    }
     if (!isCurrentTarget || isBusy || needsOutcomeResolution) {
-      final queueKey = (targetSession.isNotEmpty && targetSession != 'default')
-          ? targetSession
-          : _queueSessionKey;
+      final queueKey = targetSession == 'default'
+          ? _queueSessionKey
+          : targetSession;
       _messageQueue.enqueue(
         sessionKey: queueKey,
         text: promptText,
@@ -547,8 +544,10 @@ class AssistantController extends ChangeNotifier {
     final sent = await sendMessage(
       UserMessage.withContent(content: [TextBlock(text: promptText)]),
     );
-    if (sent == null) {
-      throw StateError(errorMessage ?? '定时任务未能发送，请检查模型配置');
+    if (sent?.reason != AgentStopReason.completed) {
+      throw StateError(
+        errorMessage ?? sent?.failure?.message ?? '定时任务未完成，请检查会话',
+      );
     }
   }
 
@@ -556,8 +555,11 @@ class AssistantController extends ChangeNotifier {
     definition: ToolDefinition(
       name: 'planningSchedule',
       description:
-          '管理规划模式定时任务（支持延后一次 after、单次定时 at、间隔循环 every、每日 daily、每周 weekly）。'
-          'method="get" 列出任务；method="post" 新建任务；method="update" 启停任务；method="delete" 删除任务。',
+          '在本机向规划会话定时投递指令。get 查询任务；post 需 title、prompt 和 kind。'
+          'after 延后一次、every 循环需 intervalMinutes；at 需含时区的未来 runAt；'
+          'daily 需 hour，weekly 还需 weekdays（周一=1），minute 默认 0。'
+          'update 需 taskId，可改 title、prompt、enabled 或提供完整新规则；delete 需 taskId。'
+          '收到到期指令时直接执行，不要重新建任务。',
       inputSchema: const {
         'type': 'object',
         'properties': {
@@ -572,11 +574,16 @@ class AssistantController extends ChangeNotifier {
             'type': 'string',
             'enum': ['after', 'at', 'every', 'daily', 'weekly'],
           },
-          'intervalMinutes': {'type': 'integer', 'minimum': 1},
+          'intervalMinutes': {
+            'type': 'integer',
+            'minimum': 1,
+            'maximum': 525600,
+          },
           'hour': {'type': 'integer', 'minimum': 0, 'maximum': 23},
           'minute': {'type': 'integer', 'minimum': 0, 'maximum': 59},
           'weekdays': {
             'type': 'array',
+            'minItems': 1,
             'items': {'type': 'integer', 'minimum': 1, 'maximum': 7},
           },
           'runAt': {'type': 'string'},
@@ -602,60 +609,79 @@ class AssistantController extends ChangeNotifier {
       final resolved = resolveToolCall('planningSchedule', rawInput);
       final input = resolved.input;
       final sessionId = context.sessionId ?? currentSessionId ?? 'default';
-      switch (resolved.legacyName) {
-        case 'listPlanningSchedules':
+      Map<String, Object?> receipt(PlanningScheduledTask task) => {
+        'taskId': task.id,
+        'title': task.title,
+        'currentSession':
+            task.sessionId == sessionId || task.sessionId == 'default',
+        if (task.sessionId == sessionId) 'prompt': task.prompt,
+        'kind': task.kind.name,
+        'enabled': task.enabled,
+        'schedule': task.scheduleSummary,
+        'nextRunAt': ?task.nextRunAt?.toUtc().toIso8601String(),
+        if (task.nextRunAt case final at?)
+          'nextRunLocal': formatZonedInstant(at.toLocal()),
+      };
+      try {
+        await service.ensureLoaded();
+        if (resolved.legacyName == 'listPlanningSchedules') {
           return ToolOutput.success(
-            jsonEncode({
-              'tasks': [for (final t in service.tasks) t.toJson()],
-            }),
+            jsonEncode({'tasks': service.tasks.map(receipt).toList()}),
           );
-        case 'createPlanningSchedule':
-          final kindName = (input['kind'] as String? ?? 'every').trim();
-          final kind = PlanningScheduleKind.values
-              .where((k) => k.name == kindName)
-              .firstOrNull;
-          if (kind == null) {
-            return ToolOutput.failure('invalid_input', '不支持的定时类型：$kindName');
-          }
-          final rawDays = input['weekdays'];
-          final weekdays = rawDays is List
-              ? [
-                  for (final d in rawDays)
-                    if (d is int && d >= 1 && d <= 7) d,
-                ]
-              : const <int>[];
-          final oneShotAt = input['runAt'] is String
-              ? DateTime.tryParse(input['runAt']! as String)
-              : null;
-          final created = await service.create(
-            sessionId: sessionId,
-            title: input['title']! as String,
-            prompt: input['prompt']! as String,
-            kind: kind,
-            intervalMinutes: input['intervalMinutes'] is int
-                ? input['intervalMinutes']! as int
-                : null,
-            hour: input['hour'] is int ? input['hour']! as int : null,
-            minute: input['minute'] is int ? input['minute']! as int : null,
-            weekdays: weekdays,
-            oneShotAt: oneShotAt,
-          );
-          return ToolOutput.success(jsonEncode({'task': created.toJson()}));
-        case 'updatePlanningSchedule':
-          final taskId = input['taskId']! as String;
-          final enabled = input['enabled'] == true;
-          await service.setEnabled(taskId, enabled);
+        }
+        final expected = input['taskId'] == null
+            ? null
+            : _operationCoordinator
+                      ._resolveCall(context.callId)
+                      .snapshot['schedule']
+                  as PlanningScheduledTask;
+        if (resolved.legacyName == 'deletePlanningSchedule') {
+          final id = input['taskId']! as String;
+          await service.delete(id, expected: expected);
           return ToolOutput.success(
-            jsonEncode({'taskId': taskId, 'enabled': enabled}),
+            jsonEncode({'deleted': true, 'taskId': id}),
           );
-        case 'deletePlanningSchedule':
-          final taskId = input['taskId']! as String;
-          await service.delete(taskId);
-          return ToolOutput.success(
-            jsonEncode({'deleted': true, 'taskId': taskId}),
-          );
-        default:
-          return ToolOutput.failure('invalid_input', '未知定时任务动作');
+        }
+        final kindName = input['kind'] as String?;
+        final kind = kindName == null
+            ? null
+            : PlanningScheduleKind.values.byName(kindName);
+        final interval = input['intervalMinutes'] as int?;
+        final hour = input['hour'] as int?;
+        final minute = input['minute'] as int?;
+        final days = (input['weekdays'] as List?)?.cast<int>();
+        final runAt = input['runAt'] as String?;
+        final at = runAt == null ? null : parseZonedInstant(runAt, 'runAt');
+        final task = resolved.legacyName == 'createPlanningSchedule'
+            ? await service.create(
+                sessionId: sessionId,
+                title: input['title']! as String,
+                prompt: input['prompt']! as String,
+                kind: kind!,
+                intervalMinutes: interval,
+                hour: hour,
+                minute: minute,
+                weekdays: days ?? const [],
+                oneShotAt: at,
+              )
+            : await service.update(
+                taskId: input['taskId']! as String,
+                expected: expected,
+                title: input['title'] as String?,
+                prompt: input['prompt'] as String?,
+                enabled: input['enabled'] as bool?,
+                kind: kind,
+                intervalMinutes: interval,
+                hour: hour,
+                minute: minute,
+                weekdays: days,
+                oneShotAt: at,
+              );
+        return ToolOutput.success(jsonEncode({'task': receipt(task)}));
+      } on ArgumentError catch (error) {
+        throw ToolRejected('invalid_input', error.message.toString());
+      } on StateError catch (error) {
+        return ToolOutput.failure('schedule_unavailable', error.message);
       }
     },
   );
@@ -1912,7 +1938,8 @@ class AssistantController extends ChangeNotifier {
   Completer<void>? _configurationDone;
   Future<void>? _closing;
   final Map<String, String> _nextTurnModelSelections = {};
-  final Map<String, ReasoningEffort> _nextTurnReasoningSelections = {};
+  // 档位已按模型保存，会话只需记录下一轮是否重新读取。
+  final Set<String> _pendingReasoningRefresh = {};
 
   bool get initialized => _initialized;
   bool get initializing => _initializing;
@@ -2019,7 +2046,7 @@ class AssistantController extends ChangeNotifier {
     _compacting = true;
     _notifyListeners();
     try {
-      await _sessions._refreshMemoryContext(session);
+      await _sessions._refreshTurnContext(session);
       await _sessions._removeStaleRecentContext(session);
       return await session.compact();
     } finally {
@@ -2077,13 +2104,12 @@ class AssistantController extends ChangeNotifier {
 
   ReasoningEffort get reasoningEffort {
     final session = _sessions.active;
-    if (session != null) {
-      final queued = _nextTurnReasoningSelections[session.id];
-      if (queued != null) return queued;
-      final selected = _nextTurnModelSelections[session.id];
-      if (selected != null) return reasoningEffortFor(selected);
+    if (session == null ||
+        _nextTurnModelSelections.containsKey(session.id) ||
+        _pendingReasoningRefresh.contains(session.id)) {
+      return reasoningEffortFor(modelProfileId);
     }
-    return session?.reasoningEffort ?? reasoningEffortFor(modelProfileId);
+    return session.reasoningEffort;
   }
 
   AssistantPermissionMode get permissionMode => _settings.permissionMode;
@@ -2093,7 +2119,16 @@ class AssistantController extends ChangeNotifier {
   AssistantTtsSettings get ttsSettings => _settings.ttsSettings;
   AssistantPersona get persona => _settings.persona;
   String get _effectiveSystemPrompt =>
-      buildAssistantSystemPrompt(_sessions.requestPersona);
+      systemPromptFor(_sessions.requestPersona);
+
+  /// 预览与主会话共用工具目录。每轮的业务事实和私人笔记单独注入。
+  String systemPromptFor(AssistantPersona persona) =>
+      buildAssistantSystemPrompt(
+        persona,
+        availableTools: {
+          for (final tool in _effectiveRuntimeTools) tool.definition.name,
+        },
+      );
   bool get hasTranscriptionCredential => _settings.hasTranscriptionCredential;
   bool hasTtsCredential(String ref) => _settings.hasTtsCredential(ref);
   bool get supportsImages =>

@@ -161,6 +161,7 @@ class _AssistantSessions {
       await _navigation;
     }
     _ensureUsable();
+    final previous = active;
     final done = Completer<void>();
     _navigation = done.future;
     _controller._notifyListeners();
@@ -170,6 +171,13 @@ class _AssistantSessions {
       _navigation = null;
       done.complete();
       _controller._notifyListeners();
+    }
+    // 接入会话期间仍持有导航锁，到这里才允许投递到该会话的排队消息。
+    final id = active?.id;
+    if (active != previous &&
+        id != null &&
+        _controller._messageQueue.hasPendingFor(id)) {
+      unawaited(_controller._drainAfterTurn(id));
     }
   }
 
@@ -363,10 +371,6 @@ class _AssistantSessions {
     unawaited(
       _controller._planningGoalStore.delete(id).catchError((Object _) {}),
     );
-    final schedules = _controller._planningSchedules;
-    if (schedules != null) {
-      unawaited(schedules.deleteForSession(id).catchError((Object _) {}));
-    }
     await _refreshConversations();
     if (deletingCurrent) {
       final next = _conversations
@@ -379,6 +383,7 @@ class _AssistantSessions {
       }
     }
     _controller._notifyListeners();
+    await _controller._planningSchedules?.deleteForSession(id);
   }
 
   Future<void> renameConversation(String id, String title) =>
@@ -443,13 +448,9 @@ class _AssistantSessions {
         await _controller._applyNextTurnSettings(_requireSession());
       }
       final session = _requireSession();
-      await _refreshMemoryContext(session, topic: _lastUserInput);
+      await _refreshTurnContext(session, topic: _lastUserInput);
       await _removeStaleRecentContext(session);
       if (_sendCancelled) return;
-      await session.replaceContext(
-        source: 'mission_book_context',
-        text: _contextText(),
-      );
       if (!automatic) {
         await session.replaceContext(source: 'mission_book_entry', text: null);
       }
@@ -602,10 +603,6 @@ class _AssistantSessions {
         );
         goalChanged = true;
       }
-      await session.replaceContext(
-        source: 'mission_book_context',
-        text: _contextText(),
-      );
       await _refreshPlanningGoalContext(session);
       await session.replaceContext(
         source: 'mission_book_entry',
@@ -620,11 +617,7 @@ class _AssistantSessions {
         text: proactiveDraft,
       );
       await _provideReferencedPlan(session);
-      await _refreshMemoryContext(
-        session,
-        topic: message.text,
-        recordUsage: true,
-      );
+      await _refreshTurnContext(session, topic: message.text);
       if (_sendCancelled) {
         return null;
       }
@@ -1146,101 +1139,86 @@ class _AssistantSessions {
     );
   }
 
-  Future<void> _refreshMemoryContext(
+  Future<void> _refreshTurnContext(
     AgentSession session, {
     String? topic,
-    bool recordUsage = false,
+  }) async {
+    final memoryState = await _refreshMemoryContext(session, topic: topic);
+    if (_sendCancelled) return;
+    await session.replaceContext(
+      source: 'mission_book_context',
+      text: _contextText(memoryState),
+    );
+  }
+
+  Future<String?> _refreshMemoryContext(
+    AgentSession session, {
+    String? topic,
   }) async {
     final knowledge = _controller._knowledge;
-    if (knowledge != null) {
-      var memoryText = '';
-      String? revision;
-      Map<String, KnowledgeFingerprint>? fingerprints;
-      _memoryWarning = null;
-      _summaryRequestRunning = false;
-      List<Map<String, Object?>> injected = const [];
-      try {
-        final loaded = await knowledge.assembleContext(
-          goalId: _referenceGoalId,
-          topic: topic,
-          includeSkillCatalog: true,
-          includeSkillBodies: false,
-        );
-        injected = loaded.injected;
-        revision = loaded.revision;
-        fingerprints = loaded.stateFingerprints;
-        _memoryWarning = loaded.warning;
-        if (!loaded.isEmpty) {
-          memoryText =
-              '当前有效笔记与独立技能目录（personalNotes=跨目标个人笔记；goalNotes=当前引用目标笔记；'
-              'unreadNotes=因预算未展开的标题，可按需用 memory(get, title=…) 读取；'
-              'skillCatalog=可用独立技能目录，按需用 skill(get, name=…) 读正文；用户明确声明优先于 AI 观察）：'
-              '${loaded.text}';
+    if (knowledge == null) return null;
+    _summaryRequestRunning = false;
+    final loaded = await knowledge.assembleContext(
+      goalId: _referenceGoalId,
+      topic: topic,
+    );
+    _memoryWarning = loaded.warning;
+    final prev = _memoryStateFingerprints;
+    final current = loaded.stateFingerprints;
+    final revision = loaded.revision;
+    if (!loaded.memoryContextEnabled || revision == null) {
+      await session.invalidateToolResults(
+        toolNames: _memoryTools,
+        persist: false,
+      );
+      _memorySourceRevision = null;
+      _memoryStateFingerprints = null;
+    } else {
+      bool changed(String prefix) {
+        if (prev == null) return session.transcript.isNotEmpty;
+        for (final entry in prev.entries) {
+          if (entry.key.startsWith(prefix) &&
+              current[entry.key] != entry.value) {
+            return true;
+          }
         }
-      } catch (_) {
-        revision = null;
-        fingerprints = null;
-        injected = const [];
-        debugPrint('个人笔记与技能上下文读取失败，已跳过本轮注入');
-        _memoryWarning = AssistantKnowledgeService.readWarning;
+        return current.entries.any(
+          (entry) =>
+              entry.key.startsWith(prefix) &&
+              !entry.value.initial &&
+              !prev.containsKey(entry.key),
+        );
       }
-      final prev = _memoryStateFingerprints;
-      if (fingerprints == null || revision == null) {
+
+      final toInvalidate = <String>{
+        if (changed('n:')) ..._memoryNoteTools,
+        if (changed('s:')) ..._memorySkillTools,
+      };
+      if (toInvalidate.isNotEmpty) {
         await session.invalidateToolResults(
-          toolNames: _memoryTools,
+          toolNames: toInvalidate,
           persist: false,
         );
-        _memorySourceRevision = null;
-        _memoryStateFingerprints = null;
-      } else if (prev == null && session.transcript.isEmpty) {
+      }
+      // 纯新增不使已读内容过期。关闭或失败后重新开启时，从本次快照建立基线。
+      if (prev == null || toInvalidate.isNotEmpty) {
         _memorySourceRevision = revision;
-        _memoryStateFingerprints = fingerprints;
-      } else {
-        final current = fingerprints;
-        bool changed(String prefix) {
-          if (prev == null) return true;
-          for (final entry in prev.entries) {
-            if (entry.key.startsWith(prefix) &&
-                current[entry.key] != entry.value) {
-              return true;
-            }
-          }
-          return current.entries.any(
-            (entry) =>
-                entry.key.startsWith(prefix) &&
-                !entry.value.initial &&
-                !prev.containsKey(entry.key),
-          );
-        }
-
-        final disabled =
-            revision == 'disabled' && _memorySourceRevision != revision;
-        final toInvalidate = <String>{
-          if (disabled || changed('n:')) ..._memoryNoteTools,
-          if (disabled || changed('s:')) ..._memorySkillTools,
-        };
-        if (toInvalidate.isNotEmpty) {
-          await session.invalidateToolResults(
-            toolNames: toInvalidate,
-            persist: false,
-          );
-        }
-        if (toInvalidate.isNotEmpty || _memorySourceRevision == 'disabled') {
-          _memorySourceRevision = revision;
-        }
-        _memoryStateFingerprints = fingerprints;
       }
-      _lastMemoryInjection = const [];
-      await session.replaceContext(
-        source: 'mission_book_memory',
-        text: memoryText.isEmpty ? null : memoryText,
-        sourceRevision: _memorySourceRevision,
-      );
-      if (recordUsage && _sendCancelled) {
-        return;
-      }
-      _lastMemoryInjection = injected;
+      _memoryStateFingerprints = current;
     }
+    _lastMemoryInjection = const [];
+    await session.replaceContext(
+      source: 'mission_book_memory',
+      text: loaded.isEmpty
+          ? null
+          : '当前有效笔记与独立技能目录（personalNotes=跨目标个人笔记；goalNotes=当前引用目标笔记；'
+                'unreadNotes=因预算未展开的标题，可按需用 memory(get, title=…) 读取；'
+                'skillCatalog=可用独立技能目录，按需用 skill(get, name=…) 读正文；用户明确声明优先于 AI 观察）：'
+                '${loaded.text}',
+      sourceRevision: _memorySourceRevision,
+    );
+    if (!_sendCancelled) _lastMemoryInjection = loaded.injected;
+    return loaded.modelGuidance;
   }
 
   bool _pendingPersonaInvalidation = false;
@@ -1313,18 +1291,6 @@ class _AssistantSessions {
         _controller._outputChanged();
       }
     });
-    // 若切入的会话存在待执行排队消息（如离线/后台期间触发的定时任务），在空闲时自动消费。
-    if (!_controller.isBusy &&
-        !_controller.needsOutcomeResolution &&
-        _controller._messageQueue.hasPendingFor(session.id)) {
-      scheduleMicrotask(() {
-        if (!_controller._closed &&
-            _controller.currentSessionId == session.id &&
-            !_controller.isBusy) {
-          unawaited(_controller._drainAfterTurn(session.id));
-        }
-      });
-    }
   }
 
   Future<void> _detachListeners() async {
@@ -1460,15 +1426,28 @@ class _AssistantSessions {
     }
   }
 
-  String _contextText() {
+  String _contextText(String? memoryState) {
+    final clock = _controller._clock();
     final now = tz.TZDateTime.from(
-      _controller._clock(),
-      tz.getLocation(defaultScheduleTimeZone),
+      clock,
+      tz.getLocation(_controller.planningTimeZone),
     );
     final reference = _reference;
     final scope = _controller._planningScope;
+    final contact =
+        _controller.proactivePolicy?.preferences.value.proactiveContactEnabled;
     return [
-      '宿主当前时间：${now.toIso8601String()}；默认排期时区：$defaultScheduleTimeZone。',
+      '宿主当前时间：${formatZonedInstant(now)}。默认排期时区：${_controller.planningTimeZone}。',
+      '工具权限为「${_controller.permissionMode.label}」，规划策略为「${_controller.planningStrategy.label}」（${_controller.planningStrategy.description}）。按任务需要发起调用，确认由宿主处理。',
+      ?memoryState,
+      if (!_controller.recentConversationSummaries)
+        '近期聊天摘要未开启。可利用当前会话和已提供的资料，不假设能看到其他对话。',
+      if (contact != null)
+        contact
+            ? '主动联系已开启，目标跟进由应用按进展和免打扰设置安排，不承诺具体通知时间。'
+            : '主动联系已关闭，照常处理本轮请求，不擅自发起后续提醒。',
+      if (_controller.planningSchedules != null)
+        '会话定时按设备本地时间 ${formatZonedInstant(clock.toLocal())}。',
       if (reference != null)
         '用户显式引用${reference.label}：编号 ${reference.id}，名称 ${reference.title}，所属目标 ${reference.goalId ?? '无额外引用'}，节点 ${reference.nodeId ?? (reference.type == AssistantReferenceType.node ? reference.id : '无额外引用')}，页面路径 ${reference.path ?? reference.label}。需要最新内容时用对应工具读取。',
       if (scope != null)
@@ -1506,8 +1485,8 @@ class _AssistantSessions {
   String _today() {
     final now = tz.TZDateTime.from(
       _controller._clock(),
-      tz.getLocation(defaultScheduleTimeZone),
+      tz.getLocation(_controller.planningTimeZone),
     );
-    return '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+    return calendarDate(now);
   }
 }

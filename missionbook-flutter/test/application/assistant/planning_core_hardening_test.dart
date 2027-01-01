@@ -218,7 +218,7 @@ void main() {
     now = targetAt.add(const Duration(minutes: 1));
     final firstRun = service.runNow(created.id);
     await Future<void>.delayed(Duration.zero);
-    await service.runNow(created.id);
+    await expectLater(service.runNow(created.id), throwsStateError);
     expect(deliverCount, 1);
 
     deliverGate.complete();

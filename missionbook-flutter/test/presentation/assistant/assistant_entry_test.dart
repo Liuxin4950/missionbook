@@ -3,8 +3,6 @@ import 'package:mission_book/application/notifications/pending_request_notificat
 import 'package:mission_book/data/assistant/drift_proactive_inbox_store.dart';
 import 'package:mission_book/domain/entities/proactive_inbox.dart';
 import 'package:mission_book/domain/rules/interaction_rules.dart';
-import 'package:mission_book/application/assistant/assistant_ports.dart'
-    show assistantRoleContext;
 import 'dart:async';
 import 'package:agent_core/agent_core.dart';
 import 'package:mission_book/application/assistant/assistant_model_catalog.dart';
@@ -2147,7 +2145,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  assistantTest('角色预览与生效角色一致，独立技能不再写入常驻角色', (tester) async {
+  assistantTest('预览主会话的实际提示词，独立技能不写入常驻角色', (tester) async {
     await mount(tester, ScriptedModel([]), width: 1106);
     await tester.pumpWidget(
       MaterialApp(
@@ -2169,11 +2167,13 @@ void main() {
     await tester.tap(find.byKey(const Key('assistant-preview-prompt')));
     await tester.pumpAndSettle();
     expect(find.text('生效提示词预览'), findsOneWidget);
-    expect(
-      find.text(assistantRoleContext(assistant.persona).trim()),
-      findsOneWidget,
-    );
+    final prompt = assistant.systemPromptFor(assistant.persona);
+    expect(prompt, contains(assistant.persona.activeRole));
+    expect(prompt, contains('今天做什么'));
+    expect(find.text(prompt), findsOneWidget);
     expect(find.textContaining('个人技能（按需读取）'), findsNothing);
+    await tester.ensureVisible(find.text('关闭').last);
+    await tester.pumpAndSettle();
     await tester.tap(find.text('关闭').last);
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
@@ -2227,13 +2227,13 @@ void main() {
     );
     await tester.tap(find.byKey(const Key('persona-text-done')));
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('assistant-avatar-book')));
+    await tester.tap(find.byKey(const Key('assistant-avatar-fish')));
     await tester.pump();
     await tester.tap(find.byKey(const Key('assistant-save-settings')));
     await pumpUntil(tester, () => assistant.persona.name == '小书');
     expect(assistant.persona.replyStyle, AssistantReplyStyle.explanatory);
     expect(assistant.persona.customRole, '围绕我的写作目标，帮助我梳理提纲与修改文字。');
-    expect(assistant.persona.avatar, AssistantAvatar.book);
+    expect(assistant.persona.avatar, AssistantAvatar.fish);
     expect(assistant.persona.userAddress, '小刘');
     expect(tester.takeException(), isNull);
   });
@@ -2266,9 +2266,10 @@ void main() {
         14,
       );
       expect(
-        Theme.of(
-          tester.element(section),
-        ).inputDecorationTheme.labelStyle?.fontSize,
+        Theme.of(tester.element(section))
+            .inputDecorationTheme
+            .labelStyle
+            ?.fontSize,
         12,
       );
       await tester.enterText(
@@ -2278,7 +2279,7 @@ void main() {
       await tester.pump();
       expect(find.text('小书 · 目标督促伙伴 · 直接利落'), findsOneWidget);
       FocusManager.instance.primaryFocus?.unfocus();
-      final choice = find.byKey(const Key('assistant-avatar-book'));
+      final choice = find.byKey(const Key('assistant-avatar-claude'));
       await Scrollable.ensureVisible(tester.element(choice), alignment: 0.5);
       await tester.pumpAndSettle();
       expect(choice.hitTestable(), findsOneWidget);
@@ -2288,12 +2289,39 @@ void main() {
         find.descendant(of: choice, matching: find.byIcon(Icons.check_rounded)),
         findsOneWidget,
       );
-      for (final name in ['spark', 'book', 'compass', 'custom']) {
+      expect(find.byKey(const Key('assistant-avatar-book')), findsNothing);
+      expect(find.byKey(const Key('assistant-avatar-compass')), findsNothing);
+      for (final name in [
+        'spark',
+        'fish',
+        'gemini',
+        'chatgpt',
+        'claude',
+        'custom',
+      ]) {
+        expect(
+          find.descendant(
+            of: find.byKey(Key('assistant-avatar-$name')),
+            matching: find.byType(Image),
+          ),
+          findsOneWidget,
+        );
         final size = tester.getSize(find.byKey(Key('assistant-avatar-$name')));
         expect(size.width, greaterThanOrEqualTo(AppMetrics.touchTargetMin));
         expect(size.height, greaterThanOrEqualTo(AppMetrics.touchTargetMin));
       }
       expect(assistant.persona.avatar, AssistantAvatar.spark);
+      final gemini = find.byKey(const Key('assistant-avatar-gemini'));
+      await Scrollable.ensureVisible(tester.element(gemini), alignment: 0.48);
+      await tester.pumpAndSettle();
+      await tester.tap(gemini);
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(of: gemini, matching: find.byIcon(Icons.check_rounded)),
+        findsOneWidget,
+      );
+      expect(assistant.persona.avatar, AssistantAvatar.spark);
+      await capture(tester, 'assistant-avatars-${width.toInt()}');
       final defaultChoice = find.byKey(const Key('assistant-avatar-spark'));
       await Scrollable.ensureVisible(
         tester.element(defaultChoice),
@@ -2950,8 +2978,10 @@ void main() {
     await tester.drag(slider, Offset(before == efforts.last ? -300 : 300, 0));
     await tester.pumpAndSettle();
 
-    // 松手只提交一次，弹层关闭，模型入口回显新档位。
     expect(assistant.reasoningEffort, target);
+    expect(slider, findsOneWidget);
+    await tester.tapAt(const Offset(12, 12));
+    await tester.pumpAndSettle();
     expect(find.byType(Slider), findsNothing);
     expect(
       find.descendant(
@@ -3015,11 +3045,12 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('上下文与用量'), findsOneWidget);
     expect(find.text('输入占用约'), findsNothing);
-    final popover = find.ancestor(
-      of: find.text('上下文与用量'),
-      matching: find.byType(Material),
-    ).first;
-    expect(tester.getSize(popover).width, lessThanOrEqualTo(360));
+    final sheet = find.byType(BottomSheet);
+    expect(sheet, findsOneWidget);
+    expect(
+      tester.getSize(sheet).width,
+      tester.view.physicalSize.width / tester.view.devicePixelRatio,
+    );
     await tester.tap(find.byTooltip('关闭用量面板'));
     await tester.pumpAndSettle();
     await tester.tap(indicator);
@@ -3037,6 +3068,36 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('上下文与用量'), findsNothing);
   });
+
+  testWidgets('桌面用量浮层在窗口变化后关闭，可在窄窗口大字号下重新打开', (tester) async {
+    await mount(tester, ScriptedModel([]), chatPage: true, width: 960);
+    final indicator = find.byKey(const Key('assistant-context-usage'));
+    final title = find.text('上下文与用量');
+    final panel = find
+        .ancestor(of: title, matching: find.byType(Material))
+        .first;
+    await tester.tap(indicator);
+    await tester.pumpAndSettle();
+    expect(find.byType(BottomSheet), findsNothing);
+    expect(tester.getSize(panel).width, lessThanOrEqualTo(340));
+    currentTextScale = 2;
+    tester.view.physicalSize = const Size(320, 640);
+    await tester.pumpAndSettle();
+    expect(title, findsNothing);
+    expect(indicator, findsNothing);
+    await tester.tap(find.byKey(const Key('assistant-add-attachment')));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('用量'));
+    await tester.tap(find.text('用量'));
+    await tester.pumpAndSettle();
+    expect(title, findsOneWidget);
+    expect(tester.getRect(panel).left, greaterThanOrEqualTo(0));
+    expect(tester.getRect(panel).right, lessThanOrEqualTo(320));
+    await tester.tap(find.byTooltip('关闭用量面板'));
+    await tester.pumpAndSettle();
+    expect(title, findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  }, variant: const TargetPlatformVariant({TargetPlatform.linux}));
 
   assistantTest('上下文提示显示会话实际用量与正文缓存命中率', (tester) async {
     await mount(
@@ -3244,6 +3305,29 @@ void main() {
     );
     expect(assistant.reference?.type, AssistantReferenceType.mission);
     expect(assistant.reference?.id, missionId);
+  });
+
+  assistantTest('保存形象后 AppShell 呼出入口同步更新，原模型与名称不变', (tester) async {
+    await mount(tester, ScriptedModel([]), shell: true);
+    final profile = assistant.modelProfileId;
+    final name = assistant.persona.name;
+    final launcher = find.byKey(const Key('assistant-launcher'));
+    final image = find.descendant(of: launcher, matching: find.byType(Image));
+    for (final preset in AssistantAvatar.presets) {
+      await assistant.savePersona(AssistantPersona(name: name, avatar: preset));
+      await tester.pumpAndSettle();
+      final provider = tester.widget<Image>(image).image as ResizeImage;
+      expect((provider.imageProvider as AssetImage).assetName, preset.asset);
+      expect(
+        tester.getSize(image),
+        Size.square(tester.getSize(launcher).shortestSide),
+      );
+      expect(assistant.modelProfileId, profile);
+      expect(assistant.persona.name, name);
+      if (preset == AssistantAvatar.fish) {
+        await capture(tester, 'launcher-fish');
+      }
+    }
   });
 
   for (final width in [320.0, 390.0, 768.0, 1200.0]) {
@@ -4965,7 +5049,18 @@ void main() {
       );
       expect(tester.getTopLeft(find.text('收到。')).dx, closeTo(bodyLeft, .01));
       final copy = find.byTooltip('复制回复');
-      expect(tester.getSize(copy).shortestSide, greaterThanOrEqualTo(48));
+      final copyButton = find.ancestor(
+        of: copy,
+        matching: find.byType(IconButton),
+      );
+      expect(
+        tester.getSize(copyButton),
+        const Size.square(AppMetrics.touchTargetMin),
+      );
+      expect(
+        copyButton.hitTestable(at: const Alignment(-.9, 0)),
+        findsOneWidget,
+      );
       expect(
         tester
             .getTopLeft(find.byKey(const Key('assistant-message-actions')))

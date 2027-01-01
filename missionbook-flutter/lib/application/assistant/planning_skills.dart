@@ -9,12 +9,13 @@ Future<String> _load(String path) async =>
 SkillCatalog planningSkills({
   required bool hasContextTools,
   bool? hasKnowledgeTools,
+  bool hasScheduleTool = false,
 }) {
   final knowledgeEnabled = hasKnowledgeTools ?? hasContextTools;
   return SkillCatalog([
     AgentSkill(
       name: 'planning',
-      description: '目标拆解、滚动排期、改期、持续目标、开发委派与角色设定',
+      description: '接着上次做、遇阻调整、目标拆解与排期、持续目标、开发委派与角色设定',
       load: () => _load('assets/skills/planning/SKILL.md'),
     ),
     AgentSkill(
@@ -24,13 +25,19 @@ SkillCatalog planningSkills({
     ),
     AgentSkill(
       name: 'tasks',
-      description: '查询任务与日程、执行计时、补记、重做与批量维护',
+      description: '今天先做什么、空档与日程冲突、执行计时、补记、重做与批量维护',
       load: () => _load('assets/skills/tasks/SKILL.md'),
     ),
+    if (hasScheduleTool)
+      AgentSkill(
+        name: 'planning-schedule',
+        description: '稍后提醒、每日或每周跟进、定时报送与管理会话定时任务',
+        load: () => _load('assets/skills/planning-schedule/SKILL.md'),
+      ),
     if (knowledgeEnabled)
       AgentSkill(
         name: 'memory',
-        description: '读写与忘记分段 Markdown 笔记，维护并实测可复用方法技能',
+        description: '回忆偏好、记住或纠正长期约定、忘记笔记，维护并实测可复用方法技能',
         load: () => _load('assets/skills/memory/SKILL.md'),
       ),
     if (hasContextTools)
@@ -58,11 +65,10 @@ SkillCatalog developmentSkills({
     load: () => _load('assets/skills/missionbook-timetable/SKILL.md'),
   ),
   if (full)
-    for (final skill
-        in planningSkills(
-          hasContextTools: hasContextTools,
-          hasKnowledgeTools: false,
-        ).skills)
+    for (final skill in planningSkills(
+      hasContextTools: hasContextTools,
+      hasKnowledgeTools: false,
+    ).skills)
       if (skill.name != 'presentation')
         AgentSkill(
           name: 'missionbook-${skill.name}',
